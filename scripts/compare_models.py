@@ -3,6 +3,7 @@
 Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --ensemble [--out PATH]
        python scripts/compare_models.py --shrink [--out PATH]
+       python scripts/compare_models.py --bias-correct [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -15,6 +16,10 @@ With --shrink (experiment, validation only, issue 32) it multiplies the predicte
 same production models by a factor alpha in causally quiet conditions, cross-fits alpha on the
 two halves of validation and scores it against alpha 1, on clean inputs and on a copy whose
 newest Dst hour carries a real-time like error.
+
+With --bias-correct (experiment, validation only, issue 60) it subtracts a decaying average of
+the settled errors of the same production models from their forecasts, cross-fits the weight on
+the two halves of validation and scores it on clean and quick-look like perturbed copies.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -74,12 +79,14 @@ def newest_hour_features(X: pd.DataFrame, dst: pd.Series, error: pd.Series) -> p
     return out.astype("float32")
 
 
-def validation_predictions(dst_error: pd.Series | None = None) -> pd.DataFrame:
+def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Series | None = None) -> pd.DataFrame:
     """Production 1 hour GRU (mean of the seeds) and XGBoost forecasts on the validation hours.
 
     The table is cut before TEST_START first, so no test hour is used, not even as a target.
     With `dst_error` (nT, indexed by hour) the newest Dst hour of every forecast carries that
     error: both models see it, dst_lag0 and persistence include it, the target stays clean.
+    With `dst_offset` (nT, indexed by hour, 0 where missing) every Dst value of the table is
+    moved by it first, inputs and target alike, like a drifting quick-look baseline.
     """
     import xgboost as xgb
 
@@ -91,6 +98,9 @@ def validation_predictions(dst_error: pd.Series | None = None) -> pd.DataFrame:
     models = ROOT / "models"
     df = load_hourly()
     df = df[df.index < TEST_START]
+    if dst_offset is not None:
+        df = df.copy()
+        df["dst"] = df["dst"] + dst_offset.reindex(df.index).fillna(0.0).to_numpy(dtype=float)
 
     booster = xgb.XGBRegressor(n_jobs=1)
     booster.load_model(models / "xgb_dst_1h.ubj")
@@ -354,19 +364,163 @@ def shrink_experiment(out_path: Path) -> None:
                           f"RMSE {v['rmse_value']:+.4f} {v['rmse_ci95']}")
 
 
+def bias_experiment(out_path: Path) -> None:
+    """Validation only (issue 60): cross-fit the weight of a decaying average bias correction."""
+    from oculstorm.augment import block_offsets, newest_hour_error
+    from oculstorm.bias import BLOCK_HOURS, DELAY, GATE_MIN24, WEIGHTS, correct, onset_hours, storm_gate
+    from oculstorm.data import TEST_START, VAL_START
+    from oculstorm.metrics import skill
+
+    started = time.time()
+    seed = 12345
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    newest = newest_hour_error(hours, seed)
+    offset = pd.Series(block_offsets(hours, seed), index=hours)
+    inputs = {
+        "clean": {},
+        "newest hour error (issue 30 copy)": {"dst_error": newest},
+        "weekly baseline offset (issue 23 copy)": {"dst_offset": offset},
+        "offset plus newest hour error": {"dst_error": newest, "dst_offset": offset},
+    }
+    variants = {
+        "A single": {},
+        "B 6 h UT blocks": {"blocks": BLOCK_HOURS},
+        "C gated": {"gate": True},
+    }
+    families = ["gru", "xgboost"]
+    onset_name = "first 6 h after Dst falls to -50"
+    halves = [("2017-2018", lambda f: f.index < "2019-01-01"), ("2019-2020", lambda f: f.index >= "2019-01-01")]
+
+    def corrected(frame: pd.DataFrame, m: str, w: float, kw: dict) -> pd.Series:
+        kw = dict(kw)
+        if kw.pop("gate", False):
+            kw["gate"] = storm_gate(frame["dst_min24"])
+        return correct(frame[m], frame["observed"], w, **kw)
+
+    def mse(y, f) -> float:
+        return float(np.mean((np.asarray(y) - np.asarray(f)) ** 2))
+
+    results = {}
+    for input_name, kw_in in inputs.items():
+        frame = validation_predictions(**kw_in)
+        assert frame.index.max() < pd.Timestamp(TEST_START)
+        y = frame["observed"]
+        out_of_fold = frame[["observed", "persistence", *families]].copy()
+        fixed, chosen = {}, {}
+        for m in families:
+            for v, kw in variants.items():
+                name = f"{m} {v}"
+                # The filter runs causally over all of validation for every w; w only picks the column.
+                runs = {w: corrected(frame, m, w, kw) for w in WEIGHTS}
+                fixed[name] = {f"w={w:g}": {"mse_change_percent": round(100 * (mse(y, runs[w]) / mse(y, frame[m]) - 1), 2)}
+                               for w in WEIGHTS}
+                pick = {}
+                column = pd.Series(np.nan, index=frame.index)
+                for (fit_name, fit_mask), (score_name, score_mask) in [(halves[0], halves[1]), (halves[1], halves[0])]:
+                    fit_rows, score_rows = fit_mask(frame), score_mask(frame)
+                    w = min(WEIGHTS, key=lambda w: mse(y[fit_rows], runs[w][fit_rows]))
+                    pick[f"fit {fit_name}, score {score_name}"] = w
+                    column[score_rows] = runs[w][score_rows]
+                out_of_fold[name] = column
+                chosen[name] = pick
+        assert out_of_fold.notna().all().all()
+
+        onset = onset_hours(y)
+        extra = {onset_name: onset}
+        masks = {r: f(y.to_numpy()) for r, f in REGIMES.items()} | extra
+        block = {"n_hours": len(frame), "n_hours_onset": int(onset.sum()), "w_chosen": chosen,
+                 "mse_change_percent_fixed_w_all_validation": fixed, "scores": {}, "mean_error": {},
+                 "skill_vs_persistence": {}, "promising": {}}
+        for m in families:
+            names = [m, *(f"{m} {v}" for v in variants)]
+            scores = score(out_of_fold, ["persistence", *names], reference=m, extra=extra)
+            block["scores"][m] = scores
+            block["mean_error"][m] = {
+                r: {n: round(float(np.mean(out_of_fold[n].to_numpy()[k] - y.to_numpy()[k])), 4) for n in ["persistence", *names]}
+                for r, k in masks.items() if k.any()
+            }
+            block["skill_vs_persistence"][m] = {
+                r: {n: round(skill(y.to_numpy()[k], out_of_fold[n].to_numpy()[k], out_of_fold["persistence"].to_numpy()[k]), 4)
+                    for n in names}
+                for r, k in masks.items() if k.any()
+            }
+            for n in names[1:]:
+                d_all = scores["all"]["differences"][f"{n} minus {m}"]
+                d_storm = scores["storm (Dst <= -50)"]["differences"][f"{n} minus {m}"]
+                overall = d_all["mse_change_percent"] <= -2 and d_all["rmse_ci95"][1] < 0
+                storm = d_storm["mse_change_percent"] <= -3 and d_storm["rmse_ci95"][1] < 0 and d_all["mse_change_percent"] <= 1
+                block["promising"][n] = bool(overall or storm)
+        results[input_name] = block
+
+    report = {
+        "issue": 60,
+        "experiment": "decaying average bias correction: F(t) - b(t - delay), b(s) = (1 - w) b(s-1) + w (F(s) - O(s))",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used",
+        "delay_rows": DELAY,
+        "causality": "b used at issue hour t holds the errors of rows up to t-2, whose targets (up to t-1) have settled; "
+                     "the target t of row t-1 (the unsettled newest hour) is not used",
+        "variants": {
+            "A single": "one estimate for all hours",
+            "B 6 h UT blocks": f"one estimate per {BLOCK_HOURS} hour UT block of the issue hour, updated and applied only in its block",
+            "C gated": f"single estimate, neither updated nor applied on rows with dst_min24 <= {GATE_MIN24:g} nT as seen at t",
+        },
+        "weights": list(WEIGHTS),
+        "cross_fit": "w with the lowest overall MSE on 2017 to 2018 scores 2019 to 2020, and the reverse; the filter itself runs "
+                     "causally over all validation hours; scores are on the pooled out of fold hours",
+        "inputs": {
+            "clean": "validation as it is",
+            "newest hour error (issue 30 copy)": f"oculstorm.augment.newest_hour_error seed {seed} (AR(1), mean -3, sd 4, lag 1 0.6 nT) on "
+                                                 "the newest Dst hour of every row; earlier hours and the target clean",
+            "weekly baseline offset (issue 23 copy)": f"oculstorm.augment.block_offsets seed {seed}: one Uniform(-25, 10) nT offset per 168 h "
+                                                      "block counted from 2017-01-01, added to every validation Dst value, inputs and target; "
+                                                      "all rows scored, also those whose window crosses a block edge",
+            "offset plus newest hour error": "both of the above",
+            "not_run": "issue 31 archived real-time ACE inputs (needs the SWPC download)",
+        },
+        "scoring_regimes": "by the observed target Dst, as in oculstorm.metrics.REGIMES, plus the first 6 target hours of every fall to "
+                           "-50 nT after at least 24 hours above it",
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired against the uncorrected model",
+                      "block_hours": 168, "resamples": 2000, "seed": 0},
+        "promising_bar": "retrain policy on the pooled out of fold hours: overall MSE at least 2% lower, or storm MSE at least 3% lower "
+                         "with overall at most 1% higher, intervals excluding zero",
+        "results": results,
+    }
+    report["seconds"] = round(time.time() - started)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+
+    for input_name, block in results.items():
+        print(f"\n== {input_name}: {block['n_hours']:,} hours, {block['n_hours_onset']} onset hours")
+        print(f"  w chosen: {block['w_chosen']}")
+        for m in families:
+            for regime, result in block["scores"][m].items():
+                if not result["n_hours"]:
+                    continue
+                print(f"  {regime} ({result['n_hours']:,} h): " + "  ".join(f"{k} {r['value']:.3f}" for k, r in result["rmse"].items()))
+                for d, v in result["differences"].items():
+                    print(f"    {d:<32} MSE {v['mse_change_percent']:+6.2f}% {v['mse_change_percent_ci95']}")
+            print(f"  mean error all: {block['mean_error'][m]['all']}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
     parser.add_argument("--storm-weight", type=float, help="also compare the storm-weighted runs with this weight")
     parser.add_argument("--ensemble", action="store_true", help="validation only: fit and score GRU plus XGBoost weights at 1 hour")
     parser.add_argument("--shrink", action="store_true", help="validation only: cross-fit a shrink factor for the predicted change in quiet conditions at 1 hour")
-    parser.add_argument("--out", type=Path, help="report of --ensemble or --shrink (default reports/experiments/7-gru-xgb-ensemble.json or 32-shrink.json)")
+    parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
+    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink or --bias-correct (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json or 60-decaying-bias.json)")
     args = parser.parse_args()
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
         return
     if args.shrink:
         shrink_experiment(args.out or REPORTS / "experiments" / "32-shrink.json")
+        return
+    if args.bias_correct:
+        bias_experiment(args.out or REPORTS / "experiments" / "60-decaying-bias.json")
         return
     h = args.horizon
 
