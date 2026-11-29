@@ -10,6 +10,7 @@ from oculstorm.features import HORIZONS, MEMORY_TAUS, N_LAGS, build_features, de
 CUT = pd.Timestamp("2024-05-10 12:00")
 
 
+@pytest.mark.requires_data
 def test_features_do_not_depend_on_the_future():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df)
@@ -24,6 +25,7 @@ def test_features_do_not_depend_on_the_future():
     assert not X[X.index > CUT].head(50).equals(X_corrupted[X_corrupted.index > CUT].head(50))
 
 
+@pytest.mark.requires_data
 @pytest.mark.parametrize("horizon", HORIZONS)
 def test_target_is_dst_one_horizon_ahead(horizon):
     df = load_hourly("2024-01-01")
@@ -36,6 +38,7 @@ def test_target_is_dst_one_horizon_ahead(horizon):
     assert X.equals(X1.loc[X.index])
 
 
+@pytest.mark.requires_data
 def test_ring_current_features_do_not_depend_on_the_future():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df, ring_current=True)
@@ -50,6 +53,7 @@ def test_ring_current_features_do_not_depend_on_the_future():
     assert past.equals(X_corrupted.loc[past.index])
 
 
+@pytest.mark.requires_data
 def test_ring_current_is_off_by_default_and_matches_the_published_formulas():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df)
@@ -73,6 +77,7 @@ def test_ring_current_is_off_by_default_and_matches_the_published_formulas():
     assert row["om_step_lag1"] == X_om.loc[t - pd.Timedelta(hours=1), "om_step_lag0"]
 
 
+@pytest.mark.requires_data
 def test_n_lags_default_is_unchanged_and_longer_history_does_not_look_ahead():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df)
@@ -97,6 +102,7 @@ def test_n_lags_default_is_unchanged_and_longer_history_does_not_look_ahead():
         build_features(df, n_lags=0)
 
 
+@pytest.mark.requires_data
 def test_driver_memory_does_not_depend_on_the_future():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df, memory=MEMORY_TAUS)
@@ -128,6 +134,7 @@ def test_decaying_memory_is_a_causal_exponential_filter():
     assert np.allclose(m.iloc[10:].to_numpy(), a * (1 - a) ** np.arange(38))
 
 
+@pytest.mark.requires_data
 @pytest.mark.parametrize("future", [-1234.0, np.nan])
 def test_gap_age_features_do_not_depend_on_the_future(future):
     """imf_age and plasma_age count backwards from t: a corrupted or missing future changes nothing."""
@@ -144,6 +151,7 @@ def test_gap_age_features_do_not_depend_on_the_future(future):
     assert past.equals(X_corrupted.loc[past.index])
 
 
+@pytest.mark.requires_data
 def test_gap_age_is_off_by_default():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df)
