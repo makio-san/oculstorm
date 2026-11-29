@@ -1,0 +1,4498 @@
+{
+  "issue": 60,
+  "title": "Decaying average bias correction of the production 1 hour forecasts from settled hours",
+  "result": "no-gain",
+  "date": "2026-11-29",
+  "command": "python scripts/compare_models.py --bias-correct",
+  "reading": [
+    "Label by the retrain policy bar, which is on clean validation: no variant meets it. A (single estimate) costs 1.17% (GRU) and 1.06% (XGBoost) overall MSE, intervals above zero; C (gated) 0.98% and 0.82%, also above zero; B (6 h UT blocks) -0.05% [-0.42, 0.29] and -0.33% [-0.75, 0.05], neutral.",
+    "On the quick-look like copies every variant removes the mean error (to within 0.3 nT) and lowers overall MSE with intervals excluding zero: newest hour copy -28% to -29%, weekly offset copy -3% to -5%, both together -21% to -23%. The newest hour copy has a constant -3 nT mean by construction, which the filter learns exactly, so that gain is an upper bound.",
+    "Storm hours on the copies with the newest hour error are worse (A +4.9% to +7.6%, gated C +5% to +7%, intervals mostly above zero), and the gated variant is worse in the first 6 hours after the fall to -50 nT (+9% to +11%), because b stays frozen at its quiet value and is switched off abruptly.",
+    "Cross-fit picks w = 0.02 in every fold, the smallest value of the grid, so a smaller w may do better; not searched in this run.",
+    "Issue 31 ACE inputs not run (needs the SWPC download). The policy has no bar for perturbed copies; whether to use B as live post-processing is left to the owner."
+  ],
+  "experiment": "decaying average bias correction: F(t) - b(t - delay), b(s) = (1 - w) b(s-1) + w (F(s) - O(s))",
+  "horizon_hours": 1,
+  "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+  "data": "validation 2017-01-01 00:00:00 .. 2020-12-31 23:00:00, table cut before 2021-01-01, test years not used",
+  "delay_rows": 2,
+  "causality": "b used at issue hour t holds the errors of rows up to t-2, whose targets (up to t-1) have settled; the target t of row t-1 (the unsettled newest hour) is not used",
+  "variants": {
+    "A single": "one estimate for all hours",
+    "B 6 h UT blocks": "one estimate per 6 hour UT block of the issue hour, updated and applied only in its block",
+    "C gated": "single estimate, neither updated nor applied on rows with dst_min24 <= -50 nT as seen at t"
+  },
+  "weights": [
+    0.02,
+    0.05,
+    0.1,
+    0.2
+  ],
+  "cross_fit": "w with the lowest overall MSE on 2017 to 2018 scores 2019 to 2020, and the reverse; the filter itself runs causally over all validation hours; scores are on the pooled out of fold hours",
+  "inputs": {
+    "clean": "validation as it is",
+    "newest hour error (issue 30 copy)": "oculstorm.augment.newest_hour_error seed 12345 (AR(1), mean -3, sd 4, lag 1 0.6 nT) on the newest Dst hour of every row; earlier hours and the target clean",
+    "weekly baseline offset (issue 23 copy)": "oculstorm.augment.block_offsets seed 12345: one Uniform(-25, 10) nT offset per 168 h block counted from 2017-01-01, added to every validation Dst value, inputs and target; all rows scored, also those whose window crosses a block edge",
+    "offset plus newest hour error": "both of the above",
+    "not_run": "issue 31 archived real-time ACE inputs (needs the SWPC download)"
+  },
+  "scoring_regimes": "by the observed target Dst, as in oculstorm.metrics.REGIMES, plus the first 6 target hours of every fall to -50 nT after at least 24 hours above it",
+  "bootstrap": {
+    "method": "oculstorm.metrics.block_bootstrap_rmse, paired against the uncorrected model",
+    "block_hours": 168,
+    "resamples": 2000,
+    "seed": 0
+  },
+  "promising_bar": "retrain policy on the pooled out of fold hours: overall MSE at least 2% lower, or storm MSE at least 3% lower with overall at most 1% higher, intervals excluding zero",
+  "results": {
+    "clean": {
+      "n_hours": 35063,
+      "n_hours_onset": 246,
+      "w_chosen": {
+        "gru A single": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "gru B 6 h UT blocks": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "gru C gated": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost A single": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost B 6 h UT blocks": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost C gated": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        }
+      },
+      "mse_change_percent_fixed_w_all_validation": {
+        "gru A single": {
+          "w=0.02": {
+            "mse_change_percent": 1.17
+          },
+          "w=0.05": {
+            "mse_change_percent": 3.15
+          },
+          "w=0.1": {
+            "mse_change_percent": 6.34
+          },
+          "w=0.2": {
+            "mse_change_percent": 12.77
+          }
+        },
+        "gru B 6 h UT blocks": {
+          "w=0.02": {
+            "mse_change_percent": -0.05
+          },
+          "w=0.05": {
+            "mse_change_percent": 1.38
+          },
+          "w=0.1": {
+            "mse_change_percent": 4.13
+          },
+          "w=0.2": {
+            "mse_change_percent": 10.33
+          }
+        },
+        "gru C gated": {
+          "w=0.02": {
+            "mse_change_percent": 0.98
+          },
+          "w=0.05": {
+            "mse_change_percent": 2.68
+          },
+          "w=0.1": {
+            "mse_change_percent": 5.42
+          },
+          "w=0.2": {
+            "mse_change_percent": 11.04
+          }
+        },
+        "xgboost A single": {
+          "w=0.02": {
+            "mse_change_percent": 1.06
+          },
+          "w=0.05": {
+            "mse_change_percent": 3.16
+          },
+          "w=0.1": {
+            "mse_change_percent": 6.53
+          },
+          "w=0.2": {
+            "mse_change_percent": 13.22
+          }
+        },
+        "xgboost B 6 h UT blocks": {
+          "w=0.02": {
+            "mse_change_percent": -0.33
+          },
+          "w=0.05": {
+            "mse_change_percent": 1.0
+          },
+          "w=0.1": {
+            "mse_change_percent": 3.74
+          },
+          "w=0.2": {
+            "mse_change_percent": 10.12
+          }
+        },
+        "xgboost C gated": {
+          "w=0.02": {
+            "mse_change_percent": 0.82
+          },
+          "w=0.05": {
+            "mse_change_percent": 2.56
+          },
+          "w=0.1": {
+            "mse_change_percent": 5.38
+          },
+          "w=0.2": {
+            "mse_change_percent": 11.18
+          }
+        }
+      },
+      "scores": {
+        "gru": {
+          "all": {
+            "n_hours": 35063,
+            "rmse": {
+              "persistence": {
+                "value": 3.3704,
+                "ci95": [
+                  3.21,
+                  3.544
+                ]
+              },
+              "gru": {
+                "value": 2.6205,
+                "ci95": [
+                  2.509,
+                  2.738
+                ]
+              },
+              "gru A single": {
+                "value": 2.6358,
+                "ci95": [
+                  2.523,
+                  2.755
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 2.6199,
+                "ci95": [
+                  2.507,
+                  2.738
+                ]
+              },
+              "gru C gated": {
+                "value": 2.6334,
+                "ci95": [
+                  2.521,
+                  2.751
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.0153,
+                "rmse_ci95": [
+                  0.013,
+                  0.017
+                ],
+                "mse_change_percent": 1.17,
+                "mse_change_percent_ci95": [
+                  1.03,
+                  1.3
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.0006,
+                "rmse_ci95": [
+                  -0.006,
+                  0.004
+                ],
+                "mse_change_percent": -0.05,
+                "mse_change_percent_ci95": [
+                  -0.42,
+                  0.29
+                ],
+                "significant": false,
+                "share_first_better": 0.579
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.0129,
+                "rmse_ci95": [
+                  0.011,
+                  0.015
+                ],
+                "mse_change_percent": 0.98,
+                "mse_change_percent_ci95": [
+                  0.85,
+                  1.12
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "rmse": {
+              "persistence": {
+                "value": 3.2359,
+                "ci95": [
+                  3.113,
+                  3.363
+                ]
+              },
+              "gru": {
+                "value": 2.5325,
+                "ci95": [
+                  2.443,
+                  2.624
+                ]
+              },
+              "gru A single": {
+                "value": 2.5475,
+                "ci95": [
+                  2.457,
+                  2.641
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 2.5331,
+                "ci95": [
+                  2.442,
+                  2.628
+                ]
+              },
+              "gru C gated": {
+                "value": 2.5457,
+                "ci95": [
+                  2.455,
+                  2.638
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.0151,
+                "rmse_ci95": [
+                  0.013,
+                  0.017
+                ],
+                "mse_change_percent": 1.19,
+                "mse_change_percent_ci95": [
+                  1.05,
+                  1.33
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": 0.0006,
+                "rmse_ci95": [
+                  -0.004,
+                  0.005
+                ],
+                "mse_change_percent": 0.05,
+                "mse_change_percent_ci95": [
+                  -0.34,
+                  0.39
+                ],
+                "significant": false,
+                "share_first_better": 0.377
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.0132,
+                "rmse_ci95": [
+                  0.011,
+                  0.015
+                ],
+                "mse_change_percent": 1.04,
+                "mse_change_percent_ci95": [
+                  0.91,
+                  1.18
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse": {
+              "persistence": {
+                "value": 9.8253,
+                "ci95": [
+                  8.406,
+                  11.053
+                ]
+              },
+              "gru": {
+                "value": 7.0968,
+                "ci95": [
+                  6.279,
+                  7.852
+                ]
+              },
+              "gru A single": {
+                "value": 7.1285,
+                "ci95": [
+                  6.284,
+                  7.881
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 7.0532,
+                "ci95": [
+                  6.209,
+                  7.804
+                ]
+              },
+              "gru C gated": {
+                "value": 7.1061,
+                "ci95": [
+                  6.277,
+                  7.876
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.0317,
+                "rmse_ci95": [
+                  -0.016,
+                  0.065
+                ],
+                "mse_change_percent": 0.89,
+                "mse_change_percent_ci95": [
+                  -0.47,
+                  1.81
+                ],
+                "significant": false,
+                "share_first_better": 0.08
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.0435,
+                "rmse_ci95": [
+                  -0.098,
+                  -0.007
+                ],
+                "mse_change_percent": -1.22,
+                "mse_change_percent_ci95": [
+                  -2.89,
+                  -0.19
+                ],
+                "significant": true,
+                "share_first_better": 0.991
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.0093,
+                "rmse_ci95": [
+                  -0.007,
+                  0.024
+                ],
+                "mse_change_percent": 0.26,
+                "mse_change_percent_ci95": [
+                  -0.21,
+                  0.65
+                ],
+                "significant": false,
+                "share_first_better": 0.128
+              }
+            }
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse": {
+              "persistence": {
+                "value": 15.9553,
+                "ci95": [
+                  12.895,
+                  18.319
+                ]
+              },
+              "gru": {
+                "value": 10.5678,
+                "ci95": [
+                  9.319,
+                  11.712
+                ]
+              },
+              "gru A single": {
+                "value": 10.6848,
+                "ci95": [
+                  9.683,
+                  11.814
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 10.5416,
+                "ci95": [
+                  9.434,
+                  11.683
+                ]
+              },
+              "gru C gated": {
+                "value": 10.5678,
+                "ci95": [
+                  9.319,
+                  11.712
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.117,
+                "rmse_ci95": [
+                  0.029,
+                  0.364
+                ],
+                "mse_change_percent": 2.23,
+                "mse_change_percent_ci95": [
+                  0.56,
+                  7.97
+                ],
+                "significant": true,
+                "share_first_better": 0.012
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.0262,
+                "rmse_ci95": [
+                  -0.114,
+                  0.115
+                ],
+                "mse_change_percent": -0.5,
+                "mse_change_percent_ci95": [
+                  -2.09,
+                  2.48
+                ],
+                "significant": false,
+                "share_first_better": 0.646
+              },
+              "gru C gated minus gru": {
+                "rmse_value": -0.0,
+                "rmse_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "mse_change_percent": -0.0,
+                "mse_change_percent_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "significant": false,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "first 6 h after Dst falls to -50": {
+            "n_hours": 246,
+            "rmse": {
+              "persistence": {
+                "value": 10.0049,
+                "ci95": [
+                  8.222,
+                  11.989
+                ]
+              },
+              "gru": {
+                "value": 6.8789,
+                "ci95": [
+                  5.647,
+                  8.015
+                ]
+              },
+              "gru A single": {
+                "value": 6.9163,
+                "ci95": [
+                  5.662,
+                  8.076
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 6.8854,
+                "ci95": [
+                  5.637,
+                  8.056
+                ]
+              },
+              "gru C gated": {
+                "value": 6.8931,
+                "ci95": [
+                  5.652,
+                  8.043
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.0374,
+                "rmse_ci95": [
+                  -0.001,
+                  0.071
+                ],
+                "mse_change_percent": 1.09,
+                "mse_change_percent_ci95": [
+                  -0.03,
+                  1.88
+                ],
+                "significant": false,
+                "share_first_better": 0.03
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": 0.0065,
+                "rmse_ci95": [
+                  -0.048,
+                  0.056
+                ],
+                "mse_change_percent": 0.19,
+                "mse_change_percent_ci95": [
+                  -1.42,
+                  1.59
+                ],
+                "significant": false,
+                "share_first_better": 0.416
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.0141,
+                "rmse_ci95": [
+                  -0.01,
+                  0.036
+                ],
+                "mse_change_percent": 0.41,
+                "mse_change_percent_ci95": [
+                  -0.32,
+                  0.98
+                ],
+                "significant": false,
+                "share_first_better": 0.128
+              }
+            }
+          }
+        },
+        "xgboost": {
+          "all": {
+            "n_hours": 35063,
+            "rmse": {
+              "persistence": {
+                "value": 3.3704,
+                "ci95": [
+                  3.21,
+                  3.544
+                ]
+              },
+              "xgboost": {
+                "value": 2.6565,
+                "ci95": [
+                  2.541,
+                  2.778
+                ]
+              },
+              "xgboost A single": {
+                "value": 2.6705,
+                "ci95": [
+                  2.553,
+                  2.794
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 2.6521,
+                "ci95": [
+                  2.535,
+                  2.775
+                ]
+              },
+              "xgboost C gated": {
+                "value": 2.6673,
+                "ci95": [
+                  2.551,
+                  2.791
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.014,
+                "rmse_ci95": [
+                  0.012,
+                  0.016
+                ],
+                "mse_change_percent": 1.06,
+                "mse_change_percent_ci95": [
+                  0.89,
+                  1.21
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.0044,
+                "rmse_ci95": [
+                  -0.01,
+                  0.001
+                ],
+                "mse_change_percent": -0.33,
+                "mse_change_percent_ci95": [
+                  -0.75,
+                  0.05
+                ],
+                "significant": false,
+                "share_first_better": 0.955
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.0108,
+                "rmse_ci95": [
+                  0.008,
+                  0.013
+                ],
+                "mse_change_percent": 0.82,
+                "mse_change_percent_ci95": [
+                  0.65,
+                  0.98
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "rmse": {
+              "persistence": {
+                "value": 3.2359,
+                "ci95": [
+                  3.113,
+                  3.363
+                ]
+              },
+              "xgboost": {
+                "value": 2.5679,
+                "ci95": [
+                  2.476,
+                  2.663
+                ]
+              },
+              "xgboost A single": {
+                "value": 2.5811,
+                "ci95": [
+                  2.487,
+                  2.678
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 2.5648,
+                "ci95": [
+                  2.471,
+                  2.663
+                ]
+              },
+              "xgboost C gated": {
+                "value": 2.579,
+                "ci95": [
+                  2.486,
+                  2.675
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.0132,
+                "rmse_ci95": [
+                  0.011,
+                  0.016
+                ],
+                "mse_change_percent": 1.03,
+                "mse_change_percent_ci95": [
+                  0.85,
+                  1.2
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.0031,
+                "rmse_ci95": [
+                  -0.008,
+                  0.002
+                ],
+                "mse_change_percent": -0.24,
+                "mse_change_percent_ci95": [
+                  -0.66,
+                  0.14
+                ],
+                "significant": false,
+                "share_first_better": 0.879
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.0111,
+                "rmse_ci95": [
+                  0.009,
+                  0.013
+                ],
+                "mse_change_percent": 0.87,
+                "mse_change_percent_ci95": [
+                  0.7,
+                  1.04
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse": {
+              "persistence": {
+                "value": 9.8253,
+                "ci95": [
+                  8.406,
+                  11.053
+                ]
+              },
+              "xgboost": {
+                "value": 7.1727,
+                "ci95": [
+                  6.337,
+                  7.924
+                ]
+              },
+              "xgboost A single": {
+                "value": 7.2216,
+                "ci95": [
+                  6.359,
+                  7.992
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 7.1205,
+                "ci95": [
+                  6.262,
+                  7.888
+                ]
+              },
+              "xgboost C gated": {
+                "value": 7.1787,
+                "ci95": [
+                  6.334,
+                  7.941
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.0489,
+                "rmse_ci95": [
+                  -0.008,
+                  0.093
+                ],
+                "mse_change_percent": 1.37,
+                "mse_change_percent_ci95": [
+                  -0.26,
+                  2.55
+                ],
+                "significant": false,
+                "share_first_better": 0.042
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.0523,
+                "rmse_ci95": [
+                  -0.107,
+                  -0.007
+                ],
+                "mse_change_percent": -1.45,
+                "mse_change_percent_ci95": [
+                  -3.17,
+                  -0.19
+                ],
+                "significant": true,
+                "share_first_better": 0.99
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.0059,
+                "rmse_ci95": [
+                  -0.01,
+                  0.021
+                ],
+                "mse_change_percent": 0.17,
+                "mse_change_percent_ci95": [
+                  -0.3,
+                  0.58
+                ],
+                "significant": false,
+                "share_first_better": 0.222
+              }
+            }
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse": {
+              "persistence": {
+                "value": 15.9553,
+                "ci95": [
+                  12.895,
+                  18.319
+                ]
+              },
+              "xgboost": {
+                "value": 11.6867,
+                "ci95": [
+                  8.804,
+                  13.939
+                ]
+              },
+              "xgboost A single": {
+                "value": 11.8627,
+                "ci95": [
+                  9.361,
+                  14.085
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 11.5867,
+                "ci95": [
+                  8.844,
+                  13.734
+                ]
+              },
+              "xgboost C gated": {
+                "value": 11.6867,
+                "ci95": [
+                  8.804,
+                  13.939
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.176,
+                "rmse_ci95": [
+                  0.054,
+                  0.556
+                ],
+                "mse_change_percent": 3.03,
+                "mse_change_percent_ci95": [
+                  1.0,
+                  13.04
+                ],
+                "significant": true,
+                "share_first_better": 0.009
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.1001,
+                "rmse_ci95": [
+                  -0.211,
+                  0.04
+                ],
+                "mse_change_percent": -1.71,
+                "mse_change_percent_ci95": [
+                  -3.37,
+                  0.9
+                ],
+                "significant": false,
+                "share_first_better": 0.868
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.0,
+                "rmse_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "mse_change_percent": 0.0,
+                "mse_change_percent_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "significant": false,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "first 6 h after Dst falls to -50": {
+            "n_hours": 246,
+            "rmse": {
+              "persistence": {
+                "value": 10.0049,
+                "ci95": [
+                  8.222,
+                  11.989
+                ]
+              },
+              "xgboost": {
+                "value": 6.8354,
+                "ci95": [
+                  5.611,
+                  8.147
+                ]
+              },
+              "xgboost A single": {
+                "value": 6.8903,
+                "ci95": [
+                  5.655,
+                  8.222
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 6.8453,
+                "ci95": [
+                  5.602,
+                  8.187
+                ]
+              },
+              "xgboost C gated": {
+                "value": 6.8446,
+                "ci95": [
+                  5.612,
+                  8.171
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.0549,
+                "rmse_ci95": [
+                  0.02,
+                  0.088
+                ],
+                "mse_change_percent": 1.61,
+                "mse_change_percent_ci95": [
+                  0.63,
+                  2.54
+                ],
+                "significant": true,
+                "share_first_better": 0.001
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": 0.01,
+                "rmse_ci95": [
+                  -0.044,
+                  0.055
+                ],
+                "mse_change_percent": 0.29,
+                "mse_change_percent_ci95": [
+                  -1.37,
+                  1.53
+                ],
+                "significant": false,
+                "share_first_better": 0.343
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.0092,
+                "rmse_ci95": [
+                  -0.015,
+                  0.03
+                ],
+                "mse_change_percent": 0.27,
+                "mse_change_percent_ci95": [
+                  -0.49,
+                  0.85
+                ],
+                "significant": false,
+                "share_first_better": 0.222
+              }
+            }
+          }
+        }
+      },
+      "mean_error": {
+        "gru": {
+          "all": {
+            "persistence": -0.0003,
+            "gru": 0.0374,
+            "gru A single": 0.0001,
+            "gru B 6 h UT blocks": 0.001,
+            "gru C gated": 0.0007
+          },
+          "quiet (Dst > -50)": {
+            "persistence": -0.0233,
+            "gru": 0.0154,
+            "gru A single": -0.0207,
+            "gru B 6 h UT blocks": -0.0201,
+            "gru C gated": -0.0216
+          },
+          "storm (Dst <= -50)": {
+            "persistence": 2.2044,
+            "gru": 2.1392,
+            "gru A single": 1.9916,
+            "gru B 6 h UT blocks": 2.0268,
+            "gru C gated": 2.1395
+          },
+          "intense (Dst <= -100)": {
+            "persistence": 2.5714,
+            "gru": 1.8361,
+            "gru A single": 1.7195,
+            "gru B 6 h UT blocks": 2.0544,
+            "gru C gated": 1.8361
+          },
+          "first 6 h after Dst falls to -50": {
+            "persistence": 0.9431,
+            "gru": 0.5659,
+            "gru A single": 0.4579,
+            "gru B 6 h UT blocks": 0.4717,
+            "gru C gated": 0.5663
+          }
+        },
+        "xgboost": {
+          "all": {
+            "persistence": -0.0003,
+            "xgboost": 0.0371,
+            "xgboost A single": -0.0002,
+            "xgboost B 6 h UT blocks": 0.0003,
+            "xgboost C gated": -0.001
+          },
+          "quiet (Dst > -50)": {
+            "persistence": -0.0233,
+            "xgboost": 0.0143,
+            "xgboost A single": -0.0215,
+            "xgboost B 6 h UT blocks": -0.0218,
+            "xgboost C gated": -0.0242
+          },
+          "storm (Dst <= -50)": {
+            "persistence": 2.2044,
+            "xgboost": 2.223,
+            "xgboost A single": 2.0439,
+            "xgboost B 6 h UT blocks": 2.1229,
+            "xgboost C gated": 2.2223
+          },
+          "intense (Dst <= -100)": {
+            "persistence": 2.5714,
+            "xgboost": 2.3674,
+            "xgboost A single": 2.0633,
+            "xgboost B 6 h UT blocks": 2.5462,
+            "xgboost C gated": 2.3674
+          },
+          "first 6 h after Dst falls to -50": {
+            "persistence": 0.9431,
+            "xgboost": 0.6801,
+            "xgboost A single": 0.5715,
+            "xgboost B 6 h UT blocks": 0.6121,
+            "xgboost C gated": 0.679
+          }
+        }
+      },
+      "skill_vs_persistence": {
+        "gru": {
+          "all": {
+            "gru": 0.3955,
+            "gru A single": 0.3884,
+            "gru B 6 h UT blocks": 0.3958,
+            "gru C gated": 0.3895
+          },
+          "quiet (Dst > -50)": {
+            "gru": 0.3875,
+            "gru A single": 0.3802,
+            "gru B 6 h UT blocks": 0.3872,
+            "gru C gated": 0.3811
+          },
+          "storm (Dst <= -50)": {
+            "gru": 0.4783,
+            "gru A single": 0.4736,
+            "gru B 6 h UT blocks": 0.4847,
+            "gru C gated": 0.4769
+          },
+          "intense (Dst <= -100)": {
+            "gru": 0.5613,
+            "gru A single": 0.5515,
+            "gru B 6 h UT blocks": 0.5635,
+            "gru C gated": 0.5613
+          },
+          "first 6 h after Dst falls to -50": {
+            "gru": 0.5273,
+            "gru A single": 0.5221,
+            "gru B 6 h UT blocks": 0.5264,
+            "gru C gated": 0.5253
+          }
+        },
+        "xgboost": {
+          "all": {
+            "xgboost": 0.3788,
+            "xgboost A single": 0.3722,
+            "xgboost B 6 h UT blocks": 0.3808,
+            "xgboost C gated": 0.3737
+          },
+          "quiet (Dst > -50)": {
+            "xgboost": 0.3703,
+            "xgboost A single": 0.3638,
+            "xgboost B 6 h UT blocks": 0.3718,
+            "xgboost C gated": 0.3648
+          },
+          "storm (Dst <= -50)": {
+            "xgboost": 0.4671,
+            "xgboost A single": 0.4598,
+            "xgboost B 6 h UT blocks": 0.4748,
+            "xgboost C gated": 0.4662
+          },
+          "intense (Dst <= -100)": {
+            "xgboost": 0.4635,
+            "xgboost A single": 0.4472,
+            "xgboost B 6 h UT blocks": 0.4726,
+            "xgboost C gated": 0.4635
+          },
+          "first 6 h after Dst falls to -50": {
+            "xgboost": 0.5332,
+            "xgboost A single": 0.5257,
+            "xgboost B 6 h UT blocks": 0.5319,
+            "xgboost C gated": 0.532
+          }
+        }
+      },
+      "promising": {
+        "gru A single": false,
+        "gru B 6 h UT blocks": false,
+        "gru C gated": false,
+        "xgboost A single": false,
+        "xgboost B 6 h UT blocks": false,
+        "xgboost C gated": false
+      }
+    },
+    "newest hour error (issue 30 copy)": {
+      "n_hours": 35063,
+      "n_hours_onset": 246,
+      "w_chosen": {
+        "gru A single": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "gru B 6 h UT blocks": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "gru C gated": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost A single": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost B 6 h UT blocks": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost C gated": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        }
+      },
+      "mse_change_percent_fixed_w_all_validation": {
+        "gru A single": {
+          "w=0.02": {
+            "mse_change_percent": -28.87
+          },
+          "w=0.05": {
+            "mse_change_percent": -28.2
+          },
+          "w=0.1": {
+            "mse_change_percent": -27.03
+          },
+          "w=0.2": {
+            "mse_change_percent": -24.79
+          }
+        },
+        "gru B 6 h UT blocks": {
+          "w=0.02": {
+            "mse_change_percent": -28.49
+          },
+          "w=0.05": {
+            "mse_change_percent": -27.42
+          },
+          "w=0.1": {
+            "mse_change_percent": -25.56
+          },
+          "w=0.2": {
+            "mse_change_percent": -21.87
+          }
+        },
+        "gru C gated": {
+          "w=0.02": {
+            "mse_change_percent": -27.94
+          },
+          "w=0.05": {
+            "mse_change_percent": -27.31
+          },
+          "w=0.1": {
+            "mse_change_percent": -26.22
+          },
+          "w=0.2": {
+            "mse_change_percent": -24.15
+          }
+        },
+        "xgboost A single": {
+          "w=0.02": {
+            "mse_change_percent": -29.17
+          },
+          "w=0.05": {
+            "mse_change_percent": -28.43
+          },
+          "w=0.1": {
+            "mse_change_percent": -27.16
+          },
+          "w=0.2": {
+            "mse_change_percent": -24.75
+          }
+        },
+        "xgboost B 6 h UT blocks": {
+          "w=0.02": {
+            "mse_change_percent": -28.83
+          },
+          "w=0.05": {
+            "mse_change_percent": -27.79
+          },
+          "w=0.1": {
+            "mse_change_percent": -25.92
+          },
+          "w=0.2": {
+            "mse_change_percent": -22.16
+          }
+        },
+        "xgboost C gated": {
+          "w=0.02": {
+            "mse_change_percent": -28.23
+          },
+          "w=0.05": {
+            "mse_change_percent": -27.55
+          },
+          "w=0.1": {
+            "mse_change_percent": -26.38
+          },
+          "w=0.2": {
+            "mse_change_percent": -24.18
+          }
+        }
+      },
+      "scores": {
+        "gru": {
+          "all": {
+            "n_hours": 35063,
+            "rmse": {
+              "persistence": {
+                "value": 6.002,
+                "ci95": [
+                  5.896,
+                  6.105
+                ]
+              },
+              "gru": {
+                "value": 6.3508,
+                "ci95": [
+                  6.276,
+                  6.42
+                ]
+              },
+              "gru A single": {
+                "value": 5.3562,
+                "ci95": [
+                  5.292,
+                  5.422
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 5.3706,
+                "ci95": [
+                  5.304,
+                  5.435
+                ]
+              },
+              "gru C gated": {
+                "value": 5.3912,
+                "ci95": [
+                  5.321,
+                  5.463
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": -0.9946,
+                "rmse_ci95": [
+                  -1.055,
+                  -0.936
+                ],
+                "mse_change_percent": -28.87,
+                "mse_change_percent_ci95": [
+                  -30.29,
+                  -27.43
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.9803,
+                "rmse_ci95": [
+                  -1.042,
+                  -0.921
+                ],
+                "mse_change_percent": -28.49,
+                "mse_change_percent_ci95": [
+                  -29.95,
+                  -27.04
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru C gated minus gru": {
+                "rmse_value": -0.9596,
+                "rmse_ci95": [
+                  -1.02,
+                  -0.899
+                ],
+                "mse_change_percent": -27.94,
+                "mse_change_percent_ci95": [
+                  -29.43,
+                  -26.38
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "rmse": {
+              "persistence": {
+                "value": 5.9387,
+                "ci95": [
+                  5.85,
+                  6.023
+                ]
+              },
+              "gru": {
+                "value": 6.3334,
+                "ci95": [
+                  6.26,
+                  6.404
+                ]
+              },
+              "gru A single": {
+                "value": 5.3204,
+                "ci95": [
+                  5.26,
+                  5.382
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 5.3369,
+                "ci95": [
+                  5.276,
+                  5.397
+                ]
+              },
+              "gru C gated": {
+                "value": 5.3555,
+                "ci95": [
+                  5.293,
+                  5.42
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": -1.0129,
+                "rmse_ci95": [
+                  -1.072,
+                  -0.954
+                ],
+                "mse_change_percent": -29.43,
+                "mse_change_percent_ci95": [
+                  -30.79,
+                  -28.02
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.9965,
+                "rmse_ci95": [
+                  -1.056,
+                  -0.936
+                ],
+                "mse_change_percent": -28.99,
+                "mse_change_percent_ci95": [
+                  -30.36,
+                  -27.56
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru C gated minus gru": {
+                "rmse_value": -0.9779,
+                "rmse_ci95": [
+                  -1.037,
+                  -0.918
+                ],
+                "mse_change_percent": -28.5,
+                "mse_change_percent_ci95": [
+                  -29.89,
+                  -27.06
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse": {
+              "persistence": {
+                "value": 10.4153,
+                "ci95": [
+                  8.911,
+                  11.516
+                ]
+              },
+              "gru": {
+                "value": 7.8455,
+                "ci95": [
+                  6.958,
+                  8.586
+                ]
+              },
+              "gru A single": {
+                "value": 8.0785,
+                "ci95": [
+                  7.261,
+                  8.824
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 7.9625,
+                "ci95": [
+                  7.109,
+                  8.698
+                ]
+              },
+              "gru C gated": {
+                "value": 8.1164,
+                "ci95": [
+                  7.26,
+                  8.915
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.233,
+                "rmse_ci95": [
+                  -0.049,
+                  0.584
+                ],
+                "mse_change_percent": 6.03,
+                "mse_change_percent_ci95": [
+                  -1.23,
+                  16.41
+                ],
+                "significant": false,
+                "share_first_better": 0.04
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": 0.117,
+                "rmse_ci95": [
+                  -0.215,
+                  0.519
+                ],
+                "mse_change_percent": 3.0,
+                "mse_change_percent_ci95": [
+                  -5.37,
+                  14.23
+                ],
+                "significant": false,
+                "share_first_better": 0.222
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.2709,
+                "rmse_ci95": [
+                  0.159,
+                  0.469
+                ],
+                "mse_change_percent": 7.03,
+                "mse_change_percent_ci95": [
+                  4.1,
+                  12.63
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse": {
+              "persistence": {
+                "value": 15.7988,
+                "ci95": [
+                  11.18,
+                  18.334
+                ]
+              },
+              "gru": {
+                "value": 10.5083,
+                "ci95": [
+                  8.911,
+                  11.923
+                ]
+              },
+              "gru A single": {
+                "value": 10.7432,
+                "ci95": [
+                  8.712,
+                  12.738
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 10.8436,
+                "ci95": [
+                  8.63,
+                  12.819
+                ]
+              },
+              "gru C gated": {
+                "value": 10.5083,
+                "ci95": [
+                  8.911,
+                  11.923
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.2349,
+                "rmse_ci95": [
+                  -0.2,
+                  0.815
+                ],
+                "mse_change_percent": 4.52,
+                "mse_change_percent_ci95": [
+                  -4.43,
+                  14.14
+                ],
+                "significant": false,
+                "share_first_better": 0.276
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": 0.3353,
+                "rmse_ci95": [
+                  -0.282,
+                  0.896
+                ],
+                "mse_change_percent": 6.48,
+                "mse_change_percent_ci95": [
+                  -6.22,
+                  15.59
+                ],
+                "significant": false,
+                "share_first_better": 0.141
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.0,
+                "rmse_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "mse_change_percent": 0.0,
+                "mse_change_percent_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "significant": false,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "first 6 h after Dst falls to -50": {
+            "n_hours": 246,
+            "rmse": {
+              "persistence": {
+                "value": 10.6023,
+                "ci95": [
+                  9.167,
+                  12.193
+                ]
+              },
+              "gru": {
+                "value": 8.133,
+                "ci95": [
+                  7.083,
+                  9.189
+                ]
+              },
+              "gru A single": {
+                "value": 7.7569,
+                "ci95": [
+                  6.756,
+                  8.756
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 7.7018,
+                "ci95": [
+                  6.682,
+                  8.75
+                ]
+              },
+              "gru C gated": {
+                "value": 8.516,
+                "ci95": [
+                  7.459,
+                  9.634
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": -0.3761,
+                "rmse_ci95": [
+                  -0.778,
+                  0.019
+                ],
+                "mse_change_percent": -9.04,
+                "mse_change_percent_ci95": [
+                  -18.3,
+                  0.52
+                ],
+                "significant": false,
+                "share_first_better": 0.967
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.4312,
+                "rmse_ci95": [
+                  -0.838,
+                  -0.047
+                ],
+                "mse_change_percent": -10.32,
+                "mse_change_percent_ci95": [
+                  -19.83,
+                  -1.13
+                ],
+                "significant": true,
+                "share_first_better": 0.986
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.3829,
+                "rmse_ci95": [
+                  0.252,
+                  0.508
+                ],
+                "mse_change_percent": 9.64,
+                "mse_change_percent_ci95": [
+                  6.39,
+                  13.24
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          }
+        },
+        "xgboost": {
+          "all": {
+            "n_hours": 35063,
+            "rmse": {
+              "persistence": {
+                "value": 6.002,
+                "ci95": [
+                  5.896,
+                  6.105
+                ]
+              },
+              "xgboost": {
+                "value": 6.2823,
+                "ci95": [
+                  6.21,
+                  6.351
+                ]
+              },
+              "xgboost A single": {
+                "value": 5.2874,
+                "ci95": [
+                  5.218,
+                  5.356
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 5.2997,
+                "ci95": [
+                  5.229,
+                  5.368
+                ]
+              },
+              "xgboost C gated": {
+                "value": 5.3223,
+                "ci95": [
+                  5.249,
+                  5.399
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": -0.9949,
+                "rmse_ci95": [
+                  -1.055,
+                  -0.936
+                ],
+                "mse_change_percent": -29.17,
+                "mse_change_percent_ci95": [
+                  -30.64,
+                  -27.65
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.9826,
+                "rmse_ci95": [
+                  -1.044,
+                  -0.923
+                ],
+                "mse_change_percent": -28.83,
+                "mse_change_percent_ci95": [
+                  -30.33,
+                  -27.33
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": -0.96,
+                "rmse_ci95": [
+                  -1.02,
+                  -0.897
+                ],
+                "mse_change_percent": -28.23,
+                "mse_change_percent_ci95": [
+                  -29.76,
+                  -26.58
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "rmse": {
+              "persistence": {
+                "value": 5.9387,
+                "ci95": [
+                  5.85,
+                  6.023
+                ]
+              },
+              "xgboost": {
+                "value": 6.2624,
+                "ci95": [
+                  6.19,
+                  6.331
+                ]
+              },
+              "xgboost A single": {
+                "value": 5.2477,
+                "ci95": [
+                  5.186,
+                  5.311
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 5.2625,
+                "ci95": [
+                  5.201,
+                  5.324
+                ]
+              },
+              "xgboost C gated": {
+                "value": 5.2839,
+                "ci95": [
+                  5.218,
+                  5.35
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": -1.0147,
+                "rmse_ci95": [
+                  -1.073,
+                  -0.956
+                ],
+                "mse_change_percent": -29.78,
+                "mse_change_percent_ci95": [
+                  -31.18,
+                  -28.34
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -1.0,
+                "rmse_ci95": [
+                  -1.06,
+                  -0.941
+                ],
+                "mse_change_percent": -29.39,
+                "mse_change_percent_ci95": [
+                  -30.82,
+                  -27.9
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": -0.9785,
+                "rmse_ci95": [
+                  -1.037,
+                  -0.918
+                ],
+                "mse_change_percent": -28.81,
+                "mse_change_percent_ci95": [
+                  -30.23,
+                  -27.29
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse": {
+              "persistence": {
+                "value": 10.4153,
+                "ci95": [
+                  8.911,
+                  11.516
+                ]
+              },
+              "xgboost": {
+                "value": 7.9603,
+                "ci95": [
+                  6.935,
+                  8.724
+                ]
+              },
+              "xgboost A single": {
+                "value": 8.2451,
+                "ci95": [
+                  7.35,
+                  8.992
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 8.1116,
+                "ci95": [
+                  7.197,
+                  8.899
+                ]
+              },
+              "xgboost C gated": {
+                "value": 8.2069,
+                "ci95": [
+                  7.189,
+                  9.005
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.2849,
+                "rmse_ci95": [
+                  0.06,
+                  0.629
+                ],
+                "mse_change_percent": 7.29,
+                "mse_change_percent_ci95": [
+                  1.52,
+                  17.85
+                ],
+                "significant": true,
+                "share_first_better": 0.006
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": 0.1514,
+                "rmse_ci95": [
+                  -0.128,
+                  0.567
+                ],
+                "mse_change_percent": 3.84,
+                "mse_change_percent_ci95": [
+                  -3.11,
+                  15.69
+                ],
+                "significant": false,
+                "share_first_better": 0.133
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.2467,
+                "rmse_ci95": [
+                  0.143,
+                  0.443
+                ],
+                "mse_change_percent": 6.29,
+                "mse_change_percent_ci95": [
+                  3.59,
+                  12.08
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse": {
+              "persistence": {
+                "value": 15.7988,
+                "ci95": [
+                  11.18,
+                  18.334
+                ]
+              },
+              "xgboost": {
+                "value": 11.5915,
+                "ci95": [
+                  7.436,
+                  14.344
+                ]
+              },
+              "xgboost A single": {
+                "value": 11.9952,
+                "ci95": [
+                  7.913,
+                  15.094
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 12.0168,
+                "ci95": [
+                  7.738,
+                  14.94
+                ]
+              },
+              "xgboost C gated": {
+                "value": 11.5915,
+                "ci95": [
+                  7.436,
+                  14.344
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.4037,
+                "rmse_ci95": [
+                  0.135,
+                  0.75
+                ],
+                "mse_change_percent": 7.09,
+                "mse_change_percent_ci95": [
+                  2.33,
+                  13.22
+                ],
+                "significant": true,
+                "share_first_better": 0.007
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": 0.4252,
+                "rmse_ci95": [
+                  0.184,
+                  0.682
+                ],
+                "mse_change_percent": 7.47,
+                "mse_change_percent_ci95": [
+                  3.58,
+                  11.6
+                ],
+                "significant": true,
+                "share_first_better": 0.007
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": -0.0,
+                "rmse_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "mse_change_percent": -0.0,
+                "mse_change_percent_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "significant": false,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "first 6 h after Dst falls to -50": {
+            "n_hours": 246,
+            "rmse": {
+              "persistence": {
+                "value": 10.6023,
+                "ci95": [
+                  9.167,
+                  12.193
+                ]
+              },
+              "xgboost": {
+                "value": 8.0898,
+                "ci95": [
+                  6.952,
+                  9.252
+                ]
+              },
+              "xgboost A single": {
+                "value": 7.7573,
+                "ci95": [
+                  6.632,
+                  8.881
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 7.726,
+                "ci95": [
+                  6.558,
+                  8.922
+                ]
+              },
+              "xgboost C gated": {
+                "value": 8.4458,
+                "ci95": [
+                  7.284,
+                  9.628
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": -0.3325,
+                "rmse_ci95": [
+                  -0.758,
+                  0.069
+                ],
+                "mse_change_percent": -8.05,
+                "mse_change_percent_ci95": [
+                  -18.12,
+                  1.76
+                ],
+                "significant": false,
+                "share_first_better": 0.949
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.3639,
+                "rmse_ci95": [
+                  -0.823,
+                  0.075
+                ],
+                "mse_change_percent": -8.79,
+                "mse_change_percent_ci95": [
+                  -19.59,
+                  1.84
+                ],
+                "significant": false,
+                "share_first_better": 0.951
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.356,
+                "rmse_ci95": [
+                  0.23,
+                  0.474
+                ],
+                "mse_change_percent": 8.99,
+                "mse_change_percent_ci95": [
+                  5.95,
+                  12.61
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          }
+        }
+      },
+      "mean_error": {
+        "gru": {
+          "all": {
+            "persistence": -2.9709,
+            "gru": -3.4304,
+            "gru A single": -0.0056,
+            "gru B 6 h UT blocks": -0.0195,
+            "gru C gated": -0.1377
+          },
+          "quiet (Dst > -50)": {
+            "persistence": -2.9914,
+            "gru": -3.4547,
+            "gru A single": -0.0244,
+            "gru B 6 h UT blocks": -0.0403,
+            "gru C gated": -0.131
+          },
+          "storm (Dst <= -50)": {
+            "persistence": -1.0011,
+            "gru": -1.103,
+            "gru A single": 1.7938,
+            "gru B 6 h UT blocks": 1.9705,
+            "gru C gated": -0.7841
+          },
+          "intense (Dst <= -100)": {
+            "persistence": 0.5051,
+            "gru": -0.1521,
+            "gru A single": 2.0969,
+            "gru B 6 h UT blocks": 2.7922,
+            "gru C gated": -0.1521
+          },
+          "first 6 h after Dst falls to -50": {
+            "persistence": -2.0911,
+            "gru": -2.4784,
+            "gru A single": 0.8626,
+            "gru B 6 h UT blocks": 0.745,
+            "gru C gated": -1.9997
+          }
+        },
+        "xgboost": {
+          "all": {
+            "persistence": -2.9709,
+            "xgboost": -3.4103,
+            "xgboost A single": -0.006,
+            "xgboost B 6 h UT blocks": -0.0203,
+            "xgboost C gated": -0.1374
+          },
+          "quiet (Dst > -50)": {
+            "persistence": -2.9914,
+            "xgboost": -3.436,
+            "xgboost A single": -0.0258,
+            "xgboost B 6 h UT blocks": -0.0426,
+            "xgboost C gated": -0.1322
+          },
+          "storm (Dst <= -50)": {
+            "persistence": -1.0011,
+            "xgboost": -0.9507,
+            "xgboost A single": 1.8892,
+            "xgboost B 6 h UT blocks": 2.1216,
+            "xgboost C gated": -0.6346
+          },
+          "intense (Dst <= -100)": {
+            "persistence": 0.5051,
+            "xgboost": 0.527,
+            "xgboost A single": 2.6231,
+            "xgboost B 6 h UT blocks": 3.446,
+            "xgboost C gated": 0.527
+          },
+          "first 6 h after Dst falls to -50": {
+            "persistence": -2.0911,
+            "xgboost": -2.3012,
+            "xgboost A single": 1.007,
+            "xgboost B 6 h UT blocks": 0.9293,
+            "xgboost C gated": -1.8258
+          }
+        }
+      },
+      "skill_vs_persistence": {
+        "gru": {
+          "all": {
+            "gru": -0.1196,
+            "gru A single": 0.2036,
+            "gru B 6 h UT blocks": 0.1993,
+            "gru C gated": 0.1932
+          },
+          "quiet (Dst > -50)": {
+            "gru": -0.1373,
+            "gru A single": 0.1974,
+            "gru B 6 h UT blocks": 0.1924,
+            "gru C gated": 0.1868
+          },
+          "storm (Dst <= -50)": {
+            "gru": 0.4326,
+            "gru A single": 0.3984,
+            "gru B 6 h UT blocks": 0.4155,
+            "gru C gated": 0.3927
+          },
+          "intense (Dst <= -100)": {
+            "gru": 0.5576,
+            "gru A single": 0.5376,
+            "gru B 6 h UT blocks": 0.5289,
+            "gru C gated": 0.5576
+          },
+          "first 6 h after Dst falls to -50": {
+            "gru": 0.4116,
+            "gru A single": 0.4647,
+            "gru B 6 h UT blocks": 0.4723,
+            "gru C gated": 0.3548
+          }
+        },
+        "xgboost": {
+          "all": {
+            "xgboost": -0.0956,
+            "xgboost A single": 0.2239,
+            "xgboost B 6 h UT blocks": 0.2203,
+            "xgboost C gated": 0.2137
+          },
+          "quiet (Dst > -50)": {
+            "xgboost": -0.112,
+            "xgboost A single": 0.2192,
+            "xgboost B 6 h UT blocks": 0.2148,
+            "xgboost C gated": 0.2084
+          },
+          "storm (Dst <= -50)": {
+            "xgboost": 0.4159,
+            "xgboost A single": 0.3733,
+            "xgboost B 6 h UT blocks": 0.3934,
+            "xgboost C gated": 0.3791
+          },
+          "intense (Dst <= -100)": {
+            "xgboost": 0.4617,
+            "xgboost A single": 0.4235,
+            "xgboost B 6 h UT blocks": 0.4215,
+            "xgboost C gated": 0.4617
+          },
+          "first 6 h after Dst falls to -50": {
+            "xgboost": 0.4178,
+            "xgboost A single": 0.4647,
+            "xgboost B 6 h UT blocks": 0.469,
+            "xgboost C gated": 0.3654
+          }
+        }
+      },
+      "promising": {
+        "gru A single": true,
+        "gru B 6 h UT blocks": true,
+        "gru C gated": true,
+        "xgboost A single": true,
+        "xgboost B 6 h UT blocks": true,
+        "xgboost C gated": true
+      }
+    },
+    "weekly baseline offset (issue 23 copy)": {
+      "n_hours": 35063,
+      "n_hours_onset": 414,
+      "w_chosen": {
+        "gru A single": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "gru B 6 h UT blocks": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "gru C gated": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost A single": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost B 6 h UT blocks": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost C gated": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        }
+      },
+      "mse_change_percent_fixed_w_all_validation": {
+        "gru A single": {
+          "w=0.02": {
+            "mse_change_percent": -3.81
+          },
+          "w=0.05": {
+            "mse_change_percent": -3.08
+          },
+          "w=0.1": {
+            "mse_change_percent": -1.01
+          },
+          "w=0.2": {
+            "mse_change_percent": 3.97
+          }
+        },
+        "gru B 6 h UT blocks": {
+          "w=0.02": {
+            "mse_change_percent": -3.23
+          },
+          "w=0.05": {
+            "mse_change_percent": -2.68
+          },
+          "w=0.1": {
+            "mse_change_percent": -0.73
+          },
+          "w=0.2": {
+            "mse_change_percent": 4.76
+          }
+        },
+        "gru C gated": {
+          "w=0.02": {
+            "mse_change_percent": -3.32
+          },
+          "w=0.05": {
+            "mse_change_percent": -2.85
+          },
+          "w=0.1": {
+            "mse_change_percent": -1.23
+          },
+          "w=0.2": {
+            "mse_change_percent": 2.89
+          }
+        },
+        "xgboost A single": {
+          "w=0.02": {
+            "mse_change_percent": -5.02
+          },
+          "w=0.05": {
+            "mse_change_percent": -4.04
+          },
+          "w=0.1": {
+            "mse_change_percent": -1.62
+          },
+          "w=0.2": {
+            "mse_change_percent": 3.77
+          }
+        },
+        "xgboost B 6 h UT blocks": {
+          "w=0.02": {
+            "mse_change_percent": -4.44
+          },
+          "w=0.05": {
+            "mse_change_percent": -4.03
+          },
+          "w=0.1": {
+            "mse_change_percent": -2.11
+          },
+          "w=0.2": {
+            "mse_change_percent": 3.56
+          }
+        },
+        "xgboost C gated": {
+          "w=0.02": {
+            "mse_change_percent": -4.32
+          },
+          "w=0.05": {
+            "mse_change_percent": -3.65
+          },
+          "w=0.1": {
+            "mse_change_percent": -1.77
+          },
+          "w=0.2": {
+            "mse_change_percent": 2.65
+          }
+        }
+      },
+      "scores": {
+        "gru": {
+          "all": {
+            "n_hours": 35063,
+            "rmse": {
+              "persistence": {
+                "value": 3.537,
+                "ci95": [
+                  3.388,
+                  3.706
+                ]
+              },
+              "gru": {
+                "value": 2.9505,
+                "ci95": [
+                  2.845,
+                  3.061
+                ]
+              },
+              "gru A single": {
+                "value": 2.8938,
+                "ci95": [
+                  2.788,
+                  3.008
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 2.9026,
+                "ci95": [
+                  2.797,
+                  3.017
+                ]
+              },
+              "gru C gated": {
+                "value": 2.9012,
+                "ci95": [
+                  2.794,
+                  3.015
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": -0.0568,
+                "rmse_ci95": [
+                  -0.069,
+                  -0.046
+                ],
+                "mse_change_percent": -3.81,
+                "mse_change_percent_ci95": [
+                  -4.7,
+                  -3.06
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.048,
+                "rmse_ci95": [
+                  -0.061,
+                  -0.036
+                ],
+                "mse_change_percent": -3.23,
+                "mse_change_percent_ci95": [
+                  -4.12,
+                  -2.41
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru C gated minus gru": {
+                "rmse_value": -0.0493,
+                "rmse_ci95": [
+                  -0.061,
+                  -0.04
+                ],
+                "mse_change_percent": -3.32,
+                "mse_change_percent_ci95": [
+                  -4.14,
+                  -2.63
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34144,
+            "rmse": {
+              "persistence": {
+                "value": 3.3541,
+                "ci95": [
+                  3.243,
+                  3.47
+                ]
+              },
+              "gru": {
+                "value": 2.8373,
+                "ci95": [
+                  2.754,
+                  2.92
+                ]
+              },
+              "gru A single": {
+                "value": 2.7875,
+                "ci95": [
+                  2.701,
+                  2.874
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 2.7972,
+                "ci95": [
+                  2.708,
+                  2.885
+                ]
+              },
+              "gru C gated": {
+                "value": 2.787,
+                "ci95": [
+                  2.7,
+                  2.874
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": -0.0498,
+                "rmse_ci95": [
+                  -0.062,
+                  -0.039
+                ],
+                "mse_change_percent": -3.48,
+                "mse_change_percent_ci95": [
+                  -4.34,
+                  -2.74
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.0401,
+                "rmse_ci95": [
+                  -0.053,
+                  -0.028
+                ],
+                "mse_change_percent": -2.8,
+                "mse_change_percent_ci95": [
+                  -3.74,
+                  -1.97
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru C gated minus gru": {
+                "rmse_value": -0.0503,
+                "rmse_ci95": [
+                  -0.062,
+                  -0.04
+                ],
+                "mse_change_percent": -3.52,
+                "mse_change_percent_ci95": [
+                  -4.35,
+                  -2.79
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 919,
+            "rmse": {
+              "persistence": {
+                "value": 7.7035,
+                "ci95": [
+                  6.744,
+                  8.654
+                ]
+              },
+              "gru": {
+                "value": 5.7492,
+                "ci95": [
+                  5.222,
+                  6.242
+                ]
+              },
+              "gru A single": {
+                "value": 5.5509,
+                "ci95": [
+                  4.941,
+                  6.092
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 5.5433,
+                "ci95": [
+                  4.961,
+                  6.082
+                ]
+              },
+              "gru C gated": {
+                "value": 5.7056,
+                "ci95": [
+                  5.158,
+                  6.212
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": -0.1983,
+                "rmse_ci95": [
+                  -0.295,
+                  -0.129
+                ],
+                "mse_change_percent": -6.78,
+                "mse_change_percent_ci95": [
+                  -10.71,
+                  -4.23
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.2059,
+                "rmse_ci95": [
+                  -0.283,
+                  -0.145
+                ],
+                "mse_change_percent": -7.04,
+                "mse_change_percent_ci95": [
+                  -10.27,
+                  -4.74
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru C gated minus gru": {
+                "rmse_value": -0.0436,
+                "rmse_ci95": [
+                  -0.076,
+                  -0.022
+                ],
+                "mse_change_percent": -1.51,
+                "mse_change_percent_ci95": [
+                  -2.79,
+                  -0.74
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 39,
+            "rmse": {
+              "persistence": {
+                "value": 16.0895,
+                "ci95": [
+                  10.863,
+                  18.382
+                ]
+              },
+              "gru": {
+                "value": 10.6548,
+                "ci95": [
+                  8.439,
+                  13.177
+                ]
+              },
+              "gru A single": {
+                "value": 10.6942,
+                "ci95": [
+                  7.709,
+                  13.284
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 10.5948,
+                "ci95": [
+                  8.277,
+                  13.085
+                ]
+              },
+              "gru C gated": {
+                "value": 10.6548,
+                "ci95": [
+                  8.439,
+                  13.177
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.0394,
+                "rmse_ci95": [
+                  -0.592,
+                  0.134
+                ],
+                "mse_change_percent": 0.74,
+                "mse_change_percent_ci95": [
+                  -14.17,
+                  2.4
+                ],
+                "significant": false,
+                "share_first_better": 0.266
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.0599,
+                "rmse_ci95": [
+                  -0.162,
+                  0.023
+                ],
+                "mse_change_percent": -1.12,
+                "mse_change_percent_ci95": [
+                  -3.81,
+                  0.45
+                ],
+                "significant": false,
+                "share_first_better": 0.907
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.0,
+                "rmse_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "mse_change_percent": 0.0,
+                "mse_change_percent_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "significant": false,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "first 6 h after Dst falls to -50": {
+            "n_hours": 414,
+            "rmse": {
+              "persistence": {
+                "value": 8.9728,
+                "ci95": [
+                  7.413,
+                  10.519
+                ]
+              },
+              "gru": {
+                "value": 6.0428,
+                "ci95": [
+                  5.103,
+                  6.975
+                ]
+              },
+              "gru A single": {
+                "value": 5.9228,
+                "ci95": [
+                  4.92,
+                  6.897
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 5.9078,
+                "ci95": [
+                  4.924,
+                  6.883
+                ]
+              },
+              "gru C gated": {
+                "value": 5.9504,
+                "ci95": [
+                  4.973,
+                  6.919
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": -0.1201,
+                "rmse_ci95": [
+                  -0.213,
+                  -0.041
+                ],
+                "mse_change_percent": -3.93,
+                "mse_change_percent_ci95": [
+                  -7.73,
+                  -1.25
+                ],
+                "significant": true,
+                "share_first_better": 0.998
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.135,
+                "rmse_ci95": [
+                  -0.213,
+                  -0.063
+                ],
+                "mse_change_percent": -4.42,
+                "mse_change_percent_ci95": [
+                  -7.71,
+                  -1.91
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru C gated minus gru": {
+                "rmse_value": -0.0925,
+                "rmse_ci95": [
+                  -0.14,
+                  -0.051
+                ],
+                "mse_change_percent": -3.04,
+                "mse_change_percent_ci95": [
+                  -5.29,
+                  -1.47
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          }
+        },
+        "xgboost": {
+          "all": {
+            "n_hours": 35063,
+            "rmse": {
+              "persistence": {
+                "value": 3.537,
+                "ci95": [
+                  3.388,
+                  3.706
+                ]
+              },
+              "xgboost": {
+                "value": 2.9959,
+                "ci95": [
+                  2.888,
+                  3.109
+                ]
+              },
+              "xgboost A single": {
+                "value": 2.9197,
+                "ci95": [
+                  2.81,
+                  3.038
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 2.9286,
+                "ci95": [
+                  2.817,
+                  3.044
+                ]
+              },
+              "xgboost C gated": {
+                "value": 2.9304,
+                "ci95": [
+                  2.819,
+                  3.048
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": -0.0761,
+                "rmse_ci95": [
+                  -0.091,
+                  -0.064
+                ],
+                "mse_change_percent": -5.02,
+                "mse_change_percent_ci95": [
+                  -6.01,
+                  -4.17
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.0672,
+                "rmse_ci95": [
+                  -0.083,
+                  -0.053
+                ],
+                "mse_change_percent": -4.44,
+                "mse_change_percent_ci95": [
+                  -5.49,
+                  -3.5
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": -0.0655,
+                "rmse_ci95": [
+                  -0.078,
+                  -0.054
+                ],
+                "mse_change_percent": -4.32,
+                "mse_change_percent_ci95": [
+                  -5.26,
+                  -3.52
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34144,
+            "rmse": {
+              "persistence": {
+                "value": 3.3541,
+                "ci95": [
+                  3.243,
+                  3.47
+                ]
+              },
+              "xgboost": {
+                "value": 2.8737,
+                "ci95": [
+                  2.787,
+                  2.96
+                ]
+              },
+              "xgboost A single": {
+                "value": 2.8075,
+                "ci95": [
+                  2.718,
+                  2.899
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 2.8169,
+                "ci95": [
+                  2.728,
+                  2.906
+                ]
+              },
+              "xgboost C gated": {
+                "value": 2.8064,
+                "ci95": [
+                  2.716,
+                  2.897
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": -0.0662,
+                "rmse_ci95": [
+                  -0.079,
+                  -0.054
+                ],
+                "mse_change_percent": -4.56,
+                "mse_change_percent_ci95": [
+                  -5.51,
+                  -3.68
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.0568,
+                "rmse_ci95": [
+                  -0.072,
+                  -0.043
+                ],
+                "mse_change_percent": -3.91,
+                "mse_change_percent_ci95": [
+                  -5.01,
+                  -2.95
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": -0.0673,
+                "rmse_ci95": [
+                  -0.081,
+                  -0.056
+                ],
+                "mse_change_percent": -4.63,
+                "mse_change_percent_ci95": [
+                  -5.57,
+                  -3.81
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 919,
+            "rmse": {
+              "persistence": {
+                "value": 7.7035,
+                "ci95": [
+                  6.744,
+                  8.654
+                ]
+              },
+              "xgboost": {
+                "value": 5.9678,
+                "ci95": [
+                  5.446,
+                  6.448
+                ]
+              },
+              "xgboost A single": {
+                "value": 5.6929,
+                "ci95": [
+                  5.072,
+                  6.248
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 5.6936,
+                "ci95": [
+                  5.104,
+                  6.237
+                ]
+              },
+              "xgboost C gated": {
+                "value": 5.9174,
+                "ci95": [
+                  5.377,
+                  6.409
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": -0.2749,
+                "rmse_ci95": [
+                  -0.396,
+                  -0.179
+                ],
+                "mse_change_percent": -9.0,
+                "mse_change_percent_ci95": [
+                  -13.72,
+                  -5.54
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.2741,
+                "rmse_ci95": [
+                  -0.366,
+                  -0.199
+                ],
+                "mse_change_percent": -8.98,
+                "mse_change_percent_ci95": [
+                  -12.74,
+                  -6.21
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": -0.0503,
+                "rmse_ci95": [
+                  -0.086,
+                  -0.027
+                ],
+                "mse_change_percent": -1.68,
+                "mse_change_percent_ci95": [
+                  -3.04,
+                  -0.87
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 39,
+            "rmse": {
+              "persistence": {
+                "value": 16.0895,
+                "ci95": [
+                  10.863,
+                  18.382
+                ]
+              },
+              "xgboost": {
+                "value": 11.757,
+                "ci95": [
+                  6.74,
+                  13.977
+                ]
+              },
+              "xgboost A single": {
+                "value": 11.8557,
+                "ci95": [
+                  5.878,
+                  14.169
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 11.5867,
+                "ci95": [
+                  6.543,
+                  13.735
+                ]
+              },
+              "xgboost C gated": {
+                "value": 11.757,
+                "ci95": [
+                  6.74,
+                  13.977
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.0987,
+                "rmse_ci95": [
+                  -0.661,
+                  0.209
+                ],
+                "mse_change_percent": 1.69,
+                "mse_change_percent_ci95": [
+                  -17.33,
+                  3.34
+                ],
+                "significant": false,
+                "share_first_better": 0.138
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.1703,
+                "rmse_ci95": [
+                  -0.326,
+                  0.013
+                ],
+                "mse_change_percent": -2.88,
+                "mse_change_percent_ci95": [
+                  -9.77,
+                  0.23
+                ],
+                "significant": false,
+                "share_first_better": 0.948
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.0,
+                "rmse_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "mse_change_percent": 0.0,
+                "mse_change_percent_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "significant": false,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "first 6 h after Dst falls to -50": {
+            "n_hours": 414,
+            "rmse": {
+              "persistence": {
+                "value": 8.9728,
+                "ci95": [
+                  7.413,
+                  10.519
+                ]
+              },
+              "xgboost": {
+                "value": 6.2304,
+                "ci95": [
+                  5.255,
+                  7.203
+                ]
+              },
+              "xgboost A single": {
+                "value": 6.0553,
+                "ci95": [
+                  4.998,
+                  7.099
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 6.0431,
+                "ci95": [
+                  5.013,
+                  7.069
+                ]
+              },
+              "xgboost C gated": {
+                "value": 6.1229,
+                "ci95": [
+                  5.103,
+                  7.124
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": -0.1751,
+                "rmse_ci95": [
+                  -0.289,
+                  -0.081
+                ],
+                "mse_change_percent": -5.54,
+                "mse_change_percent_ci95": [
+                  -10.16,
+                  -2.38
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.1873,
+                "rmse_ci95": [
+                  -0.281,
+                  -0.104
+                ],
+                "mse_change_percent": -5.92,
+                "mse_change_percent_ci95": [
+                  -9.99,
+                  -2.95
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": -0.1075,
+                "rmse_ci95": [
+                  -0.159,
+                  -0.063
+                ],
+                "mse_change_percent": -3.42,
+                "mse_change_percent_ci95": [
+                  -5.78,
+                  -1.78
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          }
+        }
+      },
+      "mean_error": {
+        "gru": {
+          "all": {
+            "persistence": -0.0007,
+            "gru": 0.4768,
+            "gru A single": 0.0002,
+            "gru B 6 h UT blocks": 0.0037,
+            "gru C gated": 0.0606
+          },
+          "quiet (Dst > -50)": {
+            "persistence": -0.0367,
+            "gru": 0.4284,
+            "gru A single": -0.0381,
+            "gru B 6 h UT blocks": -0.0415,
+            "gru C gated": 0.0022
+          },
+          "storm (Dst <= -50)": {
+            "persistence": 1.3392,
+            "gru": 2.2747,
+            "gru A single": 1.4253,
+            "gru B 6 h UT blocks": 1.6827,
+            "gru C gated": 2.2271
+          },
+          "intense (Dst <= -100)": {
+            "persistence": 2.7692,
+            "gru": 2.4801,
+            "gru A single": 2.0329,
+            "gru B 6 h UT blocks": 2.3966,
+            "gru C gated": 2.4801
+          },
+          "first 6 h after Dst falls to -50": {
+            "persistence": 1.4591,
+            "gru": 1.8326,
+            "gru A single": 1.0758,
+            "gru B 6 h UT blocks": 1.2641,
+            "gru C gated": 1.727
+          }
+        },
+        "xgboost": {
+          "all": {
+            "persistence": -0.0007,
+            "xgboost": 0.5608,
+            "xgboost A single": 0.0001,
+            "xgboost B 6 h UT blocks": 0.0034,
+            "xgboost C gated": 0.0701
+          },
+          "quiet (Dst > -50)": {
+            "persistence": -0.0367,
+            "xgboost": 0.5063,
+            "xgboost A single": -0.0431,
+            "xgboost B 6 h UT blocks": -0.048,
+            "xgboost C gated": 0.0038
+          },
+          "storm (Dst <= -50)": {
+            "persistence": 1.3392,
+            "xgboost": 2.5855,
+            "xgboost A single": 1.6033,
+            "xgboost B 6 h UT blocks": 1.9153,
+            "xgboost C gated": 2.5329
+          },
+          "intense (Dst <= -100)": {
+            "persistence": 2.7692,
+            "xgboost": 2.6349,
+            "xgboost A single": 2.0662,
+            "xgboost B 6 h UT blocks": 2.5549,
+            "xgboost C gated": 2.6349
+          },
+          "first 6 h after Dst falls to -50": {
+            "persistence": 1.4591,
+            "xgboost": 2.1759,
+            "xgboost A single": 1.3325,
+            "xgboost B 6 h UT blocks": 1.5413,
+            "xgboost C gated": 2.0593
+          }
+        }
+      },
+      "skill_vs_persistence": {
+        "gru": {
+          "all": {
+            "gru": 0.3041,
+            "gru A single": 0.3306,
+            "gru B 6 h UT blocks": 0.3266,
+            "gru C gated": 0.3272
+          },
+          "quiet (Dst > -50)": {
+            "gru": 0.2844,
+            "gru A single": 0.3093,
+            "gru B 6 h UT blocks": 0.3045,
+            "gru C gated": 0.3096
+          },
+          "storm (Dst <= -50)": {
+            "gru": 0.443,
+            "gru A single": 0.4808,
+            "gru B 6 h UT blocks": 0.4822,
+            "gru C gated": 0.4514
+          },
+          "intense (Dst <= -100)": {
+            "gru": 0.5615,
+            "gru A single": 0.5582,
+            "gru B 6 h UT blocks": 0.5664,
+            "gru C gated": 0.5615
+          },
+          "first 6 h after Dst falls to -50": {
+            "gru": 0.5465,
+            "gru A single": 0.5643,
+            "gru B 6 h UT blocks": 0.5665,
+            "gru C gated": 0.5602
+          }
+        },
+        "xgboost": {
+          "all": {
+            "xgboost": 0.2826,
+            "xgboost A single": 0.3186,
+            "xgboost B 6 h UT blocks": 0.3144,
+            "xgboost C gated": 0.3136
+          },
+          "quiet (Dst > -50)": {
+            "xgboost": 0.2659,
+            "xgboost A single": 0.2994,
+            "xgboost B 6 h UT blocks": 0.2946,
+            "xgboost C gated": 0.2999
+          },
+          "storm (Dst <= -50)": {
+            "xgboost": 0.3999,
+            "xgboost A single": 0.4539,
+            "xgboost B 6 h UT blocks": 0.4537,
+            "xgboost C gated": 0.4099
+          },
+          "intense (Dst <= -100)": {
+            "xgboost": 0.466,
+            "xgboost A single": 0.457,
+            "xgboost B 6 h UT blocks": 0.4814,
+            "xgboost C gated": 0.466
+          },
+          "first 6 h after Dst falls to -50": {
+            "xgboost": 0.5179,
+            "xgboost A single": 0.5446,
+            "xgboost B 6 h UT blocks": 0.5464,
+            "xgboost C gated": 0.5344
+          }
+        }
+      },
+      "promising": {
+        "gru A single": true,
+        "gru B 6 h UT blocks": true,
+        "gru C gated": true,
+        "xgboost A single": true,
+        "xgboost B 6 h UT blocks": true,
+        "xgboost C gated": true
+      }
+    },
+    "offset plus newest hour error": {
+      "n_hours": 35063,
+      "n_hours_onset": 414,
+      "w_chosen": {
+        "gru A single": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "gru B 6 h UT blocks": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "gru C gated": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost A single": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost B 6 h UT blocks": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        },
+        "xgboost C gated": {
+          "fit 2017-2018, score 2019-2020": 0.02,
+          "fit 2019-2020, score 2017-2018": 0.02
+        }
+      },
+      "mse_change_percent_fixed_w_all_validation": {
+        "gru A single": {
+          "w=0.02": {
+            "mse_change_percent": -23.14
+          },
+          "w=0.05": {
+            "mse_change_percent": -22.64
+          },
+          "w=0.1": {
+            "mse_change_percent": -21.5
+          },
+          "w=0.2": {
+            "mse_change_percent": -19.23
+          }
+        },
+        "gru B 6 h UT blocks": {
+          "w=0.02": {
+            "mse_change_percent": -22.3
+          },
+          "w=0.05": {
+            "mse_change_percent": -21.4
+          },
+          "w=0.1": {
+            "mse_change_percent": -19.6
+          },
+          "w=0.2": {
+            "mse_change_percent": -15.67
+          }
+        },
+        "gru C gated": {
+          "w=0.02": {
+            "mse_change_percent": -21.43
+          },
+          "w=0.05": {
+            "mse_change_percent": -21.05
+          },
+          "w=0.1": {
+            "mse_change_percent": -20.11
+          },
+          "w=0.2": {
+            "mse_change_percent": -18.2
+          }
+        },
+        "xgboost A single": {
+          "w=0.02": {
+            "mse_change_percent": -22.42
+          },
+          "w=0.05": {
+            "mse_change_percent": -21.81
+          },
+          "w=0.1": {
+            "mse_change_percent": -20.52
+          },
+          "w=0.2": {
+            "mse_change_percent": -18.02
+          }
+        },
+        "xgboost B 6 h UT blocks": {
+          "w=0.02": {
+            "mse_change_percent": -21.59
+          },
+          "w=0.05": {
+            "mse_change_percent": -20.72
+          },
+          "w=0.1": {
+            "mse_change_percent": -18.87
+          },
+          "w=0.2": {
+            "mse_change_percent": -14.77
+          }
+        },
+        "xgboost C gated": {
+          "w=0.02": {
+            "mse_change_percent": -20.84
+          },
+          "w=0.05": {
+            "mse_change_percent": -20.37
+          },
+          "w=0.1": {
+            "mse_change_percent": -19.31
+          },
+          "w=0.2": {
+            "mse_change_percent": -17.22
+          }
+        }
+      },
+      "scores": {
+        "gru": {
+          "all": {
+            "n_hours": 35063,
+            "rmse": {
+              "persistence": {
+                "value": 6.1005,
+                "ci95": [
+                  5.995,
+                  6.203
+                ]
+              },
+              "gru": {
+                "value": 6.2318,
+                "ci95": [
+                  6.153,
+                  6.314
+                ]
+              },
+              "gru A single": {
+                "value": 5.4635,
+                "ci95": [
+                  5.395,
+                  5.533
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 5.4933,
+                "ci95": [
+                  5.424,
+                  5.56
+                ]
+              },
+              "gru C gated": {
+                "value": 5.5239,
+                "ci95": [
+                  5.451,
+                  5.599
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": -0.7683,
+                "rmse_ci95": [
+                  -0.827,
+                  -0.708
+                ],
+                "mse_change_percent": -23.14,
+                "mse_change_percent_ci95": [
+                  -24.66,
+                  -21.54
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.7385,
+                "rmse_ci95": [
+                  -0.797,
+                  -0.678
+                ],
+                "mse_change_percent": -22.3,
+                "mse_change_percent_ci95": [
+                  -23.82,
+                  -20.7
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru C gated minus gru": {
+                "rmse_value": -0.7079,
+                "rmse_ci95": [
+                  -0.77,
+                  -0.645
+                ],
+                "mse_change_percent": -21.43,
+                "mse_change_percent_ci95": [
+                  -23.07,
+                  -19.7
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34144,
+            "rmse": {
+              "persistence": {
+                "value": 6.0129,
+                "ci95": [
+                  5.928,
+                  6.091
+                ]
+              },
+              "gru": {
+                "value": 6.217,
+                "ci95": [
+                  6.14,
+                  6.298
+                ]
+              },
+              "gru A single": {
+                "value": 5.4188,
+                "ci95": [
+                  5.358,
+                  5.485
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 5.4462,
+                "ci95": [
+                  5.384,
+                  5.512
+                ]
+              },
+              "gru C gated": {
+                "value": 5.4809,
+                "ci95": [
+                  5.416,
+                  5.549
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": -0.7982,
+                "rmse_ci95": [
+                  -0.856,
+                  -0.738
+                ],
+                "mse_change_percent": -24.03,
+                "mse_change_percent_ci95": [
+                  -25.52,
+                  -22.46
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": -0.7709,
+                "rmse_ci95": [
+                  -0.828,
+                  -0.712
+                ],
+                "mse_change_percent": -23.26,
+                "mse_change_percent_ci95": [
+                  -24.71,
+                  -21.72
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "gru C gated minus gru": {
+                "rmse_value": -0.7362,
+                "rmse_ci95": [
+                  -0.795,
+                  -0.675
+                ],
+                "mse_change_percent": -22.28,
+                "mse_change_percent_ci95": [
+                  -23.82,
+                  -20.65
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 919,
+            "rmse": {
+              "persistence": {
+                "value": 8.7538,
+                "ci95": [
+                  7.805,
+                  9.614
+                ]
+              },
+              "gru": {
+                "value": 6.7578,
+                "ci95": [
+                  6.2,
+                  7.225
+                ]
+              },
+              "gru A single": {
+                "value": 6.9219,
+                "ci95": [
+                  6.416,
+                  7.379
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 7.0251,
+                "ci95": [
+                  6.515,
+                  7.479
+                ]
+              },
+              "gru C gated": {
+                "value": 6.9357,
+                "ci95": [
+                  6.399,
+                  7.404
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.1641,
+                "rmse_ci95": [
+                  0.014,
+                  0.331
+                ],
+                "mse_change_percent": 4.92,
+                "mse_change_percent_ci95": [
+                  0.4,
+                  10.46
+                ],
+                "significant": true,
+                "share_first_better": 0.017
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": 0.2674,
+                "rmse_ci95": [
+                  0.089,
+                  0.485
+                ],
+                "mse_change_percent": 8.07,
+                "mse_change_percent_ci95": [
+                  2.56,
+                  15.6
+                ],
+                "significant": true,
+                "share_first_better": 0.003
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.1779,
+                "rmse_ci95": [
+                  0.128,
+                  0.249
+                ],
+                "mse_change_percent": 5.33,
+                "mse_change_percent_ci95": [
+                  3.78,
+                  7.72
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 39,
+            "rmse": {
+              "persistence": {
+                "value": 15.6179,
+                "ci95": [
+                  7.006,
+                  18.176
+                ]
+              },
+              "gru": {
+                "value": 10.3563,
+                "ci95": [
+                  5.008,
+                  13.101
+                ]
+              },
+              "gru A single": {
+                "value": 10.6468,
+                "ci95": [
+                  6.444,
+                  13.882
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 10.7628,
+                "ci95": [
+                  7.864,
+                  13.859
+                ]
+              },
+              "gru C gated": {
+                "value": 10.3563,
+                "ci95": [
+                  5.008,
+                  13.101
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.2905,
+                "rmse_ci95": [
+                  -0.392,
+                  1.87
+                ],
+                "mse_change_percent": 5.69,
+                "mse_change_percent_ci95": [
+                  -8.99,
+                  85.33
+                ],
+                "significant": false,
+                "share_first_better": 0.168
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": 0.4065,
+                "rmse_ci95": [
+                  -0.419,
+                  3.563
+                ],
+                "mse_change_percent": 8.0,
+                "mse_change_percent_ci95": [
+                  -9.6,
+                  174.64
+                ],
+                "significant": false,
+                "share_first_better": 0.11
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.0,
+                "rmse_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "mse_change_percent": 0.0,
+                "mse_change_percent_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "significant": false,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "first 6 h after Dst falls to -50": {
+            "n_hours": 414,
+            "rmse": {
+              "persistence": {
+                "value": 9.6725,
+                "ci95": [
+                  8.425,
+                  10.97
+                ]
+              },
+              "gru": {
+                "value": 7.09,
+                "ci95": [
+                  6.28,
+                  7.963
+                ]
+              },
+              "gru A single": {
+                "value": 7.2045,
+                "ci95": [
+                  6.403,
+                  8.044
+                ]
+              },
+              "gru B 6 h UT blocks": {
+                "value": 7.2525,
+                "ci95": [
+                  6.435,
+                  8.107
+                ]
+              },
+              "gru C gated": {
+                "value": 7.468,
+                "ci95": [
+                  6.662,
+                  8.324
+                ]
+              }
+            },
+            "differences": {
+              "gru A single minus gru": {
+                "rmse_value": 0.1145,
+                "rmse_ci95": [
+                  -0.16,
+                  0.368
+                ],
+                "mse_change_percent": 3.26,
+                "mse_change_percent_ci95": [
+                  -4.34,
+                  11.24
+                ],
+                "significant": false,
+                "share_first_better": 0.2
+              },
+              "gru B 6 h UT blocks minus gru": {
+                "rmse_value": 0.1626,
+                "rmse_ci95": [
+                  -0.119,
+                  0.424
+                ],
+                "mse_change_percent": 4.64,
+                "mse_change_percent_ci95": [
+                  -3.39,
+                  12.51
+                ],
+                "significant": false,
+                "share_first_better": 0.132
+              },
+              "gru C gated minus gru": {
+                "rmse_value": 0.378,
+                "rmse_ci95": [
+                  0.295,
+                  0.461
+                ],
+                "mse_change_percent": 10.95,
+                "mse_change_percent_ci95": [
+                  8.17,
+                  13.93
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          }
+        },
+        "xgboost": {
+          "all": {
+            "n_hours": 35063,
+            "rmse": {
+              "persistence": {
+                "value": 6.1005,
+                "ci95": [
+                  5.995,
+                  6.203
+                ]
+              },
+              "xgboost": {
+                "value": 6.1189,
+                "ci95": [
+                  6.038,
+                  6.201
+                ]
+              },
+              "xgboost A single": {
+                "value": 5.3895,
+                "ci95": [
+                  5.318,
+                  5.462
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 5.4182,
+                "ci95": [
+                  5.346,
+                  5.489
+                ]
+              },
+              "xgboost C gated": {
+                "value": 5.4442,
+                "ci95": [
+                  5.368,
+                  5.523
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": -0.7294,
+                "rmse_ci95": [
+                  -0.788,
+                  -0.667
+                ],
+                "mse_change_percent": -22.42,
+                "mse_change_percent_ci95": [
+                  -23.99,
+                  -20.73
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.7008,
+                "rmse_ci95": [
+                  -0.76,
+                  -0.639
+                ],
+                "mse_change_percent": -21.59,
+                "mse_change_percent_ci95": [
+                  -23.2,
+                  -19.92
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": -0.6748,
+                "rmse_ci95": [
+                  -0.736,
+                  -0.611
+                ],
+                "mse_change_percent": -20.84,
+                "mse_change_percent_ci95": [
+                  -22.5,
+                  -19.08
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34144,
+            "rmse": {
+              "persistence": {
+                "value": 6.0129,
+                "ci95": [
+                  5.928,
+                  6.091
+                ]
+              },
+              "xgboost": {
+                "value": 6.1015,
+                "ci95": [
+                  6.025,
+                  6.181
+                ]
+              },
+              "xgboost A single": {
+                "value": 5.3399,
+                "ci95": [
+                  5.278,
+                  5.406
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 5.3656,
+                "ci95": [
+                  5.303,
+                  5.432
+                ]
+              },
+              "xgboost C gated": {
+                "value": 5.3995,
+                "ci95": [
+                  5.332,
+                  5.468
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": -0.7616,
+                "rmse_ci95": [
+                  -0.82,
+                  -0.7
+                ],
+                "mse_change_percent": -23.41,
+                "mse_change_percent_ci95": [
+                  -24.96,
+                  -21.75
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": -0.7359,
+                "rmse_ci95": [
+                  -0.795,
+                  -0.676
+                ],
+                "mse_change_percent": -22.67,
+                "mse_change_percent_ci95": [
+                  -24.2,
+                  -21.07
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": -0.702,
+                "rmse_ci95": [
+                  -0.763,
+                  -0.64
+                ],
+                "mse_change_percent": -21.69,
+                "mse_change_percent_ci95": [
+                  -23.29,
+                  -19.98
+                ],
+                "significant": true,
+                "share_first_better": 1.0
+              }
+            }
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 919,
+            "rmse": {
+              "persistence": {
+                "value": 8.7538,
+                "ci95": [
+                  7.805,
+                  9.614
+                ]
+              },
+              "xgboost": {
+                "value": 6.7347,
+                "ci95": [
+                  6.104,
+                  7.27
+                ]
+              },
+              "xgboost A single": {
+                "value": 6.9857,
+                "ci95": [
+                  6.418,
+                  7.482
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 7.1,
+                "ci95": [
+                  6.558,
+                  7.583
+                ]
+              },
+              "xgboost C gated": {
+                "value": 6.901,
+                "ci95": [
+                  6.294,
+                  7.436
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.251,
+                "rmse_ci95": [
+                  0.095,
+                  0.44
+                ],
+                "mse_change_percent": 7.59,
+                "mse_change_percent_ci95": [
+                  2.73,
+                  14.13
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": 0.3653,
+                "rmse_ci95": [
+                  0.169,
+                  0.6
+                ],
+                "mse_change_percent": 11.14,
+                "mse_change_percent_ci95": [
+                  4.94,
+                  19.95
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.1663,
+                "rmse_ci95": [
+                  0.115,
+                  0.241
+                ],
+                "mse_change_percent": 5.0,
+                "mse_change_percent_ci95": [
+                  3.38,
+                  7.66
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 39,
+            "rmse": {
+              "persistence": {
+                "value": 15.6179,
+                "ci95": [
+                  7.006,
+                  18.176
+                ]
+              },
+              "xgboost": {
+                "value": 11.2024,
+                "ci95": [
+                  4.435,
+                  14.218
+                ]
+              },
+              "xgboost A single": {
+                "value": 11.5888,
+                "ci95": [
+                  5.944,
+                  14.934
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 11.6073,
+                "ci95": [
+                  7.387,
+                  14.649
+                ]
+              },
+              "xgboost C gated": {
+                "value": 11.2024,
+                "ci95": [
+                  4.435,
+                  14.218
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.3864,
+                "rmse_ci95": [
+                  0.055,
+                  1.602
+                ],
+                "mse_change_percent": 7.02,
+                "mse_change_percent_ci95": [
+                  1.29,
+                  97.63
+                ],
+                "significant": true,
+                "share_first_better": 0.005
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": 0.4049,
+                "rmse_ci95": [
+                  -0.081,
+                  3.515
+                ],
+                "mse_change_percent": 7.36,
+                "mse_change_percent_ci95": [
+                  -1.91,
+                  206.34
+                ],
+                "significant": false,
+                "share_first_better": 0.032
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.0,
+                "rmse_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "mse_change_percent": 0.0,
+                "mse_change_percent_ci95": [
+                  0.0,
+                  0.0
+                ],
+                "significant": false,
+                "share_first_better": 0.0
+              }
+            }
+          },
+          "first 6 h after Dst falls to -50": {
+            "n_hours": 414,
+            "rmse": {
+              "persistence": {
+                "value": 9.6725,
+                "ci95": [
+                  8.425,
+                  10.97
+                ]
+              },
+              "xgboost": {
+                "value": 7.0791,
+                "ci95": [
+                  6.186,
+                  7.999
+                ]
+              },
+              "xgboost A single": {
+                "value": 7.2934,
+                "ci95": [
+                  6.397,
+                  8.264
+                ]
+              },
+              "xgboost B 6 h UT blocks": {
+                "value": 7.345,
+                "ci95": [
+                  6.431,
+                  8.323
+                ]
+              },
+              "xgboost C gated": {
+                "value": 7.4327,
+                "ci95": [
+                  6.562,
+                  8.349
+                ]
+              }
+            },
+            "differences": {
+              "xgboost A single minus xgboost": {
+                "rmse_value": 0.2144,
+                "rmse_ci95": [
+                  -0.088,
+                  0.475
+                ],
+                "mse_change_percent": 6.15,
+                "mse_change_percent_ci95": [
+                  -2.5,
+                  14.32
+                ],
+                "significant": false,
+                "share_first_better": 0.074
+              },
+              "xgboost B 6 h UT blocks minus xgboost": {
+                "rmse_value": 0.266,
+                "rmse_ci95": [
+                  -0.048,
+                  0.561
+                ],
+                "mse_change_percent": 7.66,
+                "mse_change_percent_ci95": [
+                  -1.28,
+                  16.47
+                ],
+                "significant": false,
+                "share_first_better": 0.043
+              },
+              "xgboost C gated minus xgboost": {
+                "rmse_value": 0.3536,
+                "rmse_ci95": [
+                  0.263,
+                  0.44
+                ],
+                "mse_change_percent": 10.24,
+                "mse_change_percent_ci95": [
+                  7.25,
+                  13.64
+                ],
+                "significant": true,
+                "share_first_better": 0.0
+              }
+            }
+          }
+        }
+      },
+      "mean_error": {
+        "gru": {
+          "all": {
+            "persistence": -2.9713,
+            "gru": -2.9751,
+            "gru A single": -0.0055,
+            "gru B 6 h UT blocks": -0.0167,
+            "gru C gated": -0.2535
+          },
+          "quiet (Dst > -50)": {
+            "persistence": -3.0094,
+            "gru": -3.0355,
+            "gru A single": -0.0476,
+            "gru B 6 h UT blocks": -0.0698,
+            "gru C gated": -0.2451
+          },
+          "storm (Dst <= -50)": {
+            "persistence": -1.5563,
+            "gru": -0.7302,
+            "gru A single": 1.5611,
+            "gru B 6 h UT blocks": 1.9534,
+            "gru C gated": -0.5655
+          },
+          "intense (Dst <= -100)": {
+            "persistence": 0.2151,
+            "gru": -0.008,
+            "gru A single": 1.9441,
+            "gru B 6 h UT blocks": 2.6302,
+            "gru C gated": -0.008
+          },
+          "first 6 h after Dst falls to -50": {
+            "persistence": -1.393,
+            "gru": -1.1159,
+            "gru A single": 1.4386,
+            "gru B 6 h UT blocks": 1.6339,
+            "gru C gated": -0.7377
+          }
+        },
+        "xgboost": {
+          "all": {
+            "persistence": -2.9713,
+            "xgboost": -2.867,
+            "xgboost A single": -0.0057,
+            "xgboost B 6 h UT blocks": -0.0169,
+            "xgboost C gated": -0.2399
+          },
+          "quiet (Dst > -50)": {
+            "persistence": -3.0094,
+            "xgboost": -2.9347,
+            "xgboost A single": -0.0539,
+            "xgboost B 6 h UT blocks": -0.0775,
+            "xgboost C gated": -0.2411
+          },
+          "storm (Dst <= -50)": {
+            "persistence": -1.5563,
+            "xgboost": -0.3504,
+            "xgboost A single": 1.7839,
+            "xgboost B 6 h UT blocks": 2.2327,
+            "xgboost C gated": -0.1923
+          },
+          "intense (Dst <= -100)": {
+            "persistence": 0.2151,
+            "xgboost": 0.3969,
+            "xgboost A single": 2.2593,
+            "xgboost B 6 h UT blocks": 3.0637,
+            "xgboost C gated": 0.3969
+          },
+          "first 6 h after Dst falls to -50": {
+            "persistence": -1.393,
+            "xgboost": -0.7782,
+            "xgboost A single": 1.6585,
+            "xgboost B 6 h UT blocks": 1.8783,
+            "xgboost C gated": -0.4147
+          }
+        }
+      },
+      "skill_vs_persistence": {
+        "gru": {
+          "all": {
+            "gru": -0.0435,
+            "gru A single": 0.1979,
+            "gru B 6 h UT blocks": 0.1891,
+            "gru C gated": 0.1801
+          },
+          "quiet (Dst > -50)": {
+            "gru": -0.0691,
+            "gru A single": 0.1878,
+            "gru B 6 h UT blocks": 0.1796,
+            "gru C gated": 0.1691
+          },
+          "storm (Dst <= -50)": {
+            "gru": 0.404,
+            "gru A single": 0.3747,
+            "gru B 6 h UT blocks": 0.3559,
+            "gru C gated": 0.3722
+          },
+          "intense (Dst <= -100)": {
+            "gru": 0.5603,
+            "gru A single": 0.5353,
+            "gru B 6 h UT blocks": 0.5251,
+            "gru C gated": 0.5603
+          },
+          "first 6 h after Dst falls to -50": {
+            "gru": 0.4627,
+            "gru A single": 0.4452,
+            "gru B 6 h UT blocks": 0.4378,
+            "gru C gated": 0.4039
+          }
+        },
+        "xgboost": {
+          "all": {
+            "xgboost": -0.0061,
+            "xgboost A single": 0.2195,
+            "xgboost B 6 h UT blocks": 0.2112,
+            "xgboost C gated": 0.2036
+          },
+          "quiet (Dst > -50)": {
+            "xgboost": -0.0297,
+            "xgboost A single": 0.2113,
+            "xgboost B 6 h UT blocks": 0.2037,
+            "xgboost C gated": 0.1936
+          },
+          "storm (Dst <= -50)": {
+            "xgboost": 0.4081,
+            "xgboost A single": 0.3632,
+            "xgboost B 6 h UT blocks": 0.3421,
+            "xgboost C gated": 0.3785
+          },
+          "intense (Dst <= -100)": {
+            "xgboost": 0.4855,
+            "xgboost A single": 0.4494,
+            "xgboost B 6 h UT blocks": 0.4476,
+            "xgboost C gated": 0.4855
+          },
+          "first 6 h after Dst falls to -50": {
+            "xgboost": 0.4644,
+            "xgboost A single": 0.4314,
+            "xgboost B 6 h UT blocks": 0.4234,
+            "xgboost C gated": 0.4095
+          }
+        }
+      },
+      "promising": {
+        "gru A single": true,
+        "gru B 6 h UT blocks": true,
+        "gru C gated": true,
+        "xgboost A single": true,
+        "xgboost B 6 h UT blocks": true,
+        "xgboost C gated": true
+      }
+    }
+  },
+  "seconds": 17
+}
