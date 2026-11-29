@@ -5,7 +5,8 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--colsample-bytree C] [--n-estimators T] [--seed S] [--objective {squarederror,pseudohuber,absolute}]
        [--huber-slope D] [--dst-offset-aug K] [--sw-noise-aug LEVEL] [--sw-noise-copies K]
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
-       [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--validation-only]
+       [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
+       [--validation-only]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -19,6 +20,9 @@ start from Dst(t-S), so the persistence rows are S+H hour persistence;
 an AR(1) error and adds _nnK; --dst-newest-flag K trains on the same copies and adds the
 feature dst_newest_unsettled (0 on clean rows, the error level of the copy on noisy rows) and
 the tag _nfK.
+--driver-block imf drops every feature that needs the plasma (speed, density, temperature and what is
+derived from them) and adds the tag _imf; no-density drops density, temperature and pressure only and
+adds _nodens (issue 65, see oculstorm/reduced.py); the default all is the production feature set.
 --sw-noise-aug LEVEL (off at 0, the default) adds K real-time like perturbed copies of the
 training years, see oculstorm/augment.py, and the tag _swnLEVEL; validation and test stay clean.
 --gap-aug K (off at 0, the default) adds K copies of the training years with real-time like IMF
@@ -42,6 +46,7 @@ sys.path.insert(0, str(ROOT))
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, load_hourly, split  # noqa: E402
 from oculstorm.features import HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, build_features, suffix, weight_tag  # noqa: E402
+from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
 from oculstorm.metrics import evaluate, persistence, storm_weights, trend_persistence  # noqa: E402
 
 PARAMS = dict(
@@ -179,6 +184,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="train on K extra copies of the train years with an AR(1) error on the newest Dst hour (0 = off)")
     parser.add_argument("--dst-newest-flag", type=int, default=0, metavar="K", choices=range(len(NOISE_LEVELS) + 1),
                         help="as --dst-newest-noise K, plus the feature dst_newest_unsettled: 0 on clean rows, the error level on the copies (0 = off)")
+    parser.add_argument("--driver-block", choices=list(DRIVER_BLOCKS), default="all",
+                        help="solar wind features kept: all (default, production), imf (no plasma) or no-density")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
     return parser
 
@@ -190,6 +197,8 @@ def main() -> None:
         parser.error("--ring-current cannot be combined with --dst-skip, --dst-newest-noise or --dst-newest-flag")
     if args.dst_skip and (args.dst_newest_noise or args.dst_newest_flag or args.dst_offset_aug):
         parser.error("--dst-skip cannot be combined with --dst-newest-noise, --dst-newest-flag or --dst-offset-aug")
+    if args.ring_current and args.driver_block != "all":
+        parser.error("--ring-current cannot be combined with --driver-block; its terms need the pressure")
     if args.dst_newest_noise and args.dst_newest_flag:
         parser.error("--dst-newest-noise and --dst-newest-flag cannot be combined; the flag option adds the same copies")
     if args.dst_newest_flag and args.dst_offset_aug:
@@ -208,11 +217,13 @@ def main() -> None:
     gaps = args.gap_aug if args.gap_aug_rate > 0 else 0
     variant += (f"_ga{gaps}" + (f"_r{args.gap_aug_rate:g}" if args.gap_aug_rate != 1 else "")) if gaps > 0 else ""
     variant += "_age" if args.gap_age else ""
+    variant += {"all": "", "imf": "_imf", "no-density": "_nodens"}[args.driver_block]
     variant += (f"_ds{skip}" if skip else "") + (f"_nf{flagged}" if flagged else f"_nn{newest}" if newest else "")
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip, **flag_feature)
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     X, y = build_features(df, **features)
+    X = X[block_columns(X.columns, args.driver_block)]
     (_, X_va, X_te), (_, y_va, y_te) = split(X), split(y)
     print(f"horizon: {h}h  storm weight: {peak:g}  ring current: {args.ring_current}  lags: {n_lags}  features: {X.shape[1]}  train: {len(split(X)[0]):,}  val: {len(split(X)[1]):,}")
     if params != PARAMS:
@@ -285,6 +296,7 @@ def main() -> None:
         "dst_skip": skip,
         "dst_newest_noise": args.dst_newest_noise,
         "dst_newest_flag": flagged,
+        "driver_block": args.driver_block,
         "train": f"1995-01-01 .. {VAL_START} (exclusive)",
         "validation": f"{VAL_START} .. {TEST_START} (exclusive)",
         "test": f"{TEST_START} .. {y_te.index.max()}",

@@ -1,10 +1,17 @@
 """The reduced model router of issue 65 looks at hour t and earlier only and leaves the production model alone."""
+import importlib.util
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from oculstorm import reduced
 from oculstorm.features import SOLAR_WIND, build_features
+
+SPEC = importlib.util.spec_from_file_location("train_xgb", Path(__file__).resolve().parent.parent / "scripts" / "train_xgb.py")
+train_xgb = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(train_xgb)
 
 
 def _table(n=400, seed=0, missing=0.2) -> pd.DataFrame:
@@ -78,3 +85,8 @@ def test_mask_copies_only_the_missing_pattern():
         assert (out[col].dropna() == omni[col][wind[col].notna()]).all()
     assert out["dst"].equals(omni["dst"])
 
+
+def test_driver_block_option_defaults_to_the_production_features():
+    assert train_xgb.build_parser().parse_args([]).driver_block == "all"
+    with pytest.raises(SystemExit):
+        train_xgb.build_parser().parse_args(["--driver-block", "plasma"])
