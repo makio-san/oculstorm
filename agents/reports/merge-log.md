@@ -58,3 +58,11 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-11-28T17:53Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
 | 2026-11-28T17:53Z | #61 | agents/experimenter-2026-11-28-4 | e7d3fa1 | merged | approved head, gates ok, 119 tests passed with data, no deploy paths touched |
 | 2026-11-28T17:53Z | #62 | agents/tuner-2026-11-28 | 8a6a213 | merged | approved head, gates ok, report only, 119 tests passed |
+| 2026-11-29T07:53Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py); commented |
+| 2026-11-29T07:53Z | #56 | agents/experimenter-2026-11-28-2 | e97e8c3 | skipped | conflicts with main (scripts/train_xgb.py); commented |
+| 2026-11-29T07:53Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main (scripts/train_gru.py, scripts/train_xgb.py); commented |
+| 2026-11-29T07:53Z | #52 | agents/experimenter-2026-11-27-4 | ec73609 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-29T07:53Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py); commented |
+| 2026-11-29T07:53Z | #68 | agents/experimenter-2026-11-29 | 2794506 | merged | approved head, gates ok, 126 tests passed with data, live run 46239906186 succeeded |
+| 2026-11-29T07:53Z | #67 | agents/experimenter-2026-11-29-2 | 97684b9 | skipped | conflicts with main after #68 (scripts/compare_models.py); commented |
+| 2026-11-29T07:53Z | #63 | agents/code-health-2026-11-29 | 0ee7348 | merged | approved head, gates ok, tests only, 126 tests passed with data |
