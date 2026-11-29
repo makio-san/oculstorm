@@ -4,6 +4,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --ensemble [--out PATH]
        python scripts/compare_models.py --shrink [--out PATH]
        python scripts/compare_models.py --bias-correct [--out PATH]
+       python scripts/compare_models.py --anchor-correct [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -20,6 +21,11 @@ newest Dst hour carries a real-time like error.
 With --bias-correct (experiment, validation only, issue 60) it subtracts a decaying average of
 the settled errors of the same production models from their forecasts, cross-fits the weight on
 the two halves of validation and scores it on clean and quick-look like perturbed copies.
+
+With --anchor-correct (experiment, validation only, issue 59) the newest Dst hour fed to the same
+production models is corrected by the error predicted from the known revision of the previous
+hour (oculstorm.anchor), on clean validation and on copies whose newest hour carries simulated
+quick-look errors; persistence stays the uncorrected quick-look value.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -504,6 +510,168 @@ def bias_experiment(out_path: Path) -> None:
             print(f"  mean error all: {block['mean_error'][m]['all']}")
 
 
+def ut_mean_profile(index: pd.DatetimeIndex, low: float = -8.0) -> np.ndarray:
+    """Mean of the newest hour error by UT hour: `low` nT at 05 to 06 UT, 0 at 17 to 01 UT, linear in between."""
+    knots_hour = [1, 5, 6, 17, 25]  # 25 is 01 UT of the next day
+    knots_value = [0.0, low, low, 0.0, 0.0]
+    hour = index.hour.to_numpy(dtype=float)
+    hour = np.where(hour < 1, hour + 24, hour)
+    return np.interp(hour, knots_hour, knots_value)
+
+
+def anchor_experiment(out_path: Path) -> None:
+    """Validation only: correct the unsettled newest Dst hour by the error predicted from past revisions."""
+    from oculstorm.anchor import MIN_HOURS, WINDOW, blend, blend_weight, revision_correction
+    from oculstorm.augment import NEWEST_ERROR, newest_hour_error
+    from oculstorm.data import TEST_START, VAL_START, load_hourly
+    from oculstorm.metrics import skill
+
+    started = time.time()
+    seed = 12345  # the issue 30 validation copy
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    settled = load_hourly()["dst"].reindex(hours).astype(float)
+    copies = {
+        "clean": pd.Series(0.0, index=hours),
+        "issue 30 copy": newest_hour_error(hours, seed),
+        "mismatch coefficient 0.3": newest_hour_error(hours, seed, coef=0.3),
+        "mismatch coefficient 0.8": newest_hour_error(hours, seed, coef=0.8),
+        "mismatch UT dependent mean": newest_hour_error(hours, seed, mean=0.0) + ut_mean_profile(hours),
+    }
+    families = ["gru", "xgboost"]
+    halves = [("2017-2018", hours < "2019-01-01"), ("2019-2020", hours >= "2019-01-01")]
+    production = validation_predictions()
+    results = {}
+    for copy_name, error in copies.items():
+        assert error.index.equals(hours)
+        raw = validation_predictions(error) if copy_name != "clean" else production
+        est = revision_correction(error)  # the revision of hour s is its error, known once s has settled
+        corrected_error = error - est["e_hat"]
+        corr = validation_predictions(corrected_error)
+        if copy_name == "clean":
+            # e_hat is exactly 0, so the corrected input is the production input; the zero error path only
+            # differs by float32 rounding of the GRU (below 1e-4 nT), so production is used as it is.
+            assert (est["e_hat"] == 0).all()
+            for m in families:
+                assert np.allclose(corr[m].to_numpy(), production[m].to_numpy(), rtol=0, atol=1e-4)
+            corr = production
+
+        # Variant B: blend toward the forecast of hour t issued at t-1 (variant A run), k cross-fitted.
+        corrected_input = settled + corrected_error
+        blends, ks = {}, {}
+        for m in families:
+            previous = corr[m].reindex(hours).shift(1)  # F(t | t-1), the forecast row t-1 issued
+            k_of_hour = pd.Series(np.nan, index=hours)
+            ks[m] = {}
+            for (fit_name, fit_mask), (score_name, score_mask) in [(halves[0], halves[1]), (halves[1], halves[0])]:
+                k = blend_weight(settled[fit_mask], corrected_input[fit_mask], previous[fit_mask])
+                k_of_hour[score_mask] = k
+                ks[m][f"fit {fit_name}, score {score_name}"] = round(k, 4)
+            blended = pd.Series(blend(corrected_input, previous, k_of_hour.to_numpy()), index=hours)
+            blends[m] = validation_predictions(blended - settled)[m]
+
+        frame = pd.DataFrame({"observed": raw["observed"], "persistence": raw["persistence"]})
+        for m in families:
+            frame[m] = raw[m]
+            frame[f"{m} corrected"] = corr[m]
+            frame[f"{m} corrected blend"] = blends[m]
+            frame[f"{m} oracle"] = production[m]  # e_hat = e: the input is the settled Dst(t)
+        frame = frame.dropna()
+        assert frame.index.max() < pd.Timestamp(TEST_START)
+
+        y = frame["observed"].to_numpy()
+        valid = est.index >= hours[MIN_HOURS]
+        lag1 = float(pd.Series(error.to_numpy()).autocorr(1)) if error.std() > 0 else 0.0
+        block = {
+            "n_hours": len(frame),
+            "error_realised": {"mean": round(float(error.mean()), 3), "sd": round(float(error.std()), 3), "lag1": round(lag1, 3)},
+            "estimate_realised": {
+                "m_mean": round(float(est["m"][valid].mean()), 3), "m_sd": round(float(est["m"][valid].std()), 3),
+                "rho_mean": round(float(est["rho"][valid].mean()), 3), "rho_sd": round(float(est["rho"][valid].std()), 3),
+                "rmse_newest_input_raw": round(float(np.sqrt(np.mean(error**2))), 3),
+                "rmse_newest_input_corrected": round(float(np.sqrt(np.mean(corrected_error**2))), 3),
+            },
+            "blend_k": ks,
+            "scores": {}, "scores_vs_persistence": {}, "skill_vs_persistence": {}, "oracle_gain_recovered": {}, "meets_policy_bar": {},
+        }
+        for m in families:
+            variants = [m, f"{m} corrected", f"{m} corrected blend", f"{m} oracle"]
+            scores = score(frame, ["persistence", *variants], reference=m)
+            block["scores"][m] = scores
+            block["scores_vs_persistence"][m] = score(frame, ["persistence", *variants], reference="persistence")
+            block["skill_vs_persistence"][m] = {}
+            block["oracle_gain_recovered"][m] = {}
+            for regime, mask_fn in REGIMES.items():
+                mask = mask_fn(y)
+                if not mask.any():
+                    continue
+                block["skill_vs_persistence"][m][regime] = {
+                    v: round(skill(y[mask], frame[v].to_numpy()[mask], frame["persistence"].to_numpy()[mask]), 4) for v in variants}
+                mse = {v: float(np.mean((y[mask] - frame[v].to_numpy()[mask]) ** 2)) for v in variants}
+                ceiling = mse[m] - mse[f"{m} oracle"]
+                block["oracle_gain_recovered"][m][regime] = {
+                    v: (round((mse[m] - mse[v]) / ceiling, 3) if abs(ceiling) > 1e-9 else None) for v in variants[1:3]}
+            for v in variants[1:3]:
+                d_all = scores["all"]["differences"][f"{v} minus {m}"]
+                d_storm = scores["storm (Dst <= -50)"]["differences"][f"{v} minus {m}"]
+                overall = d_all["mse_change_percent"] <= -2 and d_all["rmse_ci95"][1] < 0
+                storm = d_storm["mse_change_percent"] <= -3 and d_storm["rmse_ci95"][1] < 0 and d_all["mse_change_percent"] <= 1
+                block["meets_policy_bar"][v] = bool(overall or storm)
+        results[copy_name] = block
+
+    report = {
+        "issue": 59,
+        "experiment": "revision aware correction of the newest Dst hour: Dst_in(t) = QL(t) - e_hat(t), e_hat(t) = m + rho * (r(t-1) - m)",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used; the last validation "
+                "hour has no target in the cut table and is not scored",
+        "estimate": f"m = mean and rho = lag 1 autocorrelation (clipped to [0, 1]) of the revisions of the last {WINDOW} hours "
+                    f"before t; e_hat = 0 with fewer than {MIN_HOURS} past revisions; the revision of hour t-1 is its full error, "
+                    "known at t (it has settled, as in the issue 30 recipe)",
+        "variants": {
+            "corrected": "Dst_in(t) = QL(t) - e_hat(t) replaces Dst(t) in dst_lag0, dst_diff1, dst_diff3, dst_min24, dst_mean24 "
+                         "of XGBoost and in the newest hour of the GRU window",
+            "corrected blend": "variant B: Dst_in(t) = (1 - k) * (QL(t) - e_hat(t)) + k * F(t | t-1), F the same family's "
+                               "corrected forecast issued at t-1, k least squares against the settled Dst(t) on one half "
+                               "of validation, clipped to [0, 1], applied to the other half (both ways round)",
+            "oracle": "e_hat = e, the input is the settled Dst(t): the ceiling",
+        },
+        "inputs": {
+            "clean": "validation as it is; e_hat is exactly 0, so the corrected forecasts are the production forecasts (asserted within 1e-4 nT)",
+            "issue 30 copy": f"oculstorm.augment.newest_hour_error, seed {seed}, mean {NEWEST_ERROR[0]:g} nT, sd {NEWEST_ERROR[1]:g} "
+                             f"nT, coefficient {NEWEST_ERROR[2]:g}",
+            "mismatch coefficient 0.3": "same seed, mean and sd, coefficient 0.3",
+            "mismatch coefficient 0.8": "same seed, mean and sd, coefficient 0.8",
+            "mismatch UT dependent mean": "same seed, sd 4 nT, coefficient 0.6 around a mean of -8 nT at 05 to 06 UT and 0 at "
+                                          "17 to 01 UT, linear in between",
+        },
+        "persistence": "the uncorrected QL(t) of the copy, the live reference",
+        "scoring_regimes": "by the clean target Dst(t+1), as in oculstorm.metrics.REGIMES",
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired against the uncorrected model on the same copy",
+                      "block_hours": 168, "resamples": 2000, "seed": 0},
+        "promising_bar": "retrain policy, applied per copy against the uncorrected model: overall MSE at least 2% lower, or storm "
+                         "MSE at least 3% lower with overall at most 1% higher, intervals excluding zero",
+        "results": results,
+    }
+    report["seconds"] = round(time.time() - started)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+
+    for copy_name, block in results.items():
+        print(f"\n== {copy_name}: {block['n_hours']:,} hours  error {block['error_realised']}  estimate {block['estimate_realised']}  "
+              f"k {block['blend_k']}")
+        for m in families:
+            for regime, result in block["scores"][m].items():
+                if not result["n_hours"]:
+                    continue
+                print(f"  {regime} ({result['n_hours']:,} h): " + "  ".join(f"{k} {r['value']:.4f}" for k, r in result["rmse"].items()))
+                for d, v in result["differences"].items():
+                    print(f"    {d:<36} MSE {v['mse_change_percent']:+7.2f}% {v['mse_change_percent_ci95']}")
+            print(f"  skill {block['skill_vs_persistence'][m]}")
+            print(f"  oracle share {block['oracle_gain_recovered'][m]}")
+        print(f"  meets bar {block['meets_policy_bar']}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -511,7 +679,8 @@ def main() -> None:
     parser.add_argument("--ensemble", action="store_true", help="validation only: fit and score GRU plus XGBoost weights at 1 hour")
     parser.add_argument("--shrink", action="store_true", help="validation only: cross-fit a shrink factor for the predicted change in quiet conditions at 1 hour")
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
-    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink or --bias-correct (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json or 60-decaying-bias.json)")
+    parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
+    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct or --anchor-correct (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json or 59-anchor-correction.json)")
     args = parser.parse_args()
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
@@ -521,6 +690,9 @@ def main() -> None:
         return
     if args.bias_correct:
         bias_experiment(args.out or REPORTS / "experiments" / "60-decaying-bias.json")
+        return
+    if args.anchor_correct:
+        anchor_experiment(args.out or REPORTS / "experiments" / "59-anchor-correction.json")
         return
     h = args.horizon
 
