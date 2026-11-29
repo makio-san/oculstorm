@@ -1,9 +1,16 @@
 """The revision aware correction of the newest Dst hour (issue 59): causality, zero on clean inputs, estimates."""
+import importlib.util
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 from oculstorm.anchor import MIN_HOURS, WINDOW, blend, blend_weight, revision_correction
 from oculstorm.augment import newest_hour_error
+
+SPEC = importlib.util.spec_from_file_location("compare_models_anchor", Path(__file__).resolve().parent.parent / "scripts" / "compare_models.py")
+compare_models = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(compare_models)
 
 HOURS = pd.date_range("2018-01-01", periods=2000, freq="h")
 
@@ -56,3 +63,10 @@ def test_blend_weight_recovers_k_and_blend_keeps_missing_forecasts():
     assert blend_weight(settled, corrected, corrected) == 0.0
     assert list(blend([1.0, 2.0], [3.0, np.nan], 0.5)) == [2.0, 2.0]
 
+
+def test_ut_mean_profile_edges():
+    hours = pd.date_range("2018-01-01", periods=24, freq="h")
+    profile = compare_models.ut_mean_profile(hours)
+    assert profile[5] == profile[6] == -8.0
+    assert all(profile[h] == 0.0 for h in [17, 18, 23, 0, 1])
+    assert -8.0 < profile[3] < 0.0 and -8.0 < profile[12] < 0.0
