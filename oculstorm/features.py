@@ -197,7 +197,7 @@ def build_features(
 
     # Dst has a diurnal and a semiannual (Russell-McPherron) modulation.
     hour = df.index.hour + 0.0
-    doy = df.index.dayofyear + 0.0
+    doy = df.index.day_of_year + 0.0
     cols["hour_sin"] = pd.Series(np.sin(2 * np.pi * hour / 24), index=df.index)
     cols["hour_cos"] = pd.Series(np.cos(2 * np.pi * hour / 24), index=df.index)
     cols["doy_sin"] = pd.Series(np.sin(2 * np.pi * doy / 365.25), index=df.index)
