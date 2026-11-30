@@ -7,7 +7,10 @@ Sources (all public JSON, no key needed):
 
 OMNI convention kept here: the record stamped hour h is the average over h:00 .. h:59.
 """
+import http.client
 import json
+import time
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -19,12 +22,22 @@ DST_URL = f"{BASE}/products/kyoto-dst.json"
 F107_URL = f"{BASE}/json/f107_cm_flux.json"
 
 MIN_MINUTES = 10  # an hourly average needs at least this many 1 minute samples
+ATTEMPTS = 3  # NOAA now and then serves a truncated JSON file; a fresh download is usually whole
+RETRY_WAIT = 10  # seconds between attempts
+TRANSIENT = (json.JSONDecodeError, urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError)
 
 
-def _get(url: str):
+def _get(url: str, attempts: int = ATTEMPTS, wait: float = RETRY_WAIT):
+    """The decoded JSON at url; a failed or undecodable download is retried before giving up."""
     request = urllib.request.Request(url, headers={"User-Agent": "dst-forecast-dashboard"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response)
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return json.loads(response.read())
+        except TRANSIENT:
+            if attempt == attempts:
+                raise
+            time.sleep(wait)
 
 
 def _naive_utc(values) -> pd.DatetimeIndex:
