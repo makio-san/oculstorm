@@ -71,6 +71,7 @@
   button:hover { background: var(--wash); }
   button.ghost, a.ghost { font-size: 12.5px; color: var(--text-secondary); }
   a.ghost { text-underline-offset: 3px; }
+  .head-actions { display: inline-flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
   :focus-visible { outline: 2px solid var(--gru); outline-offset: 2px; }
 
   /* ---------- top bar ---------- */
@@ -290,7 +291,8 @@
     <div class="card" style="margin-top:14px">
       <div class="card-head">
         <h3>Observed Dst vs forecast made one hour earlier (nT)</h3>
-        <button class="ghost" id="toggle-live" aria-expanded="false">Show table</button>
+        <span class="head-actions"><a class="ghost" id="csv-live" href="#" download="oculstorm-hindcast.csv" hidden>Download CSV</a>
+          <button class="ghost" id="toggle-live" aria-expanded="false">Show table</button></span>
       </div>
       <div class="legend" id="legend-live"></div>
       <div class="plot" id="plot-live"></div>
@@ -976,12 +978,32 @@
         (hasErr ? ", with the typical GRU error range shaded" : "") + (S ? ", with the model spread shaded" : "") });
     legend($("legend-live"), legendOrder, bands);
     wireToggle("toggle-live", "table-live", () => dataTable(ctx, $("table-live"), legendOrder, value, (k) => (k === "observed" ? 0 : 1), bands.map((b) => [b.column, bandCell(b)])));
+    wireCsv(L);
     renderBandNote(L, hasErr);
     chart.draw(true);
     liveChart = chart;
     renderRecord(L.archive);
   }
   let liveChart = null;
+
+  // ---------- hindcast CSV ----------
+  // Made in the browser from live.js: one row per hour shown in the live chart, oldest first, values in nT.
+  function liveCsv(L) {
+    const t0 = Date.parse(L.start + "Z"), cell = (v) => (v === null || v === undefined ? "" : String(v));
+    const rows = ["time_utc,observed,gru,xgboost,persistence"];
+    for (let i = 0; i < L.hours; i++) {
+      rows.push([iso(t0 + i * HOUR).slice(0, 16) + "Z", cell(L.observed[i]), cell(L.gru[i]), cell(L.xgb[i]), cell(L.persistence[i])].join(","));
+    }
+    return rows.join("\r\n") + "\r\n";
+  }
+  function wireCsv(L) {
+    const link = $("csv-live"), csv = liveCsv(L);
+    link.download = "oculstorm-hindcast-" + L.generated.slice(0, 13).replace("T", "-") + "UTC.csv";
+    link.href = typeof URL !== "undefined" && URL.createObjectURL
+      ? URL.createObjectURL(new Blob([csv], { type: "text/csv" }))
+      : "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
+    link.hidden = false;
+  }
 
   function renderBandNote(L, hasBand) {
     const note = $("band-note"), info = L.error_band;
