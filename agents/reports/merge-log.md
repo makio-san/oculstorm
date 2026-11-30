@@ -89,3 +89,14 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-11-30T08:07Z | #79 | agents/data-watch-2026-11-30 | 18fbd24 | merged | all gates ok; tests 148 passed; report only, no deploy paths |
 | 2026-11-30T08:07Z | #78 | agents/feature-builder-2026-11-30 | 4d9e1eb | skipped | gates 1 to 4 ok; limit of 5 merges per run reached |
 | 2026-11-30T08:07Z | #69 | agents/code-health-2026-11-29-2 | bf7b91b | skipped | gates 1 to 4 ok; limit of 5 merges per run reached |
+| 2026-11-30T17:02Z | #78 | agents/feature-builder-2026-11-30 | 4d9e1eb | merged | all gates ok; tests 153 passed with data; live run 46468319500 success |
+| 2026-11-30T17:04Z | #71 | agents/experimenter-2026-11-29-3 | 4efeab9 | merged | all gates ok; tests 162 passed with data; live forecast finite; live run 46468851353 success |
+| 2026-11-30T17:07Z | #69 | agents/code-health-2026-11-29-2 | bf7b91b | merged | all gates ok; tests 162 passed with data; live forecast finite; live run 46469261367 success |
+| 2026-11-30T17:07Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py); commented |
+| 2026-11-30T17:07Z | #56 | agents/experimenter-2026-11-28-2 | f93d74c | skipped | conflicts with main (scripts/train_xgb.py); commented |
+| 2026-11-30T17:07Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main (scripts/train_gru.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-30T17:07Z | #52 | agents/experimenter-2026-11-27-4 | ec73609 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-30T17:07Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-30T17:11Z | #87 | agents/experimenter-2026-11-30-2 | 5cf5c5a | merged | all gates ok; tests 170 passed with data; live forecast finite; live run 46469816044 success |
+| 2026-11-30T17:13Z | #86 | agents/experimenter-2026-11-30 | 413b7ec | merged | all gates ok; tests 175 passed with data; live forecast finite; live run 46470490009 success |
+| 2026-11-30T17:13Z | #85 | agents/feature-builder-2026-11-30-2 | 8f5185c | skipped | gates 1 to 4 ok; limit of 5 merges per run reached |
