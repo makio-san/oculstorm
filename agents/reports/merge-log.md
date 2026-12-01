@@ -100,3 +100,11 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-11-30T17:11Z | #87 | agents/experimenter-2026-11-30-2 | 5cf5c5a | merged | all gates ok; tests 170 passed with data; live forecast finite; live run 46469816044 success |
 | 2026-11-30T17:13Z | #86 | agents/experimenter-2026-11-30 | 413b7ec | merged | all gates ok; tests 175 passed with data; live forecast finite; live run 46470490009 success |
 | 2026-11-30T17:13Z | #85 | agents/feature-builder-2026-11-30-2 | 8f5185c | skipped | gates 1 to 4 ok; limit of 5 merges per run reached |
+| 2026-12-01T08:27Z | #85 | agents/feature-builder-2026-11-30-2 | 8f5185c | merged | all gates ok; tests 178 passed with data; live run 46606193469 success |
+| 2026-12-01T08:27Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py); commented |
+| 2026-12-01T08:27Z | #56 | agents/experimenter-2026-11-28-2 | f93d74c | skipped | conflicts with main (oculstorm/realtime_inputs.py, scripts/train_xgb.py, tests/test_realtime_inputs.py); commented |
+| 2026-12-01T08:27Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main (scripts/train_gru.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-12-01T08:27Z | #52 | agents/experimenter-2026-11-27-4 | b76b22a | merged | all gates ok; tests 183 passed with data; no deploy paths |
+| 2026-12-01T08:27Z | #45 | agents/experimenter-2026-11-27 | 8c957e6 | skipped | conflicts with main after #52 (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-12-01T08:27Z | #91 | agents/experimenter-2026-12-01 | 63463d7 | merged | all gates ok; tests 194 passed with data; live forecast finite; live run 46606653985 success |
+| 2026-12-01T08:27Z | #89 | agents/dashboard-qa-2026-12-01 | 949d5ac | merged | all gates ok; tests 194 passed with data; live run 46606926535 success |
