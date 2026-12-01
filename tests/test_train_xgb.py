@@ -1,5 +1,6 @@
 """The tuning options of scripts/train_xgb.py leave the production run unchanged."""
 import importlib.util
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -114,3 +115,22 @@ def test_no_density_drops_only_the_plasma_moments():
 def test_no_density_cannot_be_combined_with_the_ring_current_terms():
     with pytest.raises(ValueError):
         train_xgb.build_features(_hourly(), drop_plasma=True, ring_current=True)
+
+
+def test_no_density_cannot_be_combined_with_boynton_a():
+    with pytest.raises(ValueError):
+        train_xgb.build_features(_hourly(), drop_plasma=True, boynton="a")
+    X_b, _ = train_xgb.build_features(_hourly(), drop_plasma=True, boynton="b")
+    assert "boynton_lag0" in X_b and "flow_pressure_lag0" not in X_b
+
+
+@pytest.mark.parametrize("extra", [["--ring-current"], ["--boynton", "a"], ["--driver-block", "imf"]])
+def test_no_density_cli_refuses_option_that_needs_the_pressure(extra, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--no-density", *extra])
+    with pytest.raises(SystemExit):
+        train_xgb.main()
+
+
+def test_gap_options_are_off_by_default():
+    args = train_xgb.build_parser().parse_args([])
+    assert args.gap_aug == 0 and args.gap_aug_rate == 1.0 and not args.gap_age
