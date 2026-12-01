@@ -11,6 +11,7 @@ from oculstorm.sequences import WINDOW, build_channels, build_windows, channel_s
 CUT = pd.Timestamp("2024-05-10 12:00")
 
 
+@pytest.mark.requires_data
 def test_windows_do_not_depend_on_the_future():
     df = load_hourly()
     windows, meta = build_windows(df)
@@ -26,6 +27,7 @@ def test_windows_do_not_depend_on_the_future():
     assert not np.array_equal(windows[future], windows_corrupted[future])
 
 
+@pytest.mark.requires_data
 @pytest.mark.parametrize("horizon", HORIZONS)
 def test_window_ends_at_t_and_target_is_one_horizon_ahead(horizon):
     df = load_hourly()
@@ -43,6 +45,7 @@ def test_window_ends_at_t_and_target_is_one_horizon_ahead(horizon):
     assert np.corrcoef(windows[row][:, 0], raw)[0, 1] > 0.9999
 
 
+@pytest.mark.requires_data
 def test_ring_current_windows_do_not_depend_on_the_future():
     df = load_hourly()
     windows, meta = build_windows(df, ring_current=True)
@@ -59,6 +62,7 @@ def test_ring_current_windows_do_not_depend_on_the_future():
     assert not np.isnan(windows[meta["row"].to_numpy()[-1000:]]).any()
 
 
+@pytest.mark.requires_data
 def test_driver_memory_windows_do_not_depend_on_the_future():
     df = load_hourly()
     windows, meta = build_windows(df, memory=MEMORY_TAUS)
@@ -76,6 +80,7 @@ def test_driver_memory_windows_do_not_depend_on_the_future():
     assert not np.array_equal(windows[future], windows_corrupted[future])
 
 
+@pytest.mark.requires_data
 def test_saved_stats_bring_their_driver_memory():
     df = load_hourly()
     stats = channel_stats(df, memory=MEMORY_TAUS)
@@ -85,6 +90,7 @@ def test_saved_stats_bring_their_driver_memory():
     assert set(channel_stats(df)["mean"]) == set(stats["mean"]) - {c for c in stats["mean"] if "_ewm" in c}
 
 
+@pytest.mark.requires_data
 def test_ring_current_and_driver_memory_combine():
     df = load_hourly()
     both, _ = build_channels(df, ring_current=True, memory=MEMORY_TAUS)

@@ -10,6 +10,7 @@ from oculstorm.features import HORIZONS, MEMORY_TAUS, N_LAGS, build_features, de
 CUT = pd.Timestamp("2024-05-10 12:00")
 
 
+@pytest.mark.requires_data
 def test_features_do_not_depend_on_the_future():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df)
@@ -24,6 +25,7 @@ def test_features_do_not_depend_on_the_future():
     assert not X[X.index > CUT].head(50).equals(X_corrupted[X_corrupted.index > CUT].head(50))
 
 
+@pytest.mark.requires_data
 @pytest.mark.parametrize("horizon", HORIZONS)
 def test_target_is_dst_one_horizon_ahead(horizon):
     df = load_hourly("2024-01-01")
@@ -36,6 +38,7 @@ def test_target_is_dst_one_horizon_ahead(horizon):
     assert X.equals(X1.loc[X.index])
 
 
+@pytest.mark.requires_data
 def test_ring_current_features_do_not_depend_on_the_future():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df, ring_current=True)
@@ -50,6 +53,7 @@ def test_ring_current_features_do_not_depend_on_the_future():
     assert past.equals(X_corrupted.loc[past.index])
 
 
+@pytest.mark.requires_data
 def test_ring_current_is_off_by_default_and_matches_the_published_formulas():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df)
@@ -73,6 +77,7 @@ def test_ring_current_is_off_by_default_and_matches_the_published_formulas():
     assert row["om_step_lag1"] == X_om.loc[t - pd.Timedelta(hours=1), "om_step_lag0"]
 
 
+@pytest.mark.requires_data
 def test_n_lags_default_is_unchanged_and_longer_history_does_not_look_ahead():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df)
@@ -97,6 +102,7 @@ def test_n_lags_default_is_unchanged_and_longer_history_does_not_look_ahead():
         build_features(df, n_lags=0)
 
 
+@pytest.mark.requires_data
 def test_driver_memory_does_not_depend_on_the_future():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df, memory=MEMORY_TAUS)
@@ -126,3 +132,74 @@ def test_decaying_memory_is_a_causal_exponential_filter():
     a = 1 - np.exp(-1 / 8)
     assert (m.iloc[:10] == 0).all()
     assert np.allclose(m.iloc[10:].to_numpy(), a * (1 - a) ** np.arange(38))
+
+
+@pytest.mark.requires_data
+@pytest.mark.parametrize("future", [-1234.0, np.nan])
+def test_gap_age_features_do_not_depend_on_the_future(future):
+    """imf_age and plasma_age count backwards from t: a corrupted or missing future changes nothing."""
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df, gap_age=True)
+    assert {"imf_age", "plasma_age"} <= set(X.columns)
+
+    corrupted = df.copy()
+    floats = corrupted.select_dtypes("float").columns.drop("dst")
+    corrupted.loc[corrupted.index > CUT, floats] = future
+    X_corrupted, _ = build_features(corrupted, gap_age=True)
+
+    past = X[X.index <= CUT]
+    assert past.equals(X_corrupted.loc[past.index])
+
+
+@pytest.mark.requires_data
+def test_gap_age_is_off_by_default():
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df)
+    X_age, _ = build_features(df, gap_age=True)
+    assert "imf_age" not in X.columns and "plasma_age" not in X.columns
+    assert X.equals(X_age[X.columns])
+
+
+@pytest.mark.requires_data
+@pytest.mark.parametrize("variant", ["a", "b"])
+def test_boynton_features_do_not_depend_on_the_future(variant):
+    """Issue 66: the Boynton coupling, its lags and its 3 and 12 hour means look backwards from t only."""
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df, boynton=variant)
+    new = [c for c in X if c.startswith("boynton")]
+    assert set(new) == {f"boynton_lag{lag}" for lag in range(N_LAGS)} | {"boynton_mean3", "boynton_mean12"}
+
+    corrupted = df.copy()
+    floats = corrupted.select_dtypes("float").columns
+    corrupted.loc[corrupted.index > CUT, floats] = -1234.0
+    X_corrupted, _ = build_features(corrupted, boynton=variant)
+
+    past = X[X.index <= CUT]
+    assert past.equals(X_corrupted.loc[past.index])
+    future = X.index[X.index > CUT][:50]
+    assert not X.loc[future, new].equals(X_corrupted.loc[future, new])
+
+
+@pytest.mark.requires_data
+def test_boynton_is_off_by_default_and_matches_the_published_formula():
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df)
+    X_a, _ = build_features(df, boynton="a")
+    X_b, _ = build_features(df, boynton="b")
+    assert not any(c.startswith("boynton") for c in X.columns)
+    assert X.equals(X_a[X.columns]) and X.equals(X_b[X.columns])
+
+    t = CUT
+    v, by, bz, p = (df.loc[t, c] for c in ["flow_speed", "by_gsm", "bz_gsm", "flow_pressure"])
+    theta = np.arctan2(by, bz)
+    b = v ** (4 / 3) * np.hypot(by, bz) * abs(np.sin(theta / 2)) ** 6 * 1e-4
+    assert X_b.loc[t, "boynton_lag0"] == pytest.approx(b, rel=1e-5, abs=1e-6)
+    assert X_a.loc[t, "boynton_lag0"] == pytest.approx(np.sqrt(p) * b, rel=1e-5, abs=1e-6)
+    assert X_a.loc[t, "boynton_lag1"] == X_a.loc[t - pd.Timedelta(hours=1), "boynton_lag0"]
+    hours = pd.date_range(end=t, periods=3, freq="h")
+    expected = (np.sqrt(df.loc[hours, "flow_pressure"]) * df.loc[hours, "flow_speed"] ** (4 / 3)
+                * np.hypot(df.loc[hours, "by_gsm"], df.loc[hours, "bz_gsm"])
+                * np.abs(np.sin(np.arctan2(df.loc[hours, "by_gsm"], df.loc[hours, "bz_gsm"]) / 2)) ** 6 * 1e-4).mean()
+    assert X_a.loc[t, "boynton_mean3"] == pytest.approx(expected, rel=1e-4, abs=1e-6)
+    with pytest.raises(ValueError):
+        build_features(df, boynton="c")

@@ -10,7 +10,7 @@ from oculstorm import augment
 from oculstorm.augment import BLOCK, OFFSET_RANGE, SW_COLUMNS, block_offsets, consistent_rows, offset_table, perturb_solar_wind, train_copies
 from oculstorm.data import TEST_START, VAL_START, split
 from oculstorm.features import SOLAR_WIND, build_features
-from oculstorm.sequences import WINDOW, build_windows, channel_stats, concat_windows
+from oculstorm.sequences import WINDOW, build_channels, build_windows, channel_stats, concat_windows
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
@@ -266,3 +266,111 @@ def test_copies_stay_in_the_train_years():
 
 def test_off_by_default():
     assert _script("train_xgb").build_parser().parse_args([]).dst_offset_aug == 0
+
+
+def test_boynton_option_is_off_by_default():
+    parser = _script("train_xgb").build_parser()
+    assert parser.parse_args([]).boynton is None
+    assert parser.parse_args(["--boynton", "b"]).boynton == "b"
+
+
+# Real-time like IMF and plasma gaps (issue 41)
+
+from oculstorm.augment import GAP_MODELS, IMF_COLUMNS, PLASMA_COLUMNS, blank_gaps, gap_copies, gap_mask  # noqa: E402
+from oculstorm.features import AGE_CAP, observation_age  # noqa: E402
+
+
+def _runs(mask: np.ndarray) -> np.ndarray:
+    edges = np.diff(np.concatenate([[0], mask.astype(int), [0]]))
+    return np.flatnonzero(edges == -1) - np.flatnonzero(edges == 1)
+
+
+@pytest.mark.parametrize("block, share, short", [("imf", 0.1862, 0.2212), ("plasma", 0.2695, 0.4011)])
+def test_gap_masks_match_the_issue_31_rates_and_lengths(block, share, short):
+    model = GAP_MODELS[block]
+    mask = gap_mask(400_000, model, np.random.default_rng(1))
+    runs = _runs(mask)
+    assert abs(mask.mean() - share) < 0.01
+    assert abs(runs[runs <= 3].sum() / runs.sum() - short) < 0.02
+    assert abs(runs.mean() - model["mean_gap"]) < 0.1
+    assert runs.max() <= model["longest"]
+    half = gap_mask(400_000, model, np.random.default_rng(1), rate=0.5)
+    assert abs(half.mean() - share / 2) < 0.01
+    assert not gap_mask(1000, model, np.random.default_rng(1), rate=0.0).any()
+
+
+def test_blank_gaps_only_removes_values_and_keeps_the_blocks_apart():
+    df = _table("2010-01-01", "2012-01-01")
+    pd.testing.assert_frame_equal(blank_gaps(df, rate=0.0, seed=2), df)
+    out = blank_gaps(df, seed=2)
+    assert out.index.equals(df.index) and out.dtypes.equals(df.dtypes)
+    pd.testing.assert_frame_equal(out[["dst", "f107"]], df[["dst", "f107"]])
+    seen = out.notna()
+    pd.testing.assert_frame_equal(out[seen], df[seen])  # every value left is the clean one
+    imf, plasma = out["bz_gsm"].isna(), out["flow_speed"].isna()
+    assert out.loc[imf, IMF_COLUMNS].isna().all().all() and out.loc[plasma, PLASMA_COLUMNS].isna().all().all()
+    assert out.loc[~imf, ["bz_gsm", "by_gsm", "b_mag_avg"]].notna().all().all()
+    assert out.loc[~plasma, ["flow_speed", "proton_density", "proton_temp", "flow_pressure"]].notna().all().all()
+    assert (out["electric_field"].isna() == (imf | plasma)).all()
+    assert 0.15 < imf.mean() < 0.22 and 0.23 < plasma.mean() < 0.31
+    assert 0.02 < (imf & ~plasma).mean() and 0.02 < (plasma & ~imf).mean()  # independent masks
+    with pytest.raises(ValueError):
+        blank_gaps(df, rate=-1.0)
+
+
+def test_blank_gaps_up_to_t_does_not_depend_on_the_future():
+    df = _table()
+    cut = df.index[len(df) // 2]
+    out = blank_gaps(df, seed=7)
+    pd.testing.assert_frame_equal(blank_gaps(df[df.index <= cut], seed=7), out[out.index <= cut])
+    corrupted = df.copy()
+    corrupted.loc[corrupted.index > cut, SW_COLUMNS] = np.nan
+    pd.testing.assert_frame_equal(blank_gaps(corrupted, seed=7)[out.index <= cut], out[out.index <= cut])
+
+
+def test_observation_age_counts_back_from_t_only():
+    hours = pd.date_range("2016-01-01", periods=10, freq="h")
+    observed = pd.Series([False, True, True, False, False, False, True, False, False, False], index=hours)
+    age = observation_age(observed, cap=2)
+    assert age.tolist() == [2, 0, 0, 1, 2, 2, 0, 1, 2, 2]
+    # Changing hours after t never changes the age at t.
+    for t in range(len(observed)):
+        flipped = observed.copy()
+        flipped.iloc[t + 1 :] = ~flipped.iloc[t + 1 :]
+        assert observation_age(flipped, cap=2).iloc[: t + 1].equals(age.iloc[: t + 1])
+    df = blank_gaps(_table(), seed=3)
+    X, _ = build_features(df, gap_age=True)
+    assert X["imf_age"].max() <= AGE_CAP and (X["imf_age"] > 0).mean() > 0.1
+    assert ((X["plasma_age"] == 0) == df["flow_speed"].notna().reindex(X.index)).all()
+
+
+def test_gap_copies_hold_training_hours_only_and_are_off_by_default():
+    df = _table("2016-10-01", "2021-03-01")
+    assert gap_copies(df, copies=0) == [] and gap_copies(df, copies=2, rate=0.0) == []
+    copies = gap_copies(df, copies=2, seed=4)
+    for copy in copies:
+        assert copy.index.equals(df.index[df.index < VAL_START])
+    assert not copies[0]["bz_gsm"].isna().equals(copies[1]["bz_gsm"].isna())
+    pd.testing.assert_frame_equal(copies[1], blank_gaps(df[df.index < VAL_START], 1.0, 5))
+
+
+def test_gru_gap_copies_join_training_only_and_are_off_by_default():
+    train_gru = _script("train_gru")
+    args = train_gru.build_parser().parse_args([])
+    assert args.gap_aug == 0 and args.gap_aug_rate == 1.0
+    df = _table("2016-10-01", "2021-03-01")
+    stats = channel_stats(df)
+    windows, meta = build_windows(df)
+    _, parts = train_gru.add_train_copies(windows, meta, [], stats)
+    joined, aug = train_gru.add_train_copies(windows, meta, gap_copies(df, copies=1, seed=4), stats)
+    n_train = len(parts["train"])
+    assert len(aug["train"]) > 1.9 * n_train and aug["train"].index.max() < pd.Timestamp(VAL_START)
+    for name in ("val", "test"):
+        assert aug[name].index.equals(parts[name].index)
+        assert np.array_equal(joined[aug[name]["row"].to_numpy()], windows[parts[name]["row"].to_numpy()])
+    # The gap copy reaches the network through the observed flags, at about the real-time rates.
+    channels = list(build_channels(df, stats)[0].columns)
+    imf_flag = joined[aug["train"]["row"].to_numpy()[n_train:], -1, channels.index("imf_observed")]
+    plasma_flag = joined[aug["train"]["row"].to_numpy()[n_train:], -1, channels.index("plasma_observed")]
+    assert 0.12 < 1 - imf_flag.mean() < 0.26 and 0.2 < 1 - plasma_flag.mean() < 0.34
+    assert windows[parts["train"]["row"].to_numpy(), -1, channels.index("imf_observed")].min() == 1.0

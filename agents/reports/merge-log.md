@@ -39,3 +39,64 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-11-27T08:29Z | #40 | agents/experimenter-2026-11-26 | 198dc78 | merged | approved head, gates ok, 101 tests passed with data, live forecast finite, live run 45965868123 succeeded |
 | 2026-11-27T08:29Z | #45 | agents/experimenter-2026-11-27 | be281aa | skipped | conflicts with main after #40 (scripts/train_xgb.py) |
 | 2026-11-27T08:29Z | #47 | agents/experimenter-2026-11-27-3 | 6182272 | skipped | conflicts with main after #40 (oculstorm/augment.py, oculstorm/features.py, scripts/train_xgb.py) |
+| 2026-11-27T18:28Z | #47 | agents/experimenter-2026-11-27-3 | 9aa4dab | merged | approved head, gates ok, 111 tests passed with data, live forecast finite, live run 46049719330 succeeded |
+| 2026-11-27T18:35Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main after #47 (oculstorm/features.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-27T18:35Z | #52 | agents/experimenter-2026-11-27-4 | ec73609 | skipped | conflicts with main after #47 (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-27T18:35Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main after #47 (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-28T09:46Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-28T09:46Z | #52 | agents/experimenter-2026-11-27-4 | ec73609 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-28T09:46Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-28T09:46Z | #55 | agents/experimenter-2026-11-28 | f9843b1 | merged | approved head, gates ok, 118 tests passed with data, live forecast finite, live run 46131822831 succeeded |
+| 2026-11-28T09:46Z | #56 | agents/experimenter-2026-11-28-2 | e97e8c3 | skipped | conflicts with main after #55 (scripts/train_xgb.py); commented |
+| 2026-11-28T09:46Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main after #55 (oculstorm/features.py, scripts/train_xgb.py); commented |
+| 2026-11-28T09:46Z | #58 | agents/tuner-2026-11-28 | cd10e0f | merged | approved head, gates ok, report only, 118 tests passed |
+| 2026-11-28T09:46Z | #54 | agents/docs-keeper-2026-11-28 | 1acfb49 | merged | approved head, gates ok, README only, 118 tests passed |
+| 2026-11-28T17:53Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py); commented |
+| 2026-11-28T17:53Z | #56 | agents/experimenter-2026-11-28-2 | e97e8c3 | skipped | conflicts with main (scripts/train_xgb.py); commented |
+| 2026-11-28T17:53Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-28T17:53Z | #52 | agents/experimenter-2026-11-27-4 | ec73609 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-28T17:53Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-28T17:53Z | #61 | agents/experimenter-2026-11-28-4 | e7d3fa1 | merged | approved head, gates ok, 119 tests passed with data, no deploy paths touched |
+| 2026-11-28T17:53Z | #62 | agents/tuner-2026-11-28 | 8a6a213 | merged | approved head, gates ok, report only, 119 tests passed |
+| 2026-11-29T07:53Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py); commented |
+| 2026-11-29T07:53Z | #56 | agents/experimenter-2026-11-28-2 | e97e8c3 | skipped | conflicts with main (scripts/train_xgb.py); commented |
+| 2026-11-29T07:53Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main (scripts/train_gru.py, scripts/train_xgb.py); commented |
+| 2026-11-29T07:53Z | #52 | agents/experimenter-2026-11-27-4 | ec73609 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-29T07:53Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py); commented |
+| 2026-11-29T07:53Z | #68 | agents/experimenter-2026-11-29 | 2794506 | merged | approved head, gates ok, 126 tests passed with data, live run 46239906186 succeeded |
+| 2026-11-29T07:53Z | #67 | agents/experimenter-2026-11-29-2 | 97684b9 | skipped | conflicts with main after #68 (scripts/compare_models.py); commented |
+| 2026-11-29T07:53Z | #63 | agents/code-health-2026-11-29 | 0ee7348 | merged | approved head, gates ok, tests only, 126 tests passed with data |
+| 2026-11-29T17:22Z | #67 | agents/experimenter-2026-11-29-2 | 3455e7c | skipped | gates ok, 136 tests passed with data, live forecast finite; gh pr merge refused by the run's permission check |
+| 2026-11-29T17:22Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py); commented |
+| 2026-11-29T17:22Z | #56 | agents/experimenter-2026-11-28-2 | f93d74c | skipped | gates 1 to 4 ok; not merged, merging refused by the run's permission check |
+| 2026-11-29T17:22Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main (scripts/train_gru.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-29T17:22Z | #52 | agents/experimenter-2026-11-27-4 | ec73609 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-29T17:22Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-29T17:22Z | #70 | agents/experimenter-2026-11-29-4 | 8b6a185 | skipped | gates 1 to 4 ok; not merged, merging refused by the run's permission check |
+| 2026-11-29T17:22Z | #71 | agents/experimenter-2026-11-29-3 | d86ce37 | skipped | gates 1 to 4 ok; not merged, merging refused by the run's permission check |
+| 2026-11-29T17:22Z | #72 | agents/experimenter-2026-11-29-5 | 06fecdd | skipped | gates 1 to 4 ok; not merged, merging refused by the run's permission check |
+| 2026-11-29T17:22Z | #69 | agents/code-health-2026-11-29-2 | bf7b91b | skipped | no agents:approved label and no verdict comment |
+| 2026-11-30T07:58Z | #72 | agents/experimenter-2026-11-29-5 | 06fecdd | merged | all gates ok; tests 130 passed with data; live forecast finite; live run 46377654312 success |
+| 2026-11-30T07:58Z | #71 | agents/experimenter-2026-11-29-3 | d86ce37 | skipped | conflicts with main after #72 (scripts/train_xgb.py); commented |
+| 2026-11-30T08:01Z | #70 | agents/experimenter-2026-11-29-4 | 8b6a185 | merged | all gates ok; tests 136 passed with data; live forecast finite; live run 46377948702 success |
+| 2026-11-30T08:04Z | #67 | agents/experimenter-2026-11-29-2 | 3455e7c | merged | all gates ok; tests 146 passed with data; live forecast finite; live run 46378330665 success |
+| 2026-11-30T08:04Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py); commented |
+| 2026-11-30T08:04Z | #56 | agents/experimenter-2026-11-28-2 | f93d74c | skipped | conflicts with main (scripts/train_xgb.py); commented |
+| 2026-11-30T08:04Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main (scripts/train_gru.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-30T08:04Z | #52 | agents/experimenter-2026-11-27-4 | ec73609 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-30T08:04Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-30T08:06Z | #76 | agents/live-monitor-2026-11-30 | af1e929 | merged | all gates ok; tests 148 passed with data; live forecast finite; live run 46378718198 success |
+| 2026-11-30T08:07Z | #79 | agents/data-watch-2026-11-30 | 18fbd24 | merged | all gates ok; tests 148 passed; report only, no deploy paths |
+| 2026-11-30T08:07Z | #78 | agents/feature-builder-2026-11-30 | 4d9e1eb | skipped | gates 1 to 4 ok; limit of 5 merges per run reached |
+| 2026-11-30T08:07Z | #69 | agents/code-health-2026-11-29-2 | bf7b91b | skipped | gates 1 to 4 ok; limit of 5 merges per run reached |
+| 2026-11-30T17:02Z | #78 | agents/feature-builder-2026-11-30 | 4d9e1eb | merged | all gates ok; tests 153 passed with data; live run 46468319500 success |
+| 2026-11-30T17:04Z | #71 | agents/experimenter-2026-11-29-3 | 4efeab9 | merged | all gates ok; tests 162 passed with data; live forecast finite; live run 46468851353 success |
+| 2026-11-30T17:07Z | #69 | agents/code-health-2026-11-29-2 | bf7b91b | merged | all gates ok; tests 162 passed with data; live forecast finite; live run 46469261367 success |
+| 2026-11-30T17:07Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py); commented |
+| 2026-11-30T17:07Z | #56 | agents/experimenter-2026-11-28-2 | f93d74c | skipped | conflicts with main (scripts/train_xgb.py); commented |
+| 2026-11-30T17:07Z | #53 | agents/experimenter-2026-11-27-5 | 50b85c1 | skipped | conflicts with main (scripts/train_gru.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-30T17:07Z | #52 | agents/experimenter-2026-11-27-4 | ec73609 | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-30T17:07Z | #45 | agents/experimenter-2026-11-27 | 9976bef | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-11-30T17:11Z | #87 | agents/experimenter-2026-11-30-2 | 5cf5c5a | merged | all gates ok; tests 170 passed with data; live forecast finite; live run 46469816044 success |
+| 2026-11-30T17:13Z | #86 | agents/experimenter-2026-11-30 | 413b7ec | merged | all gates ok; tests 175 passed with data; live forecast finite; live run 46470490009 success |
+| 2026-11-30T17:13Z | #85 | agents/feature-builder-2026-11-30-2 | 8f5185c | skipped | gates 1 to 4 ok; limit of 5 merges per run reached |
