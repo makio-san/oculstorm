@@ -108,3 +108,9 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-01T08:27Z | #45 | agents/experimenter-2026-11-27 | 8c957e6 | skipped | conflicts with main after #52 (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
 | 2026-12-01T08:27Z | #91 | agents/experimenter-2026-12-01 | 63463d7 | merged | all gates ok; tests 194 passed with data; live forecast finite; live run 46606653985 success |
 | 2026-12-01T08:27Z | #89 | agents/dashboard-qa-2026-12-01 | 949d5ac | merged | all gates ok; tests 194 passed with data; live run 46606926535 success |
+| 2026-12-03T08:01Z | #57 | agents/experimenter-2026-11-28-3 | 757f136 | skipped | conflicts with main (oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py); commented |
+| 2026-12-03T08:01Z | #56 | agents/experimenter-2026-11-28-2 | f93d74c | skipped | conflicts with main (oculstorm/realtime_inputs.py, scripts/train_xgb.py, tests/test_realtime_inputs.py, tests/test_train_xgb.py); commented |
+| 2026-12-03T08:01Z | #53 | agents/experimenter-2026-11-27-5 | e67749e | merged | all gates ok; tests 202 passed with data; live forecast finite; live run 47062351465 success |
+| 2026-12-03T08:01Z | #45 | agents/experimenter-2026-11-27 | 8c957e6 | skipped | closed, not open |
+| 2026-12-03T08:01Z | #92 | agents/experimenter-2026-12-03 | d6c54cc | merged | all gates ok; tests 202 passed with data; no deploy paths |
+| 2026-12-03T08:01Z | #93 | agents/data-watch-2026-12-03 | a9560fa | merged | all gates ok; tests 202 passed with data; no deploy paths |
