@@ -2,6 +2,7 @@
 
 Usage: python -m oculstorm.realtime_inputs [--out reports/experiments/31-realtime-ace-inputs.json] [--keep]
        python -m oculstorm.realtime_inputs --propagated   (issue 82, writes 82-speed-dependent-delay.json)
+       python -m oculstorm.realtime_inputs --primary dscovr   (issue 90, writes 90-dscovr-ace-fallback.json)
 Reads : data/kaggle/omni2_hourly.parquet, models/xgb_dst_1h.ubj, models/gru_dst_1h_seed*.pt,
         models/gru_channels.json, and the SWPC monthly files YYYYMM_ace_mag_1h.txt and
         YYYYMM_ace_swepam_1h.txt for 2017 to 2020 (downloaded into data/ace_rt, deleted at the end)
@@ -15,16 +16,25 @@ The ACE files are hourly averages measured at L1 and not time shifted. They are 
 DELAYS hours (1.5 million km takes 0.5 to 1.5 hours), never advanced. Rows whose status is not 0
 or that hold a missing sentinel become NaN, and the models cope with them as they do live.
 
+With --primary dscovr (issue 90) a third copy is built the way the live feed gets its solar wind:
+DSCOVR first, from the NCEI one minute files (oe_f1m and oe_m1m, one per day, streamed day by day
+and deleted after use), and the ACE real-time hour only where a DSCOVR block (IMF or plasma) is
+missing. Minutes with overall_quality other than 0, the fill flag, a fill value or the backfill
+flag set are dropped; hourly means use the live rule (MIN_MINUTES of oculstorm/live.py).
+
 With --propagated a second copy is added that replaces the fixed shift with the flat delay SWPC
 uses live, (X_ACE - X_bowshock) / V, from YYYYMM_ace_loc_1h.txt and the real-time speed. Each L1
 hour is spread over the arrival hours it overlaps; see `propagated`.
 """
 import argparse
 import json
+import re
 import shutil
 import sys
 import time
+import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +42,7 @@ import pandas as pd
 
 from .data import ROOT, TEST_START, VAL_START, load_hourly
 from .features import HORIZON, N_LAGS, SOLAR_WIND
+from .live import MIN_MINUTES
 from .metrics import REGIMES, block_bootstrap_rmse, rmse, skill
 from .sequences import WINDOW
 
@@ -52,6 +63,17 @@ MAX_LEAD = 3  # history hours kept free in front of the first issue hour in the 
 OUT_PROPAGATED = ROOT / "reports" / "experiments" / "82-speed-dependent-delay.json"
 SENTINEL = -999.0  # every missing value in the files is at or below this (-999.9, -9999.9, -1.00e+05)
 BZ_LARGE = 4.0  # nT, the StormFocus threshold for a large real-time against OMNI Bz difference
+DSCOVR_URL = "https://umbra.nascom.nasa.gov/sdb/dscovr"  # NCEI mirror; the old ngdc.noaa.gov links redirect
+DSCOVR_CACHE = ROOT / "data" / "dscovr"
+OUT_DSCOVR = ROOT / "reports" / "experiments" / "90-dscovr-ace-fallback.json"
+DSCOVR_KINDS = {  # file kind: {netCDF variable: OMNI column}
+    "m1m": {"bz_gsm": "bz_gsm", "by_gsm": "by_gsm", "bt": "b_mag_avg"},
+    "f1m": {"proton_speed": "flow_speed", "proton_density": "proton_density", "proton_temperature": "proton_temp"},
+}
+DSCOVR_NAME = re.compile(r"oe_(f1m|m1m)_dscovr_s(\d{8})000000_e\d{14}_p(\d{14})_pub\.nc")
+DSCOVR_FILL = -99990.0  # the files mark missing values with -99999
+BLOCKS = {"imf": ["bz_gsm", "by_gsm", "b_mag_avg"], "plasma": ["flow_speed", "proton_density", "proton_temp"]}
+WORKERS = 4  # parallel day downloads; each day's files are deleted as soon as they are read
 
 
 def months(start: str = VAL_START, stop: str = TEST_START) -> list[str]:
@@ -195,6 +217,161 @@ def delay_distribution(ace: pd.DataFrame, loc: pd.DataFrame) -> dict:
         "share_above_75_minutes": round(float((measured > 75).mean()), 4),
         "ace_x_re": {"min": round(float(loc["x_gse"].min()), 1), "max": round(float(loc["x_gse"].max()), 1)},
     }
+
+
+def days(start: str = VAL_START, stop: str = TEST_START) -> list[str]:
+    """YYYYMMDD of every validation day, 2017-01-01 .. 2020-12-31."""
+    return [d.strftime("%Y%m%d") for d in pd.date_range(start, stop, freq="D", inclusive="left")]
+
+
+def dscovr_choice(names, month: str) -> dict:
+    """{(day, kind): file name} for one month listing, the first processed version of each day.
+
+    The earliest processing time is the closest to what was there in real time. File names of
+    days outside `month` or outside the validation years are refused.
+    """
+    file_name(month, "mag")  # refuses months outside the validation years
+    allowed = set(days())
+    chosen = {}
+    for name in names:
+        match = DSCOVR_NAME.fullmatch(name)
+        if not match:
+            continue
+        kind, day, processed = match.groups()
+        if day not in allowed or day[:6] != month:
+            raise ValueError(f"{name} is outside the validation month {month}; nothing else may be downloaded or read")
+        key = (day, kind)
+        if key not in chosen or processed < DSCOVR_NAME.fullmatch(chosen[key]).group(3):
+            chosen[key] = name
+    return chosen
+
+
+def dscovr_listing(month: str) -> dict:
+    """The chosen file of every (day, kind) in the mirror folder of one validation month."""
+    file_name(month, "mag")
+    request = urllib.request.Request(f"{DSCOVR_URL}/{month[:4]}/{month[4:]}/", headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        page = response.read().decode("utf-8", "replace")
+    return dscovr_choice(sorted(set(re.findall(r"oe_[fm]1m_dscovr_s\d{8}000000_e\d{14}_p\d{14}_pub\.nc", page))), month)
+
+
+def read_dscovr(path: Path, kind: str) -> pd.DataFrame:
+    """One daily file as a minute frame named like the OMNI columns; rejected minutes are NaN.
+
+    A minute is kept only with overall_quality 0, no fill flag and no backfill flag (backfilled
+    minutes arrived after the fact, so the live feed never had them); fill values become NaN.
+    """
+    from scipy.io import netcdf_file  # netCDF3; scipy comes with the environment, imported only here
+
+    names = DSCOVR_KINDS[kind]
+    with netcdf_file(str(path), "r", mmap=False) as nc:
+        variables = nc.variables
+        times = pd.to_datetime(np.asarray(variables["time"].data, dtype=float), unit="ms")
+        good = np.asarray(variables["overall_quality"].data) == 0
+        for flag in ("backfill_flag", "fill_flag"):
+            good &= np.asarray(variables[flag].data) == 0
+        out = {}
+        for var, col in names.items():
+            values = np.asarray(variables[var].data, dtype=float)
+            values[(values <= DSCOVR_FILL) | ~good] = np.nan
+            out[col] = values
+    return pd.DataFrame(out, index=pd.DatetimeIndex(times))
+
+
+def hourly_means(minutes: pd.DataFrame, min_minutes: int = MIN_MINUTES) -> pd.DataFrame:
+    """Hourly means with the live rule: an hour needs at least `min_minutes` observed minutes per column."""
+    grouped = minutes.groupby(minutes.index.floor("h"))
+    return grouped.mean().where(grouped.count() >= min_minutes)
+
+
+def dscovr_day(day: str, chosen: dict, cache: Path) -> tuple[pd.DataFrame, dict]:
+    """Hourly DSCOVR values of one validation day; the day's files are deleted after use."""
+    if day not in set(days()):
+        raise ValueError(f"{day} is outside the validation years")
+    hours = pd.date_range(pd.Timestamp(day), periods=24, freq="h")
+    parts, info = [], {"bytes": 0, "files": 0, "absent": []}
+    for kind, names in DSCOVR_KINDS.items():
+        name = chosen.get((day, kind))
+        if name is None:
+            info["absent"].append(kind)
+            parts.append(pd.DataFrame(np.nan, index=hours, columns=list(names.values())))
+            continue
+        path = cache / name
+        try:
+            request = urllib.request.Request(f"{DSCOVR_URL}/{day[:4]}/{day[4:6]}/{name}", headers={"User-Agent": USER_AGENT})
+            for attempt in range(3):
+                try:
+                    with urllib.request.urlopen(request, timeout=120) as response:
+                        path.write_bytes(response.read())
+                    break
+                except (urllib.error.URLError, TimeoutError):
+                    if attempt == 2:
+                        raise
+                    time.sleep(5)
+            info["bytes"] += path.stat().st_size
+            info["files"] += 1
+            minutes = read_dscovr(path, kind)
+        finally:
+            path.unlink(missing_ok=True)
+        minutes = minutes[minutes.index.floor("D") == pd.Timestamp(day)]  # a file only speaks for its own day
+        parts.append(hourly_means(minutes).reindex(hours))
+    return pd.concat(parts, axis=1), info
+
+
+def load_dscovr(cache: Path = DSCOVR_CACHE, workers: int = WORKERS) -> tuple[pd.DataFrame, dict]:
+    """Hourly DSCOVR table on the validation hours, not delayed, streamed one day at a time."""
+    cache.mkdir(parents=True, exist_ok=True)
+    chosen = {}
+    for month in months():
+        chosen.update(dscovr_listing(month))
+    with ThreadPoolExecutor(workers) as pool:
+        results = list(pool.map(lambda d: dscovr_day(d, chosen, cache), days()))
+    index = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    raw = pd.concat([r[0] for r in results]).reindex(index)
+    out = raw[["bz_gsm", "by_gsm", "b_mag_avg", "flow_speed", "proton_density", "proton_temp"]].copy()
+    out["flow_pressure"] = 2e-6 * out["proton_density"] * out["flow_speed"] ** 2
+    out["electric_field"] = -out["flow_speed"] * out["bz_gsm"] * 1e-3
+    absent = {kind: sorted(d for d, (_, i) in zip(days(), results) if kind in i["absent"]) for kind in DSCOVR_KINDS}
+    source = {"files": sum(i["files"] for _, i in results), "megabytes": round(sum(i["bytes"] for _, i in results) / 1e6, 1),
+              "days_without_file": {k: len(v) for k, v in absent.items()},
+              "first_and_last_day_without_file": {k: [v[0], v[-1]] if v else [] for k, v in absent.items()}}
+    return out[SOLAR_WIND], source
+
+
+def merge_primary(primary: pd.DataFrame, fallback: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The primary table with each block (IMF, plasma) taken from `fallback` where the primary block is incomplete.
+
+    A block is replaced as a whole and only where the fallback block is complete, so the values of
+    one hour and one block always come from one spacecraft, as with the single active source live.
+    Returns the merged table and a boolean frame of the hours each block came from the fallback.
+    """
+    fallback = fallback.reindex(primary.index)
+    out = primary.copy()
+    used = {}
+    for block, cols in BLOCKS.items():
+        take = primary[cols].isna().any(axis=1) & fallback[cols].notna().all(axis=1)
+        out.loc[take, cols] = fallback.loc[take, cols].to_numpy()
+        used[block] = take
+    out["flow_pressure"] = 2e-6 * out["proton_density"] * out["flow_speed"] ** 2
+    out["electric_field"] = -out["flow_speed"] * out["bz_gsm"] * 1e-3
+    return out[SOLAR_WIND], pd.DataFrame(used)
+
+
+def missing_by_year(copies: dict[str, pd.DataFrame], used: pd.DataFrame) -> dict:
+    """Per block and year: the missing share of each copy and the hours the merge took from ACE."""
+    out = {}
+    for block, cols in BLOCKS.items():
+        out[block] = {}
+        for year in sorted(set(used.index.year)):
+            rows = used.index.year == year
+            entry = {f"missing_share_{name}": round(float(wind.loc[rows, cols].isna().any(axis=1).mean()), 4)
+                     for name, wind in copies.items()}
+            entry["hours_from_ace"] = int(used.loc[rows, block].sum())
+            entry["hours"] = int(rows.sum())
+            out[block][str(year)] = entry
+        entry = {f"missing_share_{name}": round(float(wind[cols].isna().any(axis=1).mean()), 4) for name, wind in copies.items()}
+        out[block]["all"] = {**entry, "hours_from_ace": int(used[block].sum()), "hours": len(used)}
+    return out
 
 
 def delayed(ace: pd.DataFrame, hours: int) -> pd.DataFrame:
@@ -413,6 +590,108 @@ def run_propagated(args) -> None:
     print(f"\n-> {args.out}")
 
 
+def run_dscovr(args) -> None:
+    """Issue 90: DSCOVR first, ACE real-time fallback, against the ACE only copy and clean OMNI."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from live_forecast import predict_gru, predict_xgb
+
+    started = time.time()
+    hourly_cache = args.dscovr_cache / "dscovr_hourly.csv"  # only kept with --keep, to rescore without a new download
+    try:
+        files = download(args.cache)
+        ace_megabytes = sum(p.stat().st_size for p in files) / 1e6
+        ace = load_ace(args.cache)
+        if hourly_cache.exists():
+            dscovr = pd.read_csv(hourly_cache, index_col=0, parse_dates=True)[SOLAR_WIND]
+            dscovr_source = json.loads((args.dscovr_cache / "source.json").read_text())
+            dscovr_source["reused_hourly_cache"] = True
+        else:
+            dscovr, dscovr_source = load_dscovr(args.dscovr_cache, args.workers)
+            if args.keep:
+                dscovr.to_csv(hourly_cache)
+                (args.dscovr_cache / "source.json").write_text(json.dumps(dscovr_source))
+    finally:
+        if not args.keep:
+            shutil.rmtree(args.cache, ignore_errors=True)
+            shutil.rmtree(args.dscovr_cache, ignore_errors=True)
+    download_seconds = round(time.time() - started)
+
+    merged, used = merge_primary(dscovr, ace)
+    raw = {"ace": ace, "dscovr": dscovr, "dscovr_ace": merged}
+    copies = {f"{k}_delay1h": delayed(v, 1) for k, v in raw.items()}
+    omni = validation_table(load_hourly())
+    tables = {"omni": omni, **{k: with_solar_wind(omni, v) for k, v in copies.items()}}
+    frames = {"xgb": forecast_frame(tables, predict_xgb, 1),
+              "gru": forecast_frame(tables, lambda t: predict_gru(t).mean(axis=1), 1)}
+    hours = frames["xgb"].index
+    complete = inputs_observed(tables["omni"])
+    for k in copies:
+        complete &= inputs_observed(tables[k])
+    complete = complete.reindex(hours).to_numpy()
+
+    def compare(rows=None) -> dict:
+        return {m: {"against_omni": score(f, "omni", list(copies), rows),
+                    "merged_against_ace_only": score(f, "ace_delay1h", ["dscovr_ace_delay1h"], rows)}
+                for m, f in frames.items()}
+
+    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%M")  # noqa: E731
+    report = {
+        "issue": 90,
+        "title": "DSCOVR first, ACE real-time fallback solar wind copy for the validation years",
+        "split": f"validation only, {VAL_START} .. 2020-12-31; no training; the table is cut to these years before any model call",
+        "horizon_hours": HORIZON,
+        "command": "python -m oculstorm.realtime_inputs --primary dscovr",
+        "source": {
+            "dscovr": {"url": DSCOVR_URL, "pattern": "YYYY/MM/oe_f1m_dscovr_sYYYYMMDD000000_..._pub.nc and oe_m1m_...",
+                       "version": "the earliest processing time (p...) of each day", **dscovr_source,
+                       "streamed": "one day at a time, each file deleted right after it was read"},
+            "ace": {"url": BASE_URL, "files": len(files), "megabytes": round(ace_megabytes, 2),
+                    "pattern": "YYYYMM_ace_mag_1h.txt, YYYYMM_ace_swepam_1h.txt"},
+            "user_agent": USER_AGENT, "kept": bool(args.keep), "download_and_read_seconds": download_seconds,
+        },
+        "configuration": {
+            "models": "models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, loaded by scripts/live_forecast.py",
+            "dscovr_minutes": "kept only with overall_quality 0, fill_flag 0 and backfill_flag 0; values at or below -99990 are NaN; "
+                              "m1m bz_gsm, by_gsm, bt and f1m proton_speed, proton_density, proton_temperature",
+            "hourly_rule": f"mean of the kept minutes binned by L1 time, NaN below {MIN_MINUTES} minutes per column (MIN_MINUTES of oculstorm/live.py)",
+            "fallback": "per block (IMF: bz, by, bt; plasma: speed, density, temperature), the whole ACE real-time block of the hour "
+                        "replaces the DSCOVR block where the DSCOVR block is incomplete and the ACE block is complete",
+            "delay_hours": 1,
+            "copies": {"ace_delay1h": "ACE real-time only, the copy of issue 31",
+                       "dscovr_delay1h": "DSCOVR alone", "dscovr_ace_delay1h": "DSCOVR first, ACE fallback"},
+            "derived": "flow_pressure = 2e-6 * n * V^2, electric_field = -V * Bz * 1e-3, as oculstorm/live.py",
+            "replaced_columns": SOLAR_WIND,
+            "kept_from_parquet": ["dst", "f107"],
+            "scored_hours": f"issue hours from {stamp(hours.min())} to {stamp(hours.max())}, the same for every input; "
+                            f"the first {WINDOW} hours only serve as input history",
+            "not_rerun": "the issue 65 router k1 and the issue 80 fill on the merged copy (they refit reduced members); see the PR",
+        },
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired", "block_hours": 168, "resamples": 2000, "seed": 0,
+                      "intervals": "95%; differences are candidate minus reference for the same model"},
+        "missing_by_year": missing_by_year(raw, used),
+        "coverage": {k: coverage(v) for k, v in raw.items()},
+        "input_statistics": {k: input_statistics(omni, v) for k, v in copies.items()},
+        "alignment_correlation_with_omni": {"dscovr": alignment(omni, dscovr)},
+        "issue_hours": {"all": len(hours), "all_inputs_observed_last_6h_in_every_variant": int(complete.sum())},
+        "scores": {"all_hours": compare(), "inputs_observed": compare(complete)},
+    }
+    report["seconds"] = round(time.time() - started)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=1) + "\n")
+
+    for block, years in report["missing_by_year"].items():
+        for year, e in years.items():
+            print(block, year, {k: v for k, v in e.items()})
+    for subset, by_model in report["scores"].items():
+        for model, parts in by_model.items():
+            print(f"\n{subset} / {model}")
+            for part in parts.values():
+                for regime, r in part.items():
+                    for d, v in r.get("differences", {}).items():
+                        print(f"  {regime} ({r['n_hours']:,} h) {d}: MSE {v['mse_change_percent']:+.1f}% {v['mse_change_percent_ci95']}")
+    print(f"\n-> {args.out}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=None)
@@ -420,7 +699,15 @@ def main() -> None:
     parser.add_argument("--keep", action="store_true", help="do not delete the downloaded files at the end")
     parser.add_argument("--propagated", action="store_true",
                         help="issue 82: add the speed dependent bow shock delay copy and compare it with the fixed 1 hour copy")
+    parser.add_argument("--primary", choices=["ace", "dscovr"], default="ace",
+                        help="issue 90: dscovr builds the DSCOVR first, ACE fallback copy and scores it next to ACE only and OMNI")
+    parser.add_argument("--dscovr-cache", type=Path, default=DSCOVR_CACHE, help="folder for the daily DSCOVR files")
+    parser.add_argument("--workers", type=int, default=WORKERS, help="parallel DSCOVR day downloads")
     args = parser.parse_args()
+    if args.primary == "dscovr":
+        args.out = args.out or OUT_DSCOVR
+        run_dscovr(args)
+        return
     if args.propagated:
         args.out = args.out or OUT_PROPAGATED
         run_propagated(args)
