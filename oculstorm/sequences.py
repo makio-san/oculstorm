@@ -67,7 +67,7 @@ def build_channels(
 
     filled["imf_observed"] = df["bz_gsm"].notna().astype("float64")
     filled["plasma_observed"] = df["flow_speed"].notna().astype("float64")
-    hour, doy = df.index.hour, df.index.dayofyear
+    hour, doy = df.index.hour, df.index.day_of_year
     filled["hour_sin"] = np.sin(2 * np.pi * hour / 24)
     filled["hour_cos"] = np.cos(2 * np.pi * hour / 24)
     filled["doy_sin"] = np.sin(2 * np.pi * doy / 365.25)

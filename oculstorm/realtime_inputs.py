@@ -1,6 +1,7 @@
 """Score the production 1 hour models on validation with archived real-time ACE solar wind.
 
 Usage: python -m oculstorm.realtime_inputs [--out reports/experiments/31-realtime-ace-inputs.json] [--keep]
+       python -m oculstorm.realtime_inputs --propagated   (issue 82, writes 82-speed-dependent-delay.json)
 Reads : data/kaggle/omni2_hourly.parquet, models/xgb_dst_1h.ubj, models/gru_dst_1h_seed*.pt,
         models/gru_channels.json, and the SWPC monthly files YYYYMM_ace_mag_1h.txt and
         YYYYMM_ace_swepam_1h.txt for 2017 to 2020 (downloaded into data/ace_rt, deleted at the end)
@@ -13,6 +14,10 @@ Dst and F10.7 stay from the parquet; only the eight solar wind columns are repla
 The ACE files are hourly averages measured at L1 and not time shifted. They are delayed by
 DELAYS hours (1.5 million km takes 0.5 to 1.5 hours), never advanced. Rows whose status is not 0
 or that hold a missing sentinel become NaN, and the models cope with them as they do live.
+
+With --propagated a second copy is added that replaces the fixed shift with the flat delay SWPC
+uses live, (X_ACE - X_bowshock) / V, from YYYYMM_ace_loc_1h.txt and the real-time speed. Each L1
+hour is spread over the arrival hours it overlaps; see `propagated`.
 """
 import argparse
 import json
@@ -39,6 +44,12 @@ KINDS = {
     "mag": ["bx", "by_gsm", "bz_gsm", "b_mag_avg", "lat", "lon"],
     "swepam": ["proton_density", "flow_speed", "proton_temp"],
 }
+POSITION = {"loc": ["x_gse", "y_gse", "z_gse"]}  # predicted ACE position in Earth radii, no status column
+BOWSHOCK_RE = 13.0  # X of the bow shock nose in Earth radii, as in the SWPC flat delay
+EARTH_RADIUS_KM = 6371.0
+MIN_WEIGHT = 0.5  # an arrival hour needs at least half of it covered by observed L1 values
+MAX_LEAD = 3  # history hours kept free in front of the first issue hour in the propagated run
+OUT_PROPAGATED = ROOT / "reports" / "experiments" / "82-speed-dependent-delay.json"
 SENTINEL = -999.0  # every missing value in the files is at or below this (-999.9, -9999.9, -1.00e+05)
 BZ_LARGE = 4.0  # nT, the StormFocus threshold for a large real-time against OMNI Bz difference
 
@@ -52,17 +63,17 @@ def file_name(month: str, kind: str) -> str:
     """Name of one monthly file; months outside the validation years are refused."""
     if month not in months():
         raise ValueError(f"{month} is outside the validation years; nothing else may be downloaded or read")
-    if kind not in KINDS:
+    if kind not in KINDS and kind not in POSITION:
         raise ValueError(f"unknown file kind {kind}")
     return f"{month}_ace_{kind}_1h.txt"
 
 
-def download(cache: Path = CACHE) -> list[Path]:
-    """Fetch the 96 monthly files that are not in `cache` yet."""
+def download(cache: Path = CACHE, kinds=tuple(KINDS)) -> list[Path]:
+    """Fetch the monthly files of `kinds` (96 for mag and swepam) that are not in `cache` yet."""
     cache.mkdir(parents=True, exist_ok=True)
     paths = []
     for month in months():
-        for kind in KINDS:
+        for kind in kinds:
             path = cache / file_name(month, kind)
             if not path.exists():
                 request = urllib.request.Request(f"{BASE_URL}/{path.name}", headers={"User-Agent": USER_AGENT})
@@ -74,17 +85,18 @@ def download(cache: Path = CACHE) -> list[Path]:
 
 def parse_month(text: str, kind: str) -> pd.DataFrame:
     """One monthly file as a frame indexed by the hour; bad status or sentinel values are NaN."""
-    names = KINDS[kind]
+    names = {**KINDS, **POSITION}[kind]
+    status = kind in KINDS  # the position files have no status column
     times, rows = [], []
     for line in text.splitlines():
         if not line.strip() or line[0] in ":#":
             continue
         parts = line.split()
-        if len(parts) != 7 + len(names):
+        if len(parts) != 6 + status + len(names):
             raise ValueError(f"unexpected row in an ACE {kind} file: {line!r}")
         times.append(pd.Timestamp(int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3][:2]), int(parts[3][2:])))
-        values = np.array(parts[7:], dtype=float)
-        if int(parts[6]) != 0:
+        values = np.array(parts[6 + status:], dtype=float)
+        if status and int(parts[6]) != 0:
             values[:] = np.nan
         values[values <= SENTINEL] = np.nan
         rows.append(values)
@@ -108,6 +120,81 @@ def load_ace(cache: Path = CACHE) -> pd.DataFrame:
     out["flow_pressure"] = 2e-6 * out["proton_density"] * out["flow_speed"] ** 2
     out["electric_field"] = -out["flow_speed"] * out["bz_gsm"] * 1e-3
     return out[SOLAR_WIND]
+
+
+def load_position(cache: Path = CACHE) -> pd.DataFrame:
+    """Hourly predicted ACE GSE position (Earth radii) on the validation hours."""
+    index = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    frames = []
+    for month in months():
+        frame = parse_month((cache / file_name(month, "loc")).read_text(), "loc")
+        frames.append(frame[frame.index.strftime("%Y%m") == month])
+    joined = pd.concat(frames)
+    return joined[~joined.index.duplicated(keep="last")].reindex(index)
+
+
+def delay_seconds(ace: pd.DataFrame, loc: pd.DataFrame, bowshock_re: float = BOWSHOCK_RE) -> pd.Series:
+    """Flat L1 to bow shock delay of every L1 hour, (X - X_bowshock) / V, in seconds.
+
+    The position is carried forward over its gaps (never back). Where the speed or the position
+    is missing the delay falls back to 1 hour, the shift of the fixed copy.
+    """
+    x = loc["x_gse"].reindex(ace.index).ffill()
+    seconds = (x - bowshock_re) * EARTH_RADIUS_KM / ace["flow_speed"]
+    return seconds.where(np.isfinite(seconds), 3600.0).rename("delay_seconds")
+
+
+def propagated(ace: pd.DataFrame, loc: pd.DataFrame, bowshock_re: float = BOWSHOCK_RE,
+               min_weight: float = MIN_WEIGHT) -> pd.DataFrame:
+    """The L1 table moved to the bow shock with a speed dependent delay, on the same hourly index.
+
+    L1 hour s covers [s, s + 1 h); delayed by d(s) it covers [s + d, s + d + 1 h), which overlaps
+    two arrival hours. Each arrival hour h is the overlap weighted mean of the observed values that
+    land in it (overtaken samples are averaged), and NaN when less than `min_weight` of the hour is
+    covered by observed values. A negative delay would look ahead and is refused, so arrival hour
+    h only ever uses L1 hours s <= h.
+    """
+    hours = delay_seconds(ace, loc, bowshock_re).to_numpy() / 3600.0
+    if (hours < 0).any():
+        raise ValueError("the L1 measurements may be delayed, never advanced")
+    n = len(ace)
+    start = np.arange(n) + hours
+    first = np.floor(start).astype(int)
+    frac = start - first  # share of the L1 hour that falls into the second arrival hour
+    out = {}
+    for col in ace.columns:
+        values = ace[col].to_numpy(dtype=float)
+        seen = np.isfinite(values)
+        num, den = np.zeros(n), np.zeros(n)
+        for target, weight in ((first, 1.0 - frac), (first + 1, frac)):
+            keep = seen & (target < n) & (weight > 0)
+            np.add.at(num, target[keep], weight[keep] * values[keep])
+            np.add.at(den, target[keep], weight[keep])
+        with np.errstate(invalid="ignore", divide="ignore"):
+            out[col] = np.where(den >= min_weight, num / den, np.nan)
+    return pd.DataFrame(out, index=ace.index)[list(ace.columns)]
+
+
+def delay_distribution(ace: pd.DataFrame, loc: pd.DataFrame) -> dict:
+    """Quantiles of the delay in minutes, overall and by speed band, and the fallback share."""
+    minutes = delay_seconds(ace, loc) / 60.0
+    speed = ace["flow_speed"]
+    measured = minutes[speed.notna()]
+
+    def quantiles(values: pd.Series) -> dict:
+        q = values.quantile([0.01, 0.1, 0.5, 0.9, 0.99]) if len(values) else pd.Series(dtype=float)
+        return {"hours": int(len(values)), **{f"p{int(round(100 * k))}": round(float(v), 1) for k, v in q.items()}}
+
+    bands = {"below 350 km/s": speed < 350, "350 to 500 km/s": (speed >= 350) & (speed < 500),
+             "500 to 650 km/s": (speed >= 500) & (speed < 650), "650 km/s and above": speed >= 650}
+    return {
+        "minutes_with_speed": quantiles(measured),
+        "by_speed": {name: quantiles(minutes[mask]) for name, mask in bands.items()},
+        "fallback_1h_share": round(float(speed.isna().mean()), 4),
+        "share_below_45_minutes": round(float((measured < 45).mean()), 4),
+        "share_above_75_minutes": round(float((measured > 75).mean()), 4),
+        "ace_x_re": {"min": round(float(loc["x_gse"].min()), 1), "max": round(float(loc["x_gse"].max()), 1)},
+    }
 
 
 def delayed(ace: pd.DataFrame, hours: int) -> pd.DataFrame:
@@ -179,9 +266,9 @@ def alignment(omni: pd.DataFrame, ace: pd.DataFrame, delays=(0, 1, 2, 3)) -> dic
             for d in delays}
 
 
-def issue_mask(index: pd.DatetimeIndex) -> np.ndarray:
+def issue_mask(index: pd.DatetimeIndex, lead: int = max(DELAYS)) -> np.ndarray:
     """Issue hours with WINDOW hours of validation history behind them, also after the longest delay."""
-    return np.asarray(index >= pd.Timestamp(VAL_START) + pd.Timedelta(hours=WINDOW - 1 + max(DELAYS)))
+    return np.asarray(index >= pd.Timestamp(VAL_START) + pd.Timedelta(hours=WINDOW - 1 + lead))
 
 
 def inputs_observed(table: pd.DataFrame) -> pd.Series:
@@ -237,21 +324,108 @@ def score(frame: pd.DataFrame, reference: str, candidates: list[str], rows: np.n
     return out
 
 
-def forecast_frame(tables: dict[str, pd.DataFrame], predict) -> pd.DataFrame:
+def forecast_frame(tables: dict[str, pd.DataFrame], predict, lead: int = max(DELAYS)) -> pd.DataFrame:
     """Observed Dst, persistence and `predict` on every table, indexed by the issue hour."""
     first = next(iter(tables.values()))
     frame = pd.DataFrame({"observed": first["dst"].shift(-HORIZON), "persistence": first["dst"]})
     for name, table in tables.items():
         frame[name] = predict(table).reindex(frame.index)
-    return frame[issue_mask(frame.index)].dropna()
+    return frame[issue_mask(frame.index, lead)].dropna()
+
+
+def run_propagated(args) -> None:
+    """Issue 82: the fixed 1 hour copy against the speed dependent bow shock delay copy."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from live_forecast import predict_gru, predict_xgb
+
+    started = time.time()
+    try:
+        files = download(args.cache, (*KINDS, *POSITION))
+        megabytes = sum(p.stat().st_size for p in files) / 1e6
+        ace = load_ace(args.cache)
+        loc = load_position(args.cache)
+    finally:
+        if not args.keep:
+            shutil.rmtree(args.cache, ignore_errors=True)
+
+    omni = validation_table(load_hourly())
+    copies = {"ace_delay1h": delayed(ace, 1), "ace_propagated": propagated(ace, loc)}
+    tables = {"omni": omni, **{k: with_solar_wind(omni, v) for k, v in copies.items()}}
+    frames = {"xgb": forecast_frame(tables, predict_xgb, MAX_LEAD),
+              "gru": forecast_frame(tables, lambda t: predict_gru(t).mean(axis=1), MAX_LEAD)}
+    hours = frames["xgb"].index
+    complete = inputs_observed(tables["omni"])
+    for k in copies:
+        complete &= inputs_observed(tables[k])
+    complete = complete.reindex(hours).to_numpy()
+
+    def compare(rows=None) -> dict:
+        return {m: {"against_omni": score(f, "omni", list(copies), rows),
+                    "propagated_against_fixed": score(f, "ace_delay1h", ["ace_propagated"], rows)}
+                for m, f in frames.items()}
+
+    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%M")  # noqa: E731
+    report = {
+        "issue": 82,
+        "title": "Speed dependent L1 to bow shock delay for the archived real-time ACE validation copy",
+        "split": f"validation only, {VAL_START} .. 2020-12-31; no training; the table is cut to these years before any model call",
+        "horizon_hours": HORIZON,
+        "command": "python -m oculstorm.realtime_inputs --propagated",
+        "source": {"url": BASE_URL, "files": len(files), "megabytes": round(megabytes, 2),
+                   "pattern": "YYYYMM_ace_mag_1h.txt, YYYYMM_ace_swepam_1h.txt, YYYYMM_ace_loc_1h.txt",
+                   "user_agent": USER_AGENT, "kept": bool(args.keep)},
+        "configuration": {
+            "models": "models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, loaded by scripts/live_forecast.py",
+            "copies": {
+                "ace_delay1h": "every L1 hour moved exactly 1 hour later (the copy of issue 31)",
+                "ace_propagated": f"delay d = (X_ACE - {BOWSHOCK_RE:g} Re) * {EARTH_RADIUS_KM:g} km / V per L1 hour; "
+                                  "1 hour where V or X is missing; each L1 hour spread over the two arrival hours it "
+                                  f"overlaps, overlap weighted mean of observed values, NaN below {MIN_WEIGHT:g} hour of coverage",
+            },
+            "replaced_columns": SOLAR_WIND,
+            "kept_from_parquet": ["dst", "f107"],
+            "scored_hours": f"issue hours from {stamp(hours.min())} to {stamp(hours.max())}, the same for every input; "
+                            f"the first {WINDOW - 1 + MAX_LEAD} hours only serve as input history",
+            "router_issue_65": "not scored: its code (PR 71) is not on main",
+        },
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired", "block_hours": 168, "resamples": 2000, "seed": 0,
+                      "intervals": "95%; differences are candidate minus reference for the same model"},
+        "delay_distribution": delay_distribution(ace, loc),
+        "input_statistics": {k: input_statistics(omni, v) for k, v in copies.items()},
+        "issue_hours": {"all": len(hours), "all_inputs_observed_last_6h_in_every_variant": int(complete.sum())},
+        "scores": {"all_hours": compare(), "inputs_observed": compare(complete)},
+    }
+    report["seconds"] = round(time.time() - started)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=1) + "\n")
+
+    print(json.dumps(report["delay_distribution"], indent=1))
+    for col in ("bz_gsm", "by_gsm", "flow_speed", "electric_field"):
+        print(col, {k: v[col]["correlation"] for k, v in report["input_statistics"].items()},
+              {k: v[col]["missing_share_realtime"] for k, v in report["input_statistics"].items()})
+    for subset, by_model in report["scores"].items():
+        for model, parts in by_model.items():
+            print(f"\n{subset} / {model}")
+            for part in parts.values():
+                for regime, r in part.items():
+                    for d, v in r.get("differences", {}).items():
+                        print(f"  {regime} ({r['n_hours']:,} h) {d}: MSE {v['mse_change_percent']:+.1f}% {v['mse_change_percent_ci95']}")
+    print(f"\n-> {args.out}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--cache", type=Path, default=CACHE, help="folder for the monthly files")
     parser.add_argument("--keep", action="store_true", help="do not delete the downloaded files at the end")
+    parser.add_argument("--propagated", action="store_true",
+                        help="issue 82: add the speed dependent bow shock delay copy and compare it with the fixed 1 hour copy")
     args = parser.parse_args()
+    if args.propagated:
+        args.out = args.out or OUT_PROPAGATED
+        run_propagated(args)
+        return
+    args.out = args.out or OUT
 
     sys.path.insert(0, str(ROOT / "scripts"))
     from live_forecast import predict_gru, predict_xgb  # the models are loaded exactly as the live forecast does
