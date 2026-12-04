@@ -1,7 +1,8 @@
 {
   "issue": 94,
   "title": "Arriving solar wind of the target hour as a delay masked input (XGBoost, 1 hour)",
-  "result": "promising",
+  "result": "on hold",
+  "result_note": "On hold, not a production candidate. The lead columns are OMNI hour t+1 placed in row t, which the no look ahead rule for features (agents/experimenter.md, agents/pr-reviewer.md) forbids without exception. The flat 1.36e6 km / V(t) delay mask is argued causal but not checked against the per record OMNI time shift. The validation numbers below stand as measured; whether propagated L1 inputs may use hour t+1 is an owner decision (agents:needs-human).",
   "date": "2026-12-04",
   "command": "build_features(df, lead='masked') with scripts/train_xgb.py fit() and PARAMS, on the table cut at 2021-01-01; same as scripts/train_xgb.py --lead-wind masked --validation-only",
   "reading": [
