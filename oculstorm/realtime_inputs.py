@@ -2,7 +2,7 @@
 
 Usage: python -m oculstorm.realtime_inputs [--out reports/experiments/31-realtime-ace-inputs.json] [--keep]
        python -m oculstorm.realtime_inputs --propagated   (issue 82, writes 82-speed-dependent-delay.json)
-       python -m oculstorm.realtime_inputs --primary dscovr   (issue 90, writes 90-dscovr-ace-fallback.json)
+       python -m oculstorm.realtime_inputs --primary dscovr [--router-seeds 0 1 2]   (issue 90, writes 90-dscovr-ace-fallback.json)
 Reads : data/kaggle/omni2_hourly.parquet, models/xgb_dst_1h.ubj, models/gru_dst_1h_seed*.pt,
         models/gru_channels.json, and the SWPC monthly files YYYYMM_ace_mag_1h.txt and
         YYYYMM_ace_swepam_1h.txt for 2017 to 2020 (downloaded into data/ace_rt, deleted at the end)
@@ -590,6 +590,56 @@ def run_propagated(args) -> None:
     print(f"\n-> {args.out}")
 
 
+def router_and_fill(df: pd.DataFrame, tables: dict[str, pd.DataFrame], seeds, limits=(1, 2, 3)) -> dict:
+    """Issue 90: the issue 65 router k1 and the issue 80 fill before it, rescored on each table.
+
+    Per table, all against the production XGBoost on the same inputs: router k1 (reduced members
+    refitted per seed on the train years, as in oculstorm.reduced), the fill of k hours alone
+    (production on filled inputs) and the fill before the router. The fill is also scored against
+    the router on the same inputs. Scored hours are those of the other issue 90 comparisons.
+    """
+    import xgboost as xgb
+
+    from . import carry_forward as cf
+    from . import reduced
+
+    production = xgb.XGBRegressor()
+    production.load_model(ROOT / "models" / "xgb_dst_1h.ubj")
+    fitted = {seed: reduced.fit_members(df, seed) for seed in seeds}
+
+    def members(table: pd.DataFrame, seed: int, full: pd.Series) -> dict:
+        m = fitted[seed]["models"]
+        return {"full": full, "imf_only": reduced.predict(m["imf_only"], table),
+                "dst_only": reduced.predict(m["dst_only"], table, use_solar_wind=False)}
+
+    out = {"trees": {str(s): f["trees"] for s, f in fitted.items()}, "limits": list(limits), "inputs": {}}
+    for label, table in tables.items():
+        filled = {f"fill{k}": cf.carry_forward(table, k) for k in limits}
+        full = reduced.predict(production, table)
+        frame = pd.DataFrame({"observed": table["dst"].shift(-HORIZON), "persistence": table["dst"], "production": full})
+        raw_choice = reduced.route(table, k=1)
+        choices = {name: reduced.route(t, k=1) for name, t in filled.items()}
+        full_filled = {name: reduced.predict(production, t) for name, t in filled.items()}
+        for name in filled:
+            frame[f"production_{name}"] = full_filled[name]
+        for seed in seeds:
+            frame[f"router_seed{seed}"] = reduced.routed(members(table, seed, full), raw_choice)
+            for name, t in filled.items():
+                frame[f"{name}_router_seed{seed}"] = reduced.routed(members(t, seed, full_filled[name]), choices[name])
+        frame = frame[issue_mask(frame.index, 1)].dropna()
+        hours = frame.index
+        candidates = [c for c in frame.columns if c not in ("observed", "persistence", "production")]
+        out["inputs"][label] = {
+            "issue_hours": len(hours),
+            "routing_share": {name: {m: round(float((c.reindex(hours) == m).mean()), 4) for m in ("full", "imf_only", "dst_only")}
+                              for name, c in {"raw": raw_choice, **choices}.items()},
+            "filled_share": {name: round(float(cf.filled_hours(table, t).reindex(hours).mean()), 4) for name, t in filled.items()},
+            "against_production": score(frame, "production", candidates),
+            "fill_against_router": {f"seed{s}": score(frame, f"router_seed{s}", [f"{n}_router_seed{s}" for n in filled]) for s in seeds},
+        }
+    return out
+
+
 def run_dscovr(args) -> None:
     """Issue 90: DSCOVR first, ACE real-time fallback, against the ACE only copy and clean OMNI."""
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -664,7 +714,8 @@ def run_dscovr(args) -> None:
             "kept_from_parquet": ["dst", "f107"],
             "scored_hours": f"issue hours from {stamp(hours.min())} to {stamp(hours.max())}, the same for every input; "
                             f"the first {WINDOW} hours only serve as input history",
-            "not_rerun": "the issue 65 router k1 and the issue 80 fill on the merged copy (they refit reduced members); see the PR",
+            "router_and_fill": "issue 65 router k1 and issue 80 carry forward (k = 1, 2, 3, both blocks) on the ACE only and the merged "
+                               f"copies, reduced members refitted with seeds {list(args.router_seeds)} (oculstorm.reduced.fit_members)",
         },
         "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired", "block_hours": 168, "resamples": 2000, "seed": 0,
                       "intervals": "95%; differences are candidate minus reference for the same model"},
@@ -675,6 +726,9 @@ def run_dscovr(args) -> None:
         "issue_hours": {"all": len(hours), "all_inputs_observed_last_6h_in_every_variant": int(complete.sum())},
         "scores": {"all_hours": compare(), "inputs_observed": compare(complete)},
     }
+    if args.router_seeds:
+        report["router_and_fill"] = router_and_fill(
+            load_hourly(), {k: tables[k] for k in ("ace_delay1h", "dscovr_ace_delay1h")}, args.router_seeds)
     report["seconds"] = round(time.time() - started)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=1) + "\n")
@@ -703,6 +757,8 @@ def main() -> None:
                         help="issue 90: dscovr builds the DSCOVR first, ACE fallback copy and scores it next to ACE only and OMNI")
     parser.add_argument("--dscovr-cache", type=Path, default=DSCOVR_CACHE, help="folder for the daily DSCOVR files")
     parser.add_argument("--workers", type=int, default=WORKERS, help="parallel DSCOVR day downloads")
+    parser.add_argument("--router-seeds", type=int, nargs="*", default=[0, 1, 2],
+                        help="issue 90: seeds of the issue 65 reduced members for the router and fill rescoring; none skips it")
     args = parser.parse_args()
     if args.primary == "dscovr":
         args.out = args.out or OUT_DSCOVR
