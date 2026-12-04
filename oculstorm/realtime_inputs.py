@@ -17,7 +17,7 @@ DELAYS hours (1.5 million km takes 0.5 to 1.5 hours), never advanced. Rows whose
 or that hold a missing sentinel become NaN, and the models cope with them as they do live.
 
 With --primary dscovr (issue 90) a third copy is built the way the live feed gets its solar wind:
-DSCOVR first, from the NCEI one minute files (oe_f1m and oe_m1m, one per day, streamed day by day
+DSCOVR first, from the NCEI archive one minute files (oe_f1m and oe_m1m, one per day, streamed day by day
 and deleted after use), and the ACE real-time hour only where a DSCOVR block (IMF or plasma) is
 missing. Minutes with overall_quality other than 0, the fill flag, a fill value or the backfill
 flag set are dropped; hourly means use the live rule (MIN_MINUTES of oculstorm/live.py).
@@ -63,17 +63,21 @@ MAX_LEAD = 3  # history hours kept free in front of the first issue hour in the 
 OUT_PROPAGATED = ROOT / "reports" / "experiments" / "82-speed-dependent-delay.json"
 SENTINEL = -999.0  # every missing value in the files is at or below this (-999.9, -9999.9, -1.00e+05)
 BZ_LARGE = 4.0  # nT, the StormFocus threshold for a large real-time against OMNI Bz difference
-DSCOVR_URL = "https://umbra.nascom.nasa.gov/sdb/dscovr"  # NCEI mirror; the old ngdc.noaa.gov links redirect
+# NCEI archive (S3 behind a proxy; the old ngdc.noaa.gov/dscovr links redirect to it). The umbra.nascom.nasa.gov
+# mirror holds the same files uncompressed but answered in about 100 s per file, too slow for 2,922 files.
+DSCOVR_URL = "https://archive.data.noaa.gov/satellite-spaceweather"
+DSCOVR_PREFIX = "DSCOVR/DSCOVR"
+DSCOVR_FOLDERS = {"f1m": "FC/f1m", "m1m": "MAG/m1m"}
 DSCOVR_CACHE = ROOT / "data" / "dscovr"
 OUT_DSCOVR = ROOT / "reports" / "experiments" / "90-dscovr-ace-fallback.json"
 DSCOVR_KINDS = {  # file kind: {netCDF variable: OMNI column}
     "m1m": {"bz_gsm": "bz_gsm", "by_gsm": "by_gsm", "bt": "b_mag_avg"},
     "f1m": {"proton_speed": "flow_speed", "proton_density": "proton_density", "proton_temperature": "proton_temp"},
 }
-DSCOVR_NAME = re.compile(r"oe_(f1m|m1m)_dscovr_s(\d{8})000000_e\d{14}_p(\d{14})_pub\.nc")
+DSCOVR_NAME = re.compile(r"oe_(f1m|m1m)_dscovr_s(\d{8})000000_e\d{14}_p(\d{14})_pub\.nc(?:\.gz)?")
 DSCOVR_FILL = -99990.0  # the files mark missing values with -99999
 BLOCKS = {"imf": ["bz_gsm", "by_gsm", "b_mag_avg"], "plasma": ["flow_speed", "proton_density", "proton_temp"]}
-WORKERS = 4  # parallel day downloads; each day's files are deleted as soon as they are read
+WORKERS = 8  # parallel day downloads; each day's files are deleted as soon as they are read
 
 
 def months(start: str = VAL_START, stop: str = TEST_START) -> list[str]:
@@ -246,13 +250,24 @@ def dscovr_choice(names, month: str) -> dict:
     return chosen
 
 
+def dscovr_folder(kind: str, month: str) -> str:
+    """Archive key prefix of one kind and validation month, for example DSCOVR/DSCOVR/FC/f1m/2018/01/."""
+    file_name(month, "mag")  # refuses months outside the validation years
+    return f"{DSCOVR_PREFIX}/{DSCOVR_FOLDERS[kind]}/{month[:4]}/{month[4:]}/"
+
+
 def dscovr_listing(month: str) -> dict:
-    """The chosen file of every (day, kind) in the mirror folder of one validation month."""
-    file_name(month, "mag")
-    request = urllib.request.Request(f"{DSCOVR_URL}/{month[:4]}/{month[4:]}/", headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        page = response.read().decode("utf-8", "replace")
-    return dscovr_choice(sorted(set(re.findall(r"oe_[fm]1m_dscovr_s\d{8}000000_e\d{14}_p\d{14}_pub\.nc", page))), month)
+    """The chosen file of every (day, kind) in the archive folders of one validation month."""
+    names = []
+    for kind in DSCOVR_KINDS:
+        url = f"{DSCOVR_URL}?list-type=2&prefix={dscovr_folder(kind, month)}"
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            page = response.read().decode("utf-8", "replace")
+        if "<IsTruncated>true</IsTruncated>" in page:
+            raise RuntimeError(f"listing of {url} is truncated")
+        names += re.findall(r"oe_[fm]1m_dscovr_s\d{8}000000_e\d{14}_p\d{14}_pub\.nc(?:\.gz)?", page)
+    return dscovr_choice(sorted(set(names)), month)
 
 
 def read_dscovr(path: Path, kind: str) -> pd.DataFrame:
@@ -264,7 +279,14 @@ def read_dscovr(path: Path, kind: str) -> pd.DataFrame:
     from scipy.io import netcdf_file  # netCDF3; scipy comes with the environment, imported only here
 
     names = DSCOVR_KINDS[kind]
-    with netcdf_file(str(path), "r", mmap=False) as nc:
+    if path.suffix == ".gz":  # the archive stores the files gzipped; read them from memory
+        import gzip
+        import io
+
+        source = io.BytesIO(gzip.decompress(path.read_bytes()))
+    else:
+        source = str(path)
+    with netcdf_file(source, "r", mmap=False) as nc:
         variables = nc.variables
         times = pd.to_datetime(np.asarray(variables["time"].data, dtype=float), unit="ms")
         good = np.asarray(variables["overall_quality"].data) == 0
@@ -298,14 +320,15 @@ def dscovr_day(day: str, chosen: dict, cache: Path) -> tuple[pd.DataFrame, dict]
             continue
         path = cache / name
         try:
-            request = urllib.request.Request(f"{DSCOVR_URL}/{day[:4]}/{day[4:6]}/{name}", headers={"User-Agent": USER_AGENT})
-            for attempt in range(3):
+            url = f"{DSCOVR_URL}/{dscovr_folder(kind, day[:6])}{name}"
+            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            for attempt in range(4):
                 try:
                     with urllib.request.urlopen(request, timeout=120) as response:
                         path.write_bytes(response.read())
                     break
                 except (urllib.error.URLError, TimeoutError):
-                    if attempt == 2:
+                    if attempt == 3:
                         raise
                     time.sleep(5)
             info["bytes"] += path.stat().st_size
@@ -692,7 +715,7 @@ def run_dscovr(args) -> None:
         "horizon_hours": HORIZON,
         "command": "python -m oculstorm.realtime_inputs --primary dscovr",
         "source": {
-            "dscovr": {"url": DSCOVR_URL, "pattern": "YYYY/MM/oe_f1m_dscovr_sYYYYMMDD000000_..._pub.nc and oe_m1m_...",
+            "dscovr": {"url": DSCOVR_URL, "pattern": f"{DSCOVR_PREFIX}/FC/f1m/YYYY/MM/oe_f1m_dscovr_sYYYYMMDD000000_..._pub.nc.gz and MAG/m1m/.../oe_m1m_...",
                        "version": "the earliest processing time (p...) of each day", **dscovr_source,
                        "streamed": "one day at a time, each file deleted right after it was read"},
             "ace": {"url": BASE_URL, "files": len(files), "megabytes": round(ace_megabytes, 2),

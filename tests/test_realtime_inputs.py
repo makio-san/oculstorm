@@ -279,3 +279,19 @@ def test_merged_copy_is_only_delayed_never_advanced():
     merged, _ = rt.merge_primary(wind, wind + 100)
     late = rt.delayed(merged, 1)
     assert np.isnan(late.iloc[0]).all() and late["bz_gsm"].iloc[1:].tolist() == [0.0, 1.0, 2.0, 3.0, 4.0]
+
+
+def test_dscovr_reads_gzipped_archive_files_and_names(tmp_path):
+    import gzip
+
+    plain = tmp_path / "day.nc"
+    _write_netcdf(plain, "f1m", np.array([400.0, 410.0]), quality=[0, 0], backfill=[0, 1], fill=[0, 0])
+    packed = tmp_path / "day.nc.gz"
+    packed.write_bytes(gzip.compress(plain.read_bytes()))
+    minutes = rt.read_dscovr(packed, "f1m")
+    assert minutes["flow_speed"].iloc[0] == 400.0 and np.isnan(minutes["flow_speed"].iloc[1])
+    name = _dscovr_name("m1m", "20180101", "20180102023019") + ".gz"
+    assert rt.dscovr_choice([name], "201801") == {("20180101", "m1m"): name}
+    assert rt.dscovr_folder("f1m", "201801") == "DSCOVR/DSCOVR/FC/f1m/2018/01/"
+    with pytest.raises(ValueError):
+        rt.dscovr_folder("m1m", "202101")
