@@ -216,3 +216,106 @@ def test_propagated_never_looks_ahead():
         assert rt.propagated(changed, loc).iloc[: h + 1].equals(base.iloc[: h + 1])
     with pytest.raises(ValueError):
         rt.propagated(ace, pd.DataFrame({"x_gse": 5.0}, index=ace.index))  # inside the bow shock: negative delay
+
+
+def _dscovr_name(kind: str, day: str, processed: str) -> str:
+    return f"oe_{kind}_dscovr_s{day}000000_e{day}235959_p{processed}_pub.nc"
+
+
+def test_dscovr_files_only_from_validation_days_and_first_version():
+    names = [_dscovr_name("f1m", "20170122", "20170123021929"), _dscovr_name("f1m", "20170122", "20170124042132"),
+             _dscovr_name("m1m", "20170122", "20170124042132"), "index.html"]
+    chosen = rt.dscovr_choice(names, "201701")
+    assert chosen == {("20170122", "f1m"): names[0], ("20170122", "m1m"): names[2]}
+    with pytest.raises(ValueError):
+        rt.dscovr_choice([_dscovr_name("f1m", "20210101", "20210102000000")], "202012")
+    with pytest.raises(ValueError):
+        rt.dscovr_choice([], "202101")
+    with pytest.raises(ValueError):
+        rt.dscovr_day("20161231", {}, None)
+    assert rt.days()[0] == "20170101" and rt.days()[-1] == "20201231" and len(rt.days()) == 1461
+
+
+def _write_netcdf(path, kind, values, quality, backfill, fill):
+    from scipy.io import netcdf_file
+
+    n = len(quality)
+    with netcdf_file(str(path), "w") as nc:
+        nc.createDimension("time", n)
+        start = pd.Timestamp("2018-01-01").value // 10**6
+        nc.createVariable("time", "f8", ("time",))[:] = start + 60_000 * np.arange(n)
+        for name, data in (("overall_quality", quality), ("backfill_flag", backfill), ("fill_flag", fill)):
+            nc.createVariable(name, "b", ("time",))[:] = data
+        for var in rt.DSCOVR_KINDS[kind]:
+            nc.createVariable(var, "f4", ("time",))[:] = values
+
+
+def test_dscovr_minutes_with_bad_quality_fill_or_backfill_are_dropped(tmp_path):
+    values = np.array([1.0, 2.0, 3.0, 4.0, -99999.0, 6.0])
+    path = tmp_path / "day.nc"
+    _write_netcdf(path, "m1m", values, quality=[0, 1, 0, 0, 0, 0], backfill=[0, 0, 1, 0, 0, 0], fill=[0, 0, 0, 1, 0, 0])
+    minutes = rt.read_dscovr(path, "m1m")
+    assert list(minutes.columns) == ["bz_gsm", "by_gsm", "b_mag_avg"]
+    assert minutes["bz_gsm"].tolist()[0] == 1.0 and minutes["bz_gsm"].tolist()[5] == 6.0
+    assert minutes["bz_gsm"].iloc[1:5].isna().all()
+    assert minutes.index[0] == pd.Timestamp("2018-01-01 00:00") and minutes.index[1] == pd.Timestamp("2018-01-01 00:01")
+
+
+def test_hourly_means_follow_the_live_minimum_of_minutes():
+    index = pd.date_range("2018-01-01", periods=120, freq="min")
+    values = np.arange(120, dtype=float)
+    values[60 + rt.MIN_MINUTES - 1:] = np.nan  # the second hour keeps one minute too few
+    hourly = rt.hourly_means(pd.DataFrame({"bz_gsm": values}, index=index))
+    assert hourly.loc["2018-01-01 00:00", "bz_gsm"] == pytest.approx(29.5)
+    assert np.isnan(hourly.loc["2018-01-01 01:00", "bz_gsm"])
+
+
+def test_fallback_fills_whole_blocks_only_where_the_primary_misses():
+    hours = pd.date_range("2018-01-01", periods=4, freq="h")
+    base = {"bz_gsm": -2.0, "by_gsm": 1.0, "b_mag_avg": 3.0, "flow_speed": 400.0, "proton_density": 5.0, "proton_temp": 1e5}
+    primary = pd.DataFrame([base] * 4, index=hours)
+    fallback = primary * 2
+    primary.loc[hours[1], "bz_gsm"] = np.nan              # IMF block incomplete, ACE complete: take the ACE IMF block
+    primary.loc[hours[2], "flow_speed"] = np.nan          # plasma incomplete, ACE plasma also missing: stays missing
+    fallback.loc[hours[2], "proton_density"] = np.nan
+    primary.loc[hours[3]] = np.nan                        # all missing: both ACE blocks
+    for frame in (primary, fallback):
+        frame["flow_pressure"] = 2e-6 * frame["proton_density"] * frame["flow_speed"] ** 2
+        frame["electric_field"] = -frame["flow_speed"] * frame["bz_gsm"] * 1e-3
+    merged, used = rt.merge_primary(primary[SOLAR_WIND], fallback[SOLAR_WIND])
+    assert list(merged.columns) == SOLAR_WIND
+    assert merged.loc[hours[0]].equals(primary.loc[hours[0], SOLAR_WIND])
+    assert merged.loc[hours[1], ["bz_gsm", "by_gsm", "b_mag_avg"]].tolist() == [-4.0, 2.0, 6.0]
+    assert merged.loc[hours[1], "flow_speed"] == 400.0
+    assert merged.loc[hours[1], "electric_field"] == pytest.approx(-400.0 * -4.0 * 1e-3)
+    assert np.isnan(merged.loc[hours[2], "flow_speed"]) and merged.loc[hours[2], "bz_gsm"] == -2.0
+    assert merged.loc[hours[3], "flow_speed"] == 800.0 and merged.loc[hours[3], "bz_gsm"] == -4.0
+    assert used["imf"].tolist() == [False, True, False, True] and used["plasma"].tolist() == [False, False, False, True]
+    shares = rt.missing_by_year({"dscovr": primary, "merged": merged}, used)
+    assert shares["plasma"]["2018"]["missing_share_dscovr"] == 0.5
+    assert shares["plasma"]["2018"]["missing_share_merged"] == 0.25
+    assert shares["imf"]["all"]["hours_from_ace"] == 2
+
+
+def test_merged_copy_is_only_delayed_never_advanced():
+    hours = pd.date_range("2018-01-01", periods=6, freq="h")
+    wind = pd.DataFrame({c: np.arange(6.0) for c in SOLAR_WIND}, index=hours)
+    merged, _ = rt.merge_primary(wind, wind + 100)
+    late = rt.delayed(merged, 1)
+    assert np.isnan(late.iloc[0]).all() and late["bz_gsm"].iloc[1:].tolist() == [0.0, 1.0, 2.0, 3.0, 4.0]
+
+
+def test_dscovr_reads_gzipped_archive_files_and_names(tmp_path):
+    import gzip
+
+    plain = tmp_path / "day.nc"
+    _write_netcdf(plain, "f1m", np.array([400.0, 410.0]), quality=[0, 0], backfill=[0, 1], fill=[0, 0])
+    packed = tmp_path / "day.nc.gz"
+    packed.write_bytes(gzip.compress(plain.read_bytes()))
+    minutes = rt.read_dscovr(packed, "f1m")
+    assert minutes["flow_speed"].iloc[0] == 400.0 and np.isnan(minutes["flow_speed"].iloc[1])
+    name = _dscovr_name("m1m", "20180101", "20180102023019") + ".gz"
+    assert rt.dscovr_choice([name], "201801") == {("20180101", "m1m"): name}
+    assert rt.dscovr_folder("f1m", "201801") == "DSCOVR/DSCOVR/FC/f1m/2018/01/"
+    with pytest.raises(ValueError):
+        rt.dscovr_folder("m1m", "202101")
