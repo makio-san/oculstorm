@@ -203,3 +203,48 @@ def test_boynton_is_off_by_default_and_matches_the_published_formula():
     assert X_a.loc[t, "boynton_mean3"] == pytest.approx(expected, rel=1e-4, abs=1e-6)
     with pytest.raises(ValueError):
         build_features(df, boynton="c")
+
+
+@pytest.mark.requires_data
+def test_lead_wind_is_off_by_default_and_masked_lead_sees_only_hour_t_plus_1():
+    from oculstorm.features import lead_wind_known
+
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df)
+    assert not any(c.endswith("_lead") for c in X.columns)
+    X_lead, _ = build_features(df, lead="masked")
+    assert X_lead.drop(columns=[c for c in X_lead.columns if c.endswith("_lead")]).equals(X)
+
+    # Hours after t+1 never reach row t; hour t+1 reaches it only through the lead columns.
+    corrupted = df.copy()
+    floats = corrupted.select_dtypes("float").columns
+    corrupted.loc[corrupted.index > CUT + pd.Timedelta(hours=1), floats] = -1234.0
+    X_corrupted, _ = build_features(corrupted, lead="masked")
+    past = X_lead[X_lead.index <= CUT]
+    assert past.equals(X_corrupted.loc[past.index])
+
+    # The mask uses the speed of hour t only: changing the speed of hour t+1 never opens it.
+    known = lead_wind_known(df["flow_speed"]).reindex(X_lead.index)
+    lead = X_lead["bz_gsm_lead"]
+    assert lead[~known].isna().all()
+    assert lead[known].notna().mean() > 0.95
+    assert (df["flow_speed"].reindex(X_lead.index)[known] <= 1.36e6 / (58 * 60)).all()
+    fast = df.copy()
+    fast["flow_speed"] = 1000.0
+    X_fast, _ = build_features(fast, lead="masked")
+    assert X_fast[[c for c in X_fast.columns if c.endswith("_lead")]].isna().all().all()
+
+    # Where it is kept, the lead value is hour t+1 of OMNI.
+    rows = known[known].index[:100]
+    assert np.allclose(lead.loc[rows], df["bz_gsm"].shift(-1).loc[rows].astype("float32"), equal_nan=True)
+
+
+@pytest.mark.requires_data
+def test_unmasked_lead_wind_is_hour_t_plus_1_everywhere_and_needs_horizon_1():
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df, lead="unmasked")
+    assert np.allclose(X["flow_speed_lead"], df["flow_speed"].shift(-1).loc[X.index].astype("float32"), equal_nan=True)
+    with pytest.raises(ValueError):
+        build_features(df, lead="unmasked", horizon=3)
+    with pytest.raises(ValueError):
+        build_features(df, lead="sometimes")
