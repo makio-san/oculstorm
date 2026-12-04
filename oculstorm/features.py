@@ -15,6 +15,17 @@ MEMORY_TAUS = (3, 8, 24)  # e-folding times (hours) of the optional decaying dri
 MEMORY_DRIVERS = ("vbs", "newell")
 BOYNTON_VARIANTS = ("a", "b")  # a: with the pressure factor, b: without it (issue 66)
 
+# Arriving solar wind of the target hour (issue 94). OMNI is time shifted to the bow shock, so
+# hour t+1 of OMNI is the wind that arrives during the target hour. It left L1 about
+# L1_TO_BOW_SHOCK_KM / V earlier, so at a run at minute ISSUE_MINUTE of the target hour it is
+# fully known only when that flat delay, from the speed of hour t, is at least
+# 60 - ISSUE_MINUTE + LEAD_MARGIN_MINUTES minutes.
+LEAD_WIND_MODES = ("masked", "unmasked")  # unmasked is the upper bound, a diagnostic and never a candidate
+LEAD_WIND_COLUMNS = ("bz_gsm", "by_gsm", "flow_speed", "vbs", "newell", "flow_pressure")
+L1_TO_BOW_SHOCK_KM = 1.36e6  # about 213 Earth radii
+ISSUE_MINUTE = 7  # the live run starts at minute 7 of the hour it forecasts
+LEAD_MARGIN_MINUTES = 5
+
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
     return "" if horizon == 1 else f"_{horizon}h"
@@ -69,6 +80,37 @@ def _coupling(df: pd.DataFrame, boynton: str | None = None) -> pd.DataFrame:
     return out
 
 
+def lead_delay_minutes(speed: pd.Series) -> pd.Series:
+    """Flat L1 to bow shock delay in minutes for a solar wind speed in km/s (NaN without a speed)."""
+    return L1_TO_BOW_SHOCK_KM / speed / 60
+
+
+def lead_wind_known(speed: pd.Series) -> pd.Series:
+    """True where the wind arriving in hour t+1 is fully known at the run of hour t+1, from the speed of hour t.
+
+    Only the speed of hour t (known at issue time) is used, never that of hour t+1. A missing
+    speed gives False.
+    """
+    return (lead_delay_minutes(speed) >= 60 - ISSUE_MINUTE + LEAD_MARGIN_MINUTES).fillna(False).astype(bool)
+
+
+def lead_wind(df: pd.DataFrame, mode: str = "masked") -> pd.DataFrame:
+    """Drivers of hour t+1 (OMNI bow shock time) as columns *_lead of row t (issue 94).
+
+    "masked" keeps them only where lead_wind_known(speed of hour t) holds and sets NaN elsewhere,
+    so the row depends on hours after t+1 never and on hour t+1 only when it is causal at
+    issue time. "unmasked" keeps every hour: an upper bound on the value of the information,
+    not a forecast that can be issued.
+    """
+    if mode not in LEAD_WIND_MODES:
+        raise ValueError(f"lead wind mode must be one of {LEAD_WIND_MODES}")
+    drivers = pd.concat([df[["bz_gsm", "by_gsm", "flow_speed", "flow_pressure"]], _coupling(df)[["vbs", "newell"]]], axis=1)
+    lead = drivers[list(LEAD_WIND_COLUMNS)].shift(-1).add_suffix("_lead")
+    if mode == "masked":
+        lead[~lead_wind_known(df["flow_speed"])] = np.nan
+    return lead
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -106,7 +148,7 @@ def build_features(
     memory: tuple[float, ...] = (),
     ring_current: bool = False, n_lags: int = N_LAGS, gap_age: bool = False,
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
-    boynton: str | None = None,
+    boynton: str | None = None, lead: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -139,7 +181,13 @@ def build_features(
     boynton (issue 66) adds the Boynton et al. (2011) coupling function with lags 0 .. n_lags-1
     and 3 and 12 hour means, like newell: "a" is p^(1/2) V^(4/3) BT sin^6(theta/2) with p the
     flow pressure, "b" leaves out p^(1/2). None, the default, adds nothing (needs the solar wind).
+    lead (issue 94) adds the arriving solar wind of the target hour, see lead_wind: "masked"
+    keeps it only where the L1 to bow shock delay from the speed of hour t makes it known at
+    issue time, "unmasked" everywhere (an upper bound, not a forecast). Only for horizon 1 and
+    with the solar wind. None, the default, adds nothing.
     """
+    if lead is not None and (lead not in LEAD_WIND_MODES or horizon != 1 or not use_solar_wind):
+        raise ValueError(f"lead must be one of {LEAD_WIND_MODES} or None, with horizon 1 and the solar wind")
     if boynton is not None and boynton not in BOYNTON_VARIANTS:
         raise ValueError(f"boynton must be one of {BOYNTON_VARIANTS} or None")
     if n_lags < 1:
@@ -184,6 +232,8 @@ def build_features(
             for tau in memory:
                 cols[f"{name}_ewm{tau:g}"] = decaying_memory(drivers[name], tau)
         cols["f107"] = df["f107"]
+        if lead is not None:
+            cols.update(lead_wind(df, lead).to_dict("series"))
         if gap_age:
             for name, column in AGE_SOURCES.items():
                 cols[name] = observation_age(df[column].notna())

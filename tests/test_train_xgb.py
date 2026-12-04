@@ -177,3 +177,40 @@ def test_backtest_early_stopping_ignores_the_years_it_scores():
     model_hidden, _, _ = train_xgb.fit(X, hidden, params=params, backtest_shift=4)
     assert train_xgb.n_trees(model_hidden) == train_xgb.n_trees(model)
     assert len(early) > 0
+
+
+def test_lead_wind_is_off_by_default():
+    args = train_xgb.build_parser().parse_args([])
+    assert args.lead_wind is None
+
+
+def test_main_lead_wind_unmasked_needs_validation_only_and_horizon_1(monkeypatch):
+    for argv in (["--lead-wind", "unmasked"], ["--lead-wind", "masked", "--horizon", "3"],
+                 ["--lead-wind", "masked", "--gap-aug", "1"]):
+        monkeypatch.setattr(train_xgb.sys, "argv", ["train_xgb.py", *argv])
+        try:
+            train_xgb.main()
+        except SystemExit as exit_:
+            assert exit_.code == 2
+        else:
+            raise AssertionError(f"{argv} must fail")
+
+
+def test_main_validation_only_passes_the_lead_wind_mode(monkeypatch, capsys):
+    X, y = _frame()
+    keep = y.notna()
+    X, y = X[keep], y[keep]
+    seen = {}
+
+    def features(*a, **k):
+        seen.update(k)
+        return X, y
+
+    monkeypatch.setitem(train_xgb.PARAMS, "n_estimators", 5)
+    monkeypatch.setitem(train_xgb.PARAMS, "early_stopping_rounds", 2)
+    monkeypatch.setattr(train_xgb, "load_hourly", lambda: None)
+    monkeypatch.setattr(train_xgb, "build_features", features)
+    monkeypatch.setattr(train_xgb.sys, "argv", ["train_xgb.py", "--validation-only", "--lead-wind", "masked"])
+    train_xgb.main()
+    assert seen["lead"] == "masked"
+    assert "Validation:" in capsys.readouterr().out

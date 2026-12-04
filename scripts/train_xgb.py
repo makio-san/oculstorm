@@ -6,7 +6,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--huber-slope D] [--dst-offset-aug K] [--sw-noise-aug LEVEL] [--sw-noise-copies K]
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
        [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
-       [--boynton {a,b}] [--quantiles] [--validation-only] [--backtest-shift S] [--fixed-trees N]
+       [--boynton {a,b}] [--lead-wind {masked,unmasked}] [--quantiles] [--validation-only] [--backtest-shift S] [--fixed-trees N]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -31,6 +31,10 @@ other than 1); --gap-age adds the imf_age and plasma_age features and the tag _a
 --boynton a adds the Boynton et al. (2011) coupling function p^(1/2) V^(4/3) BT sin^6(theta/2)
 with lags and 3 and 12 hour means (issue 66) and the tag _bya; --boynton b leaves out the
 pressure factor and adds _byb.
+--lead-wind masked adds the arriving solar wind of the target hour (OMNI hour t+1) where the
+L1 to bow shock delay from the speed of hour t makes it known at issue time (issue 94, see
+oculstorm.features.lead_wind) and the tag _leadm; unmasked keeps it everywhere, an upper bound
+that needs --validation-only (tag _leadu). Only at horizon 1, without augmentation.
 --quantiles (off by default, needs --validation-only) fits one multi-quantile change model at
 QUANTILES 0.1, 0.5 and 0.9, prints the coverage and the mean width of the 80% interval per
 regime and scores the 0.5 quantile as the point forecast;
@@ -54,7 +58,7 @@ sys.path.insert(0, str(ROOT))
 
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
-from oculstorm.features import BOYNTON_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, build_features, suffix, weight_tag  # noqa: E402
+from oculstorm.features import BOYNTON_VARIANTS, HORIZON, HORIZONS, LEAD_WIND_MODES, MEMORY_TAUS, N_LAGS, build_features, suffix, weight_tag  # noqa: E402
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
 from oculstorm.metrics import REGIMES, evaluate, persistence, storm_weights, trend_persistence  # noqa: E402
 
@@ -258,6 +262,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="solar wind features kept: all (default, production), imf (no plasma) or no-density")
     parser.add_argument("--boynton", choices=BOYNTON_VARIANTS, default=None,
                         help="add the Boynton et al. (2011) coupling function (a: with p^(1/2), b: without); off by default")
+    parser.add_argument("--lead-wind", choices=LEAD_WIND_MODES, default=None,
+                        help="add the arriving solar wind of the target hour: masked where it is causal at issue time, "
+                             "unmasked as an upper bound (needs --validation-only); off by default")
     parser.add_argument("--quantiles", action="store_true",
                         help=f"fit one multi-quantile change model at {QUANTILES} and print the 80%% interval coverage and width (needs --validation-only)")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
@@ -285,6 +292,11 @@ def main() -> None:
         parser.error("--dst-newest-flag cannot be combined with --dst-offset-aug")
     if args.backtest_shift and args.fixed_trees:
         parser.error("--backtest-shift and --fixed-trees are separate runs")
+    if args.lead_wind and (args.horizon != 1 or args.driver_block != "all" or args.dst_skip or args.dst_offset_aug
+                           or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--lead-wind needs --horizon 1 and the full driver block, without --dst-skip or augmentation")
+    if args.lead_wind == "unmasked" and not args.validation_only:
+        parser.error("--lead-wind unmasked is an upper bound: it needs --validation-only")
     backtest = args.backtest_shift or args.fixed_trees
     if backtest and (args.dst_offset_aug or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise or args.dst_newest_flag):
         parser.error("--backtest-shift and --fixed-trees take no augmentation")
@@ -311,8 +323,9 @@ def main() -> None:
     variant += {"all": "", "imf": "_imf", "no-density": "_nodens"}[args.driver_block]
     variant += (f"_ds{skip}" if skip else "") + (f"_nf{flagged}" if flagged else f"_nn{newest}" if newest else "")
     variant += f"_by{args.boynton}" if args.boynton else ""
+    variant += {None: "", "masked": "_leadm", "unmasked": "_leadu"}[args.lead_wind]
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
-                    boynton=args.boynton, **flag_feature)
+                    boynton=args.boynton, lead=args.lead_wind, **flag_feature)
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     X, y = build_features(df, **features)
@@ -400,6 +413,7 @@ def main() -> None:
         "dst_newest_flag": flagged,
         "driver_block": args.driver_block,
         "boynton": args.boynton,
+        "lead_wind": args.lead_wind,
         "train": f"1995-01-01 .. {VAL_START} (exclusive)",
         "validation": f"{VAL_START} .. {TEST_START} (exclusive)",
         "test": f"{TEST_START} .. {y_te.index.max()}",
