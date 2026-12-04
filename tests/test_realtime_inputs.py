@@ -128,3 +128,67 @@ def test_score_is_paired_and_respects_the_row_filter():
     part = rt.score(frame, "omni", ["ace"], rows)
     assert part["all"]["n_hours"] == 500
     assert part["storm (Dst <= -50)"]["n_hours"] == int(((observed <= -50) & rows).sum())
+
+
+LOC = """:Product: 201701_ace_loc_1h.txt
+# Missing data values: -999.9
+# YR MO DA  HHMM    Day      Day       X        Y        Z
+2017 01 01  0000   57754       0     226.1    -39.0     17.3
+2017 01 01  0100   57754    3600    -999.9   -999.9   -999.9
+"""
+
+
+def _l1(speeds, x=226.0) -> tuple[pd.DataFrame, pd.DataFrame]:
+    index = pd.date_range("2017-01-01", periods=len(speeds), freq="h")
+    ace = pd.DataFrame({"flow_speed": np.asarray(speeds, dtype=float), "bz_gsm": np.arange(len(speeds), dtype=float)}, index=index)
+    return ace, pd.DataFrame({"x_gse": x}, index=index)
+
+
+def test_position_files_are_parsed_and_only_validation_months_named():
+    loc = rt.parse_month(LOC, "loc")
+    assert loc.loc["2017-01-01 00:00", "x_gse"] == 226.1 and loc.iloc[1].isna().all()
+    assert rt.file_name("201701", "loc") == "201701_ace_loc_1h.txt"
+    with pytest.raises(ValueError):
+        rt.file_name("202101", "loc")
+
+
+def test_delay_follows_speed_and_falls_back_to_one_hour():
+    km = (226.0 - 13.0) * 6371.0
+    ace, loc = _l1([km / 3600.0, km / 1800.0, np.nan])
+    seconds = rt.delay_seconds(ace, loc)
+    assert seconds.tolist() == pytest.approx([3600.0, 1800.0, 3600.0])
+
+
+def test_fractional_delays_are_split_over_two_arrival_hours():
+    km = (226.0 - 13.0) * 6371.0
+    # Every L1 hour arrives 30 minutes later: arrival hour h is half of hour h-1 and half of hour h.
+    ace, loc = _l1([km / 1800.0] * 6)
+    out = rt.propagated(ace, loc)
+    assert out["bz_gsm"].iloc[1:].tolist() == pytest.approx([0.5, 1.5, 2.5, 3.5, 4.5])
+    assert out["bz_gsm"].iloc[0] == 0.0  # half of hour 0 lands in arrival hour 0
+    # A 1 hour delay everywhere is exactly the fixed copy.
+    ace, loc = _l1([km / 3600.0] * 6)
+    pd.testing.assert_series_equal(rt.propagated(ace, loc)["bz_gsm"], rt.delayed(ace, 1)["bz_gsm"])
+
+
+def test_missing_values_need_half_an_hour_of_coverage():
+    km = (226.0 - 13.0) * 6371.0
+    ace, loc = _l1([km / 1800.0] * 4)
+    ace.loc[ace.index[1], "bz_gsm"] = np.nan
+    out = rt.propagated(ace, loc)["bz_gsm"]
+    assert out.iloc[1] == 0.0 and out.iloc[2] == 2.0  # half an hour of observed values is enough
+    out = rt.propagated(ace, loc, min_weight=0.6)["bz_gsm"]
+    assert np.isnan(out.iloc[1]) and np.isnan(out.iloc[2])
+
+
+def test_propagated_never_looks_ahead():
+    rng = np.random.default_rng(1)
+    ace, loc = _l1(rng.uniform(250, 900, 200))
+    ace["bz_gsm"] = rng.normal(0, 5, 200)
+    base = rt.propagated(ace, loc)
+    for h in (0, 37, 120, 198):
+        changed = ace.copy()
+        changed.iloc[h + 1:] = rng.normal(0, 5, changed.iloc[h + 1:].shape) + 600.0
+        assert rt.propagated(changed, loc).iloc[: h + 1].equals(base.iloc[: h + 1])
+    with pytest.raises(ValueError):
+        rt.propagated(ace, pd.DataFrame({"x_gse": 5.0}, index=ace.index))  # inside the bow shock: negative delay

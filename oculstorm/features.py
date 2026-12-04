@@ -15,6 +15,7 @@ MEMORY_TAUS = (3, 8, 24)  # e-folding times (hours) of the optional decaying dri
 MEMORY_DRIVERS = ("vbs", "newell")
 TIMING_DRIVERS = ("vbs", "newell", "bz_gsm")  # drivers of the timing robust windows (issue 51)
 TIMING_VARIANTS = ("add", "replace")  # replace also drops the lag 0 of TIMING_DRIVERS
+BOYNTON_VARIANTS = ("a", "b")  # a: with the pressure factor, b: without it (issue 66)
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -47,8 +48,12 @@ def observation_age(observed: pd.Series, cap: int = AGE_CAP) -> pd.Series:
     return (step - last).fillna(cap).clip(upper=cap)
 
 
-def _coupling(df: pd.DataFrame) -> pd.DataFrame:
-    """Physics based solar wind / magnetosphere coupling terms."""
+def _coupling(df: pd.DataFrame, boynton: str | None = None) -> pd.DataFrame:
+    """Physics based solar wind / magnetosphere coupling terms.
+
+    boynton="a" adds the Boynton et al. (2011) NARMAX function p^(1/2) V^(4/3) BT sin^6(theta/2),
+    boynton="b" the same without the pressure factor; None, the default, adds neither.
+    """
     out = pd.DataFrame(index=df.index)
     v, by, bz = df["flow_speed"], df["by_gsm"], df["bz_gsm"]
     # Rectified dawn-dusk electric field: only southward IMF drives the ring current.
@@ -59,6 +64,10 @@ def _coupling(df: pd.DataFrame) -> pd.DataFrame:
     out["newell"] = v ** (4 / 3) * bt ** (2 / 3) * np.abs(np.sin(clock / 2)) ** (8 / 3) * 1e-3
     # Magnetopause current contribution to Dst scales with sqrt(dynamic pressure).
     out["sqrt_pressure"] = np.sqrt(df["flow_pressure"])
+    if boynton is not None:
+        # Boynton et al. (2011); the 1e-4 only keeps the numbers readable.
+        term = v ** (4 / 3) * bt * np.abs(np.sin(clock / 2)) ** 6 * 1e-4
+        out["boynton"] = np.sqrt(df["flow_pressure"]) * term if boynton == "a" else term
     return out
 
 
@@ -98,7 +107,8 @@ def build_features(
     df: pd.DataFrame, use_solar_wind: bool = True, require_target: bool = True, horizon: int = HORIZON,
     memory: tuple[float, ...] = (),
     ring_current: bool = False, n_lags: int = N_LAGS, gap_age: bool = False,
-    dst_skip: int = 0, newest_dst_error: pd.Series | None = None, timing_robust: str | None = None,
+    dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
+    boynton: str | None = None, timing_robust: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -124,12 +134,21 @@ def build_features(
     the erroneous newest hour, while the older lags, the same hour seen from later rows and
     the target stay clean. It imitates a quick-look value that is not settled when the
     forecast is issued. None, the default, adds nothing.
+    newest_flag (issue 49) adds the constant column dst_newest_unsettled with this value: 0
+    on clean rows, the error level on rows built with newest_dst_error, so the model can be
+    told whether the newest Dst hour is settled. It is known at issue time and depends on no
+    data. None, the default, adds no column.
+    boynton (issue 66) adds the Boynton et al. (2011) coupling function with lags 0 .. n_lags-1
+    and 3 and 12 hour means, like newell: "a" is p^(1/2) V^(4/3) BT sin^6(theta/2) with p the
+    flow pressure, "b" leaves out p^(1/2). None, the default, adds nothing (needs the solar wind).
     timing_robust (issue 51) adds windowed extremes of VBs, Newell and Bz that end at t, so a
     structure that arrives an hour early or late gives the same value: {name}_max2 and _min2
     over t-1 .. t, _max3 and _min3 over t-2 .. t and _mean2 over t-1 .. t (trailing windows,
     min_periods=1, never centred). "add" keeps every other column, "replace" also drops the
     {name}_lag0 of those three drivers. None, the default, adds nothing (needs the solar wind).
     """
+    if boynton is not None and boynton not in BOYNTON_VARIANTS:
+        raise ValueError(f"boynton must be one of {BOYNTON_VARIANTS} or None")
     if n_lags < 1:
         raise ValueError("n_lags must be at least 1")
     if dst_skip < 0:
@@ -159,13 +178,15 @@ def build_features(
         # The window of row t is the clean hours t-23 .. t-1 and the erroneous hour t.
         cols["dst_min24"] = np.fmin(dst + error, dst.shift(1).rolling(23, min_periods=1).min())
         cols["dst_mean24"] = cols["dst_mean24"] + error / dst.rolling(24, min_periods=1).count()
+    if newest_flag is not None:
+        cols["dst_newest_unsettled"] = pd.Series(float(newest_flag), index=df.index)
 
     if use_solar_wind:
-        drivers = pd.concat([df[SOLAR_WIND], _coupling(df)], axis=1)
+        drivers = pd.concat([df[SOLAR_WIND], _coupling(df, boynton)], axis=1)
         for name in drivers:
             for lag in range(n_lags):
                 cols[f"{name}_lag{lag}"] = drivers[name].shift(lag)
-        for name in ["vbs", "newell", "bz_gsm", "flow_speed"]:
+        for name in ["vbs", "newell", "bz_gsm", "flow_speed"] + (["boynton"] if boynton else []):
             for window in (3, 12):
                 cols[f"{name}_mean{window}"] = drivers[name].rolling(window, min_periods=1).mean()
         for name in MEMORY_DRIVERS:
@@ -194,7 +215,7 @@ def build_features(
 
     # Dst has a diurnal and a semiannual (Russell-McPherron) modulation.
     hour = df.index.hour + 0.0
-    doy = df.index.dayofyear + 0.0
+    doy = df.index.day_of_year + 0.0
     cols["hour_sin"] = pd.Series(np.sin(2 * np.pi * hour / 24), index=df.index)
     cols["hour_cos"] = pd.Series(np.cos(2 * np.pi * hour / 24), index=df.index)
     cols["doy_sin"] = pd.Series(np.sin(2 * np.pi * doy / 365.25), index=df.index)
