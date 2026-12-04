@@ -274,6 +274,12 @@ def test_boynton_option_is_off_by_default():
     assert parser.parse_args(["--boynton", "b"]).boynton == "b"
 
 
+def test_bz_spread_option_is_off_by_default():
+    parser = _script("train_xgb").build_parser()
+    assert parser.parse_args([]).bz_spread is None
+    assert parser.parse_args(["--bz-spread", "b"]).bz_spread == "b"
+
+
 # Real-time like IMF and plasma gaps (issue 41)
 
 from oculstorm.augment import GAP_MODELS, IMF_COLUMNS, PLASMA_COLUMNS, blank_gaps, gap_copies, gap_mask  # noqa: E402
