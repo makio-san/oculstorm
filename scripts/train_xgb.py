@@ -185,8 +185,8 @@ def ace_train_rows(df: pd.DataFrame, features: dict, cache: Path | None = None, 
 
     cache = rt.CACHE if cache is None else cache
     try:
-        rt.download(cache, "train")
-        ace = rt.load_ace(cache, "train")
+        rt.download(cache, years="train")
+        ace = rt.load_ace(cache, years="train")
     finally:
         if not keep:
             shutil.rmtree(cache, ignore_errors=True)
