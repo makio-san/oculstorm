@@ -71,6 +71,7 @@
   button:hover { background: var(--wash); }
   button.ghost, a.ghost { font-size: 12.5px; color: var(--text-secondary); }
   a.ghost { text-underline-offset: 3px; }
+  .head-actions { display: inline-flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
   :focus-visible { outline: 2px solid var(--gru); outline-offset: 2px; }
 
   /* ---------- top bar ---------- */
@@ -85,6 +86,8 @@
   .icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; border-color: var(--border); background: transparent; }
   .icon-btn svg { width: 16px; height: 16px; }
   @media (max-width: 620px) { .topbar nav a.sec { display: none; } }
+  /* The agents section stays hidden when the GitHub API fails; hide its link too so it never jumps nowhere. */
+  body:has(#agents[hidden]) .topbar nav a[href="#agents"] { display: none; }
 
   /* ---------- hero (always a night sky, in both themes) ---------- */
   .hero { position: relative; isolation: isolate; overflow: hidden; margin-top: 16px; padding: clamp(20px, 4vw, 40px);
@@ -230,6 +233,18 @@
   .sources li { margin-top: 3px; overflow-wrap: anywhere; }
   .note a, .sources a { color: inherit; text-underline-offset: 3px; }
 
+  /* ---------- agents panel ---------- */
+  .agent-list { list-style: none; margin: 0; padding: 0; }
+  .agent-list li { display: grid; grid-template-columns: 64px 128px minmax(0, 1fr); gap: 4px 14px; align-items: baseline;
+                   padding: 9px 0; border-bottom: 1px solid var(--grid); font-size: 13.5px; }
+  .agent-list li:first-child { padding-top: 0; }
+  .agent-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+  .agent-list time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .agent-list .who { color: var(--text-secondary); font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .agent-list a { color: var(--text-primary); text-underline-offset: 3px; overflow-wrap: anywhere; }
+  .agent-list a .num { color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 560px) { .agent-list li { grid-template-columns: auto minmax(0, 1fr); } .agent-list a { grid-column: 1 / -1; } }
+
   footer { max-width: 1160px; margin: 0 auto; padding: 20px 16px 40px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--border); }
   footer a { color: var(--text-secondary); }
   [hidden] { display: none !important; }
@@ -257,6 +272,7 @@
       <a class="sec" href="#explore">Explore</a>
       <a class="sec" href="#scorecard">Scorecard</a>
       <a class="sec" href="#scale">Scale</a>
+      <a class="sec" href="#agents">Agents</a>
       <a href="https://github.com/makio-san/oculstorm">GitHub</a>
     </nav>
     <button class="icon-btn" id="theme" type="button" aria-label="Switch between light and dark theme" title="Switch theme">
@@ -290,7 +306,8 @@
     <div class="card" style="margin-top:14px">
       <div class="card-head">
         <h3>Observed Dst vs forecast made one hour earlier (nT)</h3>
-        <button class="ghost" id="toggle-live" aria-expanded="false">Show table</button>
+        <span class="head-actions"><a class="ghost" id="csv-live" href="#" download="oculstorm-hindcast.csv" hidden>Download CSV</a>
+          <button class="ghost" id="toggle-live" aria-expanded="false">Show table</button></span>
       </div>
       <div class="legend" id="legend-live"></div>
       <div class="plot" id="plot-live"></div>
@@ -428,6 +445,16 @@
       <li>NOAA SWPC, storms and electric power transmission (1989 blackout): <a href="https://www.spaceweather.gov/impacts/electric-power-transmission">https://www.spaceweather.gov/impacts/electric-power-transmission</a></li>
       <li>Fang et al. (2022), the February 2022 Starlink loss, Space Weather: <a href="https://doi.org/10.1029/2022SW003193">https://doi.org/10.1029/2022SW003193</a></li>
     </ul>
+  </section>
+  <section aria-labelledby="agents-title" id="agents" hidden>
+    <div class="kicker">Agents</div>
+    <h2 id="agents-title">What the agents merged lately</h2>
+    <p class="note" style="margin:6px 0 0; max-width: 820px">Scheduled agents work on the models, the data checks and this page through pull requests
+      that a reviewer agent approves before they reach the main branch. This list is read from the public GitHub API when you open the page.</p>
+    <div class="card" style="margin-top:14px">
+      <ul class="agent-list" id="agent-list"></ul>
+    </div>
+    <p class="note"><a href="https://github.com/makio-san/oculstorm/pulls?q=is%3Apr+is%3Amerged">All merged pull requests on GitHub</a></p>
   </section>
 </main>
 <footer>
@@ -976,12 +1003,32 @@
         (hasErr ? ", with the typical GRU error range shaded" : "") + (S ? ", with the model spread shaded" : "") });
     legend($("legend-live"), legendOrder, bands);
     wireToggle("toggle-live", "table-live", () => dataTable(ctx, $("table-live"), legendOrder, value, (k) => (k === "observed" ? 0 : 1), bands.map((b) => [b.column, bandCell(b)])));
+    wireCsv(L);
     renderBandNote(L, hasErr);
     chart.draw(true);
     liveChart = chart;
     renderRecord(L.archive);
   }
   let liveChart = null;
+
+  // ---------- hindcast CSV ----------
+  // Made in the browser from live.js: one row per hour shown in the live chart, oldest first, values in nT.
+  function liveCsv(L) {
+    const t0 = Date.parse(L.start + "Z"), cell = (v) => (v === null || v === undefined ? "" : String(v));
+    const rows = ["time_utc,observed,gru,xgboost,persistence"];
+    for (let i = 0; i < L.hours; i++) {
+      rows.push([iso(t0 + i * HOUR).slice(0, 16) + "Z", cell(L.observed[i]), cell(L.gru[i]), cell(L.xgb[i]), cell(L.persistence[i])].join(","));
+    }
+    return rows.join("\r\n") + "\r\n";
+  }
+  function wireCsv(L) {
+    const link = $("csv-live"), csv = liveCsv(L);
+    link.download = "oculstorm-hindcast-" + L.generated.slice(0, 13).replace("T", "-") + "UTC.csv";
+    link.href = typeof URL !== "undefined" && URL.createObjectURL
+      ? URL.createObjectURL(new Blob([csv], { type: "text/csv" }))
+      : "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
+    link.hidden = false;
+  }
 
   function renderBandNote(L, hasBand) {
     const note = $("band-note"), info = L.error_band;
@@ -1162,8 +1209,47 @@
   $("to").addEventListener("change", applyDates);
   let resizeTimer;
   window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { dstChart.draw(false); errChart.draw(false); if (liveChart) liveChart.draw(false); renderLeadChart(); }, 120); });
+  // ---------- agents panel ----------
+  // Read at view time from the public API, no token. Any failure keeps the section hidden.
+  const AGENT_PRS = "https://api.github.com/repos/makio-san/oculstorm/pulls?state=closed&sort=updated&direction=desc&per_page=50";
+  const AGENT_ROWS = 8;
+  async function renderAgents() {
+    if (typeof fetch !== "function") return;
+    const stop = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = stop ? setTimeout(() => stop.abort(), 8000) : 0;
+    try {
+      const res = await fetch(AGENT_PRS, { headers: { Accept: "application/vnd.github+json" }, signal: stop ? stop.signal : undefined });
+      if (!res.ok) return;
+      const prs = await res.json();
+      if (!Array.isArray(prs)) return;
+      const merged = prs
+        .filter((p) => p && p.merged_at && p.head && /^agents\//.test(String(p.head.ref))
+          && /^https:\/\/github\.com\//.test(String(p.html_url)) && Number.isFinite(Date.parse(p.merged_at)))
+        .sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at))
+        .slice(0, AGENT_ROWS);
+      if (!merged.length) return;
+      const rows = merged.map((p) => {
+        const ref = String(p.head.ref).slice("agents/".length);
+        const agent = ref.replace(/-\d{4}-\d{2}-\d{2}(?:-\d+)?$/, "") || ref;
+        const when = Date.parse(p.merged_at);
+        const link = el("a", { href: p.html_url }, String(p.title || "Pull request"));
+        link.append(el("span", { className: "num" }, "#" + Number(p.number)));
+        const li = el("li");
+        li.append(el("time", { dateTime: iso(when) }, shortDay(when)), el("span", { className: "who" }, agent), link);
+        return li;
+      });
+      $("agent-list").replaceChildren(...rows);
+      $("agents").hidden = false;
+    } catch (e) {
+      // Offline, blocked, rate limited or timed out: leave the section hidden.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   applyPreset();
   renderLive();
+  renderAgents();
 })();
 </script>
 </body>

@@ -78,7 +78,7 @@ def main() -> None:
 
     started = time.time()
     try:
-        files = rt.download(args.cache, "train") + rt.download(args.cache, "validation")
+        files = rt.download(args.cache, years="train") + rt.download(args.cache, years="validation")
         megabytes = sum(p.stat().st_size for p in files) / 1e6
         ace_train = rt.load_ace(args.cache, "train")
         ace_val = rt.load_ace(args.cache, "validation")

@@ -5,8 +5,9 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--colsample-bytree C] [--n-estimators T] [--seed S] [--objective {squarederror,pseudohuber,absolute}]
        [--huber-slope D] [--dst-offset-aug K] [--sw-noise-aug LEVEL] [--sw-noise-copies K]
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
-       [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--train-inputs {omni,ace_rt,omni+ace_rt}]
-       [--validation-only]
+       [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
+       [--boynton {a,b}] [--quantiles] [--train-inputs {omni,ace_rt,omni+ace_rt}] [--validation-only]
+       [--backtest-shift S] [--fixed-trees N]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -20,17 +21,29 @@ start from Dst(t-S), so the persistence rows are S+H hour persistence;
 an AR(1) error and adds _nnK; --dst-newest-flag K trains on the same copies and adds the
 feature dst_newest_unsettled (0 on clean rows, the error level of the copy on noisy rows) and
 the tag _nfK.
+--driver-block imf drops every feature that needs the plasma (speed, density, temperature and what is
+derived from them) and adds the tag _imf; no-density drops density, temperature and pressure only and
+adds _nodens (issue 65, see oculstorm/reduced.py); the default all is the production feature set.
 --sw-noise-aug LEVEL (off at 0, the default) adds K real-time like perturbed copies of the
 training years, see oculstorm/augment.py, and the tag _swnLEVEL; validation and test stay clean.
 --gap-aug K (off at 0, the default) adds K copies of the training years with real-time like IMF
 and plasma gaps (oculstorm.augment.blank_gaps, issue 41) and the tag _gaK (_gaK_rR for a rate
 other than 1); --gap-age adds the imf_age and plasma_age features and the tag _age.
+--boynton a adds the Boynton et al. (2011) coupling function p^(1/2) V^(4/3) BT sin^6(theta/2)
+with lags and 3 and 12 hour means (issue 66) and the tag _bya; --boynton b leaves out the
+pressure factor and adds _byb.
+--quantiles (off by default, needs --validation-only) fits one multi-quantile change model at
+QUANTILES 0.1, 0.5 and 0.9, prints the coverage and the mean width of the 80% interval per
+regime and scores the 0.5 quantile as the point forecast;
 --train-inputs ace_rt (issue 50) trains on the 2001 to 2016 rows with the archived real-time ACE
 solar wind delayed 1 hour in place of OMNI (oculstorm.realtime_inputs, Dst and F10.7 from OMNI)
 and adds _acert; omni+ace_rt keeps the OMNI train years and adds the ACE copy, tag _omniacert.
 Early stopping, validation and test keep OMNI inputs. The default omni changes nothing.
 --validation-only fits, prints the validation scores and writes nothing; the test years are
-not predicted)
+not predicted;
+--backtest-shift S and --fixed-trees N are the refit backtest of issue 44 and imply --validation-only:
+the first fits on the train years up to S years before validation and early stops on those S years,
+the second fits on all train years with N trees and no early stopping; both are scored on validation)
 """
 import argparse
 import json
@@ -45,9 +58,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
-from oculstorm.data import TEST_START, VAL_START, load_hourly, split  # noqa: E402
-from oculstorm.features import HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, build_features, suffix, weight_tag  # noqa: E402
-from oculstorm.metrics import evaluate, persistence, storm_weights, trend_persistence  # noqa: E402
+from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
+from oculstorm.features import BOYNTON_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, build_features, suffix, weight_tag  # noqa: E402
+from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
+from oculstorm.metrics import REGIMES, evaluate, persistence, storm_weights, trend_persistence  # noqa: E402
 
 PARAMS = dict(
     n_estimators=3000,
@@ -77,6 +91,33 @@ OBJECTIVES = {
 }
 
 
+QUANTILES = (0.1, 0.5, 0.9)  # lower end, median and upper end of the 80% interval of --quantiles
+
+
+def quantile_params(quantiles: tuple[float, ...] = QUANTILES) -> dict:
+    """Extra XGBoost params for one multi-quantile change model, early stopping on the pinball loss."""
+    return {"objective": "reg:quantileerror", "quantile_alpha": list(quantiles), "eval_metric": "quantile"}
+
+
+def interval_scores(y: pd.Series, quantile_pred: np.ndarray, lower: int = 0, upper: int = -1) -> pd.DataFrame:
+    """Coverage and mean width of the interval between two quantile columns, per regime.
+
+    Rows of `quantile_pred` are sorted first, so crossing quantiles never give a negative width.
+    """
+    truth, q = y.to_numpy(), np.sort(np.asarray(quantile_pred, dtype=float), axis=1)
+    rows = []
+    for regime, mask_fn in REGIMES.items():
+        mask = mask_fn(truth)
+        lo, hi = q[mask, lower], q[mask, upper]
+        rows.append({
+            "regime": regime,
+            "n_hours": int(mask.sum()),
+            "coverage": float(np.mean((truth[mask] >= lo) & (truth[mask] <= hi))) if mask.any() else float("nan"),
+            "mean_width": float(np.mean(hi - lo)) if mask.any() else float("nan"),
+        })
+    return pd.DataFrame(rows)
+
+
 def objective_params(objective: str, huber_slope: float = 3.0) -> dict:
     """Extra XGBoost params for a robust loss, empty for the default squared error."""
     if OBJECTIVES[objective] is None:
@@ -87,7 +128,7 @@ def objective_params(objective: str, huber_slope: float = 3.0) -> dict:
 
 def offset_copies(
     df: pd.DataFrame, copies: int, horizon: int, ring_current: bool = False, n_lags: int = N_LAGS, seed: int = 1,
-    memory: tuple[float, ...] = (), gap_age: bool = False,
+    memory: tuple[float, ...] = (), gap_age: bool = False, boynton: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Train years of `copies` Dst offset copies of the table (oculstorm.augment), features and target.
 
@@ -96,7 +137,8 @@ def offset_copies(
     parts = []
     for k in range(copies):
         shifted = offset_table(df, seed + k)
-        X_k, y_k = build_features(shifted, horizon=horizon, ring_current=ring_current, n_lags=n_lags, memory=memory, gap_age=gap_age)
+        X_k, y_k = build_features(shifted, horizon=horizon, ring_current=ring_current, n_lags=n_lags, memory=memory, gap_age=gap_age,
+                                  boynton=boynton)
         rows = pd.Series(consistent_rows(df.index, horizon), index=df.index).reindex(X_k.index)
         X_k, y_k = X_k[rows.to_numpy()], y_k[rows.to_numpy()]
         X_k, y_k = split(X_k)[0], split(y_k)[0]
@@ -109,7 +151,7 @@ NOISE_LEVELS = (1.0, 0.5)  # share of the newest hour error in the first and the
 
 def noisy_copies(
     df: pd.DataFrame, copies: int, horizon: int, n_lags: int = N_LAGS, seed: int = 1,
-    memory: tuple[float, ...] = (), gap_age: bool = False, flag: bool = False,
+    memory: tuple[float, ...] = (), gap_age: bool = False, flag: bool = False, boynton: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Train years of `copies` copies whose newest Dst hour carries an AR(1) error (issue 30), features and target.
 
@@ -123,7 +165,7 @@ def noisy_copies(
     for k in range(copies):
         error = newest_hour_error(df.index, seed + k, NOISE_LEVELS[k])
         X_k, y_k = build_features(df, horizon=horizon, n_lags=n_lags, memory=memory, gap_age=gap_age, newest_dst_error=error,
-                                  newest_flag=NOISE_LEVELS[k] if flag else None)
+                                  newest_flag=NOISE_LEVELS[k] if flag else None, boynton=boynton)
         parts.append((split(X_k)[0], split(y_k)[0]))
     return pd.concat([p[0] for p in parts]), pd.concat([p[1] for p in parts])
 
@@ -154,7 +196,7 @@ def ace_train_rows(df: pd.DataFrame, features: dict, cache: Path | None = None, 
 
 def fit(
     X: pd.DataFrame, y: pd.Series, peak: float = 1.0, params: dict | None = None, test: bool = True,
-    extra: list[tuple[pd.DataFrame, pd.Series]] | None = None,
+    extra: list[tuple[pd.DataFrame, pd.Series]] | None = None, backtest_shift: int = 0, fixed_trees: int | None = None,
     train: tuple[pd.DataFrame, pd.Series] | None = None,
 ) -> tuple[xgb.XGBRegressor, np.ndarray, np.ndarray | None]:
     """Fit on train, early stop on validation, return the model and validation and test predictions.
@@ -166,9 +208,19 @@ def fit(
     `extra` holds more (X, y) training rows, for example the Dst offset copies of offset_copies,
     perturbed solar wind copies of the training years or the newest hour copies of noisy_copies;
     only their rows before VAL_START are used and validation and test are never extended.
+    With `backtest_shift` S > 0 (issue 44) the fit ends S years before VAL_START and early stopping
+    uses those S years, so the validation years are scored by a model that never saw them.
+    With `fixed_trees` N the model is fitted on all training years with exactly N trees, without
+    an eval set and without early stopping. Both options predict the validation years only.
     `train` replaces the training rows of X and y (for example the real-time ACE rows of
-    ace_train_rows); validation and test still come from X.
+    ace_train_rows); validation and test still come from X. The backtest options refuse it.
     """
+    if backtest_shift and fixed_trees:
+        raise ValueError("backtest_shift and fixed_trees are separate runs of the backtest")
+    if backtest_shift or fixed_trees:
+        if extra or train is not None:
+            raise ValueError("the backtest options take no extra or replaced training rows")
+        test = False
     delta = y - X["dst_lag0"]
     (X_tr, X_va, X_te), (d_tr, d_va, _), (y_tr, y_va, _) = split(X), split(delta), split(y)
     if train is not None:
@@ -178,12 +230,35 @@ def fit(
         X_more, y_more = split(X_more)[0][X_tr.columns], split(y_more)[0]
         X_tr, y_tr = pd.concat([X_tr, X_more]), pd.concat([y_tr, y_more])
         d_tr = pd.concat([d_tr, y_more - X_more["dst_lag0"]])
-    model = xgb.XGBRegressor(**(PARAMS if params is None else params))
-    model.fit(X_tr, d_tr, sample_weight=storm_weights(y_tr, peak), eval_set=[(X_va, d_va)],
-              sample_weight_eval_set=[storm_weights(y_va, peak)], verbose=False)
-    val_pred = X_va["dst_lag0"].to_numpy() + model.predict(X_va)
-    test_pred = X_te["dst_lag0"].to_numpy() + model.predict(X_te) if test else None
+    params = PARAMS if params is None else params
+    if fixed_trees:
+        params = {k: v for k, v in params.items() if k != "early_stopping_rounds"} | {"n_estimators": fixed_trees}
+        model = xgb.XGBRegressor(**params)
+        model.fit(X_tr, d_tr, sample_weight=storm_weights(y_tr, peak), verbose=False)
+    else:
+        X_es, d_es, y_es = X_va, d_va, y_va
+        if backtest_shift:
+            (X_tr, X_es, _), (d_tr, d_es, _), (y_tr, y_es, _) = (backtest_split(f, backtest_shift) for f in (X, delta, y))
+        model = xgb.XGBRegressor(**params)
+        model.fit(X_tr, d_tr, sample_weight=storm_weights(y_tr, peak), eval_set=[(X_es, d_es)],
+                  sample_weight_eval_set=[storm_weights(y_es, peak)], verbose=False)
+    val_pred = add_persistence(X_va, model.predict(X_va))
+    test_pred = add_persistence(X_te, model.predict(X_te)) if test else None
     return model, val_pred, test_pred
+
+
+def add_persistence(X: pd.DataFrame, change: np.ndarray) -> np.ndarray:
+    """Dst(t) plus the predicted change; a multi-quantile change has one column per quantile."""
+    base = X["dst_lag0"].to_numpy()
+    return (base[:, None] if change.ndim == 2 else base) + change
+
+
+def n_trees(model: xgb.XGBRegressor) -> int:
+    """Trees the model predicts with: best_iteration + 1 after early stopping, else all of them."""
+    try:
+        return int(model.best_iteration + 1)
+    except AttributeError:
+        return int(model.get_booster().num_boosted_rounds())
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -214,9 +289,19 @@ def build_parser() -> argparse.ArgumentParser:
                         help="train on K extra copies of the train years with an AR(1) error on the newest Dst hour (0 = off)")
     parser.add_argument("--dst-newest-flag", type=int, default=0, metavar="K", choices=range(len(NOISE_LEVELS) + 1),
                         help="as --dst-newest-noise K, plus the feature dst_newest_unsettled: 0 on clean rows, the error level on the copies (0 = off)")
+    parser.add_argument("--driver-block", choices=list(DRIVER_BLOCKS), default="all",
+                        help="solar wind features kept: all (default, production), imf (no plasma) or no-density")
+    parser.add_argument("--boynton", choices=BOYNTON_VARIANTS, default=None,
+                        help="add the Boynton et al. (2011) coupling function (a: with p^(1/2), b: without); off by default")
+    parser.add_argument("--quantiles", action="store_true",
+                        help=f"fit one multi-quantile change model at {QUANTILES} and print the 80%% interval coverage and width (needs --validation-only)")
     parser.add_argument("--train-inputs", choices=list(TRAIN_INPUTS), default="omni",
                         help="solar wind of the train years: omni (default), ace_rt (real-time ACE 2001 to 2016, issue 50) or omni+ace_rt")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
+    parser.add_argument("--backtest-shift", type=int, default=0, metavar="S",
+                        help="fit on the train years up to S years before validation and early stop on those S years (0 = off); implies --validation-only")
+    parser.add_argument("--fixed-trees", type=int, default=0, metavar="N",
+                        help="fit on all train years with exactly N trees, no early stopping (0 = off); implies --validation-only")
     return parser
 
 
@@ -227,15 +312,31 @@ def main() -> None:
         parser.error("--ring-current cannot be combined with --dst-skip, --dst-newest-noise or --dst-newest-flag")
     if args.dst_skip and (args.dst_newest_noise or args.dst_newest_flag or args.dst_offset_aug):
         parser.error("--dst-skip cannot be combined with --dst-newest-noise, --dst-newest-flag or --dst-offset-aug")
+    if args.ring_current and args.driver_block != "all":
+        parser.error("--ring-current cannot be combined with --driver-block; its terms need the pressure")
+    if args.boynton and args.driver_block != "all":
+        parser.error("--boynton cannot be combined with --driver-block; the coupling function needs the plasma")
     if args.dst_newest_noise and args.dst_newest_flag:
         parser.error("--dst-newest-noise and --dst-newest-flag cannot be combined; the flag option adds the same copies")
     if args.dst_newest_flag and args.dst_offset_aug:
         parser.error("--dst-newest-flag cannot be combined with --dst-offset-aug")
+    if args.backtest_shift and args.fixed_trees:
+        parser.error("--backtest-shift and --fixed-trees are separate runs")
+    backtest = args.backtest_shift or args.fixed_trees
+    if backtest and (args.dst_offset_aug or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise or args.dst_newest_flag
+                     or args.train_inputs != "omni"):
+        parser.error("--backtest-shift and --fixed-trees take no augmentation and no --train-inputs")
+    if args.backtest_shift:
+        backtest_start(args.backtest_shift)  # raises on a shift that leaves no fit years
+    args.validation_only = args.validation_only or bool(backtest)
+    if args.quantiles and (not args.validation_only or args.objective != "squarederror"):
+        parser.error("--quantiles needs --validation-only and cannot be combined with --objective")
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
     h, peak, n_lags = args.horizon, args.storm_weight, args.n_lags
-    params = {**PARAMS, **{name: getattr(args, name) for name in TUNABLE}, **objective_params(args.objective, args.huber_slope)}
+    params = {**PARAMS, **{name: getattr(args, name) for name in TUNABLE}, **objective_params(args.objective, args.huber_slope),
+              **(quantile_params() if args.quantiles else {})}
     rc = "_rc" if args.ring_current else ""
     memory = MEMORY_TAUS if args.driver_memory else ()
     noise = args.sw_noise_aug if args.sw_noise_copies > 0 else 0.0
@@ -245,18 +346,23 @@ def main() -> None:
     gaps = args.gap_aug if args.gap_aug_rate > 0 else 0
     variant += (f"_ga{gaps}" + (f"_r{args.gap_aug_rate:g}" if args.gap_aug_rate != 1 else "")) if gaps > 0 else ""
     variant += "_age" if args.gap_age else ""
+    variant += {"all": "", "imf": "_imf", "no-density": "_nodens"}[args.driver_block]
     variant += (f"_ds{skip}" if skip else "") + (f"_nf{flagged}" if flagged else f"_nn{newest}" if newest else "")
+    variant += f"_by{args.boynton}" if args.boynton else ""
     variant += TRAIN_INPUTS[args.train_inputs]
-    features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip, **flag_feature)
+    features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
+                    boynton=args.boynton, **flag_feature)
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     X, y = build_features(df, **features)
+    X = X[block_columns(X.columns, args.driver_block)]
     (_, X_va, X_te), (_, y_va, y_te) = split(X), split(y)
     print(f"horizon: {h}h  storm weight: {peak:g}  ring current: {args.ring_current}  lags: {n_lags}  features: {X.shape[1]}  train: {len(split(X)[0]):,}  val: {len(split(X)[1]):,}")
     if params != PARAMS:
         print("params:", {k: v for k, v in params.items() if v != PARAMS.get(k)})
 
-    offset = [offset_copies(df, args.dst_offset_aug, h, args.ring_current, n_lags, memory=memory, gap_age=args.gap_age)] if args.dst_offset_aug else []
+    offset = [offset_copies(df, args.dst_offset_aug, h, args.ring_current, n_lags, memory=memory, gap_age=args.gap_age,
+                            boynton=args.boynton)] if args.dst_offset_aug else []
     if offset:
         print(f"offset augmentation: {args.dst_offset_aug} copies, {len(offset[0][0]):,} extra train rows")
     noisy = [build_features(copy, **features) for copy in train_copies(df, noise, args.sw_noise_copies, args.sw_noise_seed)]
@@ -265,7 +371,8 @@ def main() -> None:
     gapped = [build_features(copy, **features) for copy in gap_copies(df, gaps, args.gap_aug_rate, args.gap_aug_seed)]
     if gapped:
         print(f"gap augmentation: rate {args.gap_aug_rate:g}, {len(gapped)} copies of the training years, {sum(len(x) for x, _ in gapped):,} extra rows")
-    newest_rows = [noisy_copies(df, newest, h, n_lags, memory=memory, gap_age=args.gap_age, flag=bool(flagged))] if newest else []
+    newest_rows = [noisy_copies(df, newest, h, n_lags, memory=memory, gap_age=args.gap_age, flag=bool(flagged),
+                                boynton=args.boynton)] if newest else []
     if newest_rows:
         print(f"newest hour noise: {newest} copies, {len(newest_rows[0][0]):,} extra train rows" + (", flagged" if flagged else ""))
     if skip:
@@ -281,8 +388,15 @@ def main() -> None:
             extra = extra + [ace_rows]
 
     if args.validation_only:
-        model, val_pred, _ = fit(X, y, peak, params, test=False, extra=extra, train=train)
-        print(f"trees: {model.best_iteration + 1} of {params['n_estimators']}")
+        model, val_pred, _ = fit(X, y, peak, params, test=False, extra=extra, train=train,
+                                 backtest_shift=args.backtest_shift, fixed_trees=args.fixed_trees or None)
+        if args.backtest_shift:
+            print(f"backtest: fit before {backtest_start(args.backtest_shift):%Y-%m-%d}, early stopping until {VAL_START}, scored on validation")
+        print(f"trees: {n_trees(model)} of {args.fixed_trees or params['n_estimators']}")
+        if args.quantiles:
+            print(f"\nValidation {QUANTILES[0]:g} to {QUANTILES[-1]:g} quantile interval:")
+            print(interval_scores(y_va, val_pred).round(4).to_string(index=False))
+            val_pred = np.sort(val_pred, axis=1)[:, QUANTILES.index(0.5)]
         val_scores = evaluate(y_va, {"persistence": persistence(X_va), "xgboost (solar wind + Dst)": val_pred})
         print("\nValidation:")
         print(val_scores.round(4).to_string(index=False))
@@ -331,6 +445,8 @@ def main() -> None:
         "dst_skip": skip,
         "dst_newest_noise": args.dst_newest_noise,
         "dst_newest_flag": flagged,
+        "driver_block": args.driver_block,
+        "boynton": args.boynton,
         "train_inputs": args.train_inputs,
         "train": f"1995-01-01 .. {VAL_START} (exclusive)",
         "validation": f"{VAL_START} .. {TEST_START} (exclusive)",

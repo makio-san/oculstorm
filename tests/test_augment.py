@@ -268,6 +268,12 @@ def test_off_by_default():
     assert _script("train_xgb").build_parser().parse_args([]).dst_offset_aug == 0
 
 
+def test_boynton_option_is_off_by_default():
+    parser = _script("train_xgb").build_parser()
+    assert parser.parse_args([]).boynton is None
+    assert parser.parse_args(["--boynton", "b"]).boynton == "b"
+
+
 # Real-time like IMF and plasma gaps (issue 41)
 
 from oculstorm.augment import GAP_MODELS, IMF_COLUMNS, PLASMA_COLUMNS, blank_gaps, gap_copies, gap_mask  # noqa: E402
