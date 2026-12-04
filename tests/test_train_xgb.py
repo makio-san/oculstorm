@@ -207,3 +207,28 @@ def test_backtest_refuses_replaced_train_rows():
     for options in ({"backtest_shift": 4}, {"fixed_trees": 3}):
         with pytest.raises(ValueError):
             train_xgb.fit(X, y, params=params, train=(X, y), **options)
+
+
+def test_ace_train_rows_downloads_the_train_years_and_keeps_only_training_rows(monkeypatch, tmp_path):
+    from oculstorm import realtime_inputs as rt
+
+    calls = []
+
+    def fake_download(cache, kinds=tuple(rt.KINDS), years="validation"):
+        calls.append((tuple(kinds), years))
+        for kind in kinds:
+            rt.file_name("200101", kind, years)  # raises for an unknown kind, like the real download
+        cache.mkdir(parents=True, exist_ok=True)
+        return []
+
+    X, y = _frame()
+    monkeypatch.setattr(rt, "download", fake_download)
+    monkeypatch.setattr(rt, "load_ace", lambda cache, years="validation": years)
+    monkeypatch.setattr(rt, "train_table", lambda df, ace: ace)
+    monkeypatch.setattr(train_xgb, "build_features", lambda table, **k: (X, y) if table == "train" else None)
+    cache = tmp_path / "ace_rt"
+    X_ace, y_ace = train_xgb.ace_train_rows(None, {}, cache=cache)
+    assert calls == [(tuple(rt.KINDS), "train")]
+    assert len(X_ace) and X_ace.index.max() < pd.Timestamp(train_xgb.VAL_START)
+    assert y_ace.index.equals(X_ace.index)
+    assert not cache.exists()
