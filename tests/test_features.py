@@ -1,11 +1,13 @@
 """Guards against look-ahead leakage in the feature pipeline."""
+import math
+
 import numpy as np
 import pandas as pd
 
 from oculstorm.data import load_hourly
 import pytest
 
-from oculstorm.features import HORIZONS, MEMORY_TAUS, N_LAGS, build_features, decaying_memory
+from oculstorm.features import BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, build_features, bz_spread_terms, decaying_memory
 
 CUT = pd.Timestamp("2024-05-10 12:00")
 
@@ -203,3 +205,62 @@ def test_boynton_is_off_by_default_and_matches_the_published_formula():
     assert X_a.loc[t, "boynton_mean3"] == pytest.approx(expected, rel=1e-4, abs=1e-6)
     with pytest.raises(ValueError):
         build_features(df, boynton="c")
+
+
+@pytest.mark.requires_data
+@pytest.mark.parametrize("variant", BZ_SPREAD_VARIANTS)
+def test_bz_spread_features_do_not_depend_on_the_future(variant):
+    """Issue 95: the expected rectified field, its lags and its means look backwards from t only."""
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df, bz_spread=variant)
+    new = [c for c in X if c.startswith(("bz_spread", "bs_exp", "vbs_exp"))]
+    expected = {f"{name}_lag{lag}" for name in ("bz_spread", "bs_exp", "vbs_exp") for lag in range(N_LAGS)}
+    assert set(new) == expected | {f"{name}_mean{w}" for name in ("bs_exp", "vbs_exp") for w in (3, 12)}
+
+    corrupted = df.copy()
+    floats = corrupted.select_dtypes("float").columns
+    corrupted.loc[corrupted.index > CUT, floats] = -1234.0
+    X_corrupted, _ = build_features(corrupted, bz_spread=variant)
+
+    past = X[X.index <= CUT]
+    assert past.equals(X_corrupted.loc[past.index])
+    future = X.index[X.index > CUT][:50]
+    assert not X.loc[future, new].equals(X_corrupted.loc[future, new])
+
+
+@pytest.mark.requires_data
+def test_bz_spread_is_off_by_default():
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df)
+    assert not any(c.startswith(("bz_spread", "bs_exp", "vbs_exp")) for c in X.columns)
+    for variant in BZ_SPREAD_VARIANTS:
+        X_s, _ = build_features(df, bz_spread=variant)
+        assert X.equals(X_s[X.columns])
+    with pytest.raises(ValueError):
+        build_features(df, bz_spread="z")
+
+
+def test_bz_spread_terms_match_the_rectified_normal_mean():
+    """E[max(-Bz, 0)] for Bz ~ N(m, s), the floor, the missing spread fallback and variant b."""
+    index = pd.date_range("2018-01-01", periods=5, freq="h")
+    df = pd.DataFrame({
+        "bz_gsm": [0.0, -5.0, 5.0, -3.0, -4.0],
+        "sigma_bz": [2.0, 0.0, 1.0, np.nan, 3.0],
+        "sigma_b": [2.0 * np.sqrt(3), 0.0, np.sqrt(3), np.nan, 3.0 * np.sqrt(3)],
+        "flow_speed": [400.0, 500.0, 600.0, 700.0, 800.0],
+    }, index=index)
+    out = bz_spread_terms(df)
+    bs = out["bs_exp"].to_numpy()
+    assert bs[0] == pytest.approx(2.0 / np.sqrt(2 * np.pi))  # m = 0: s * phi(0)
+    assert bs[1] == pytest.approx(5.0)  # floored spread, strongly southward: plain max(-m, 0)
+    m, s = 5.0, 1.0  # northward mean, some southward excursions
+    phi = np.exp(-0.5 * (m / s) ** 2) / np.sqrt(2 * np.pi)
+    cdf = 0.5 * (1 + math.erf(-m / s / np.sqrt(2)))
+    assert bs[2] == pytest.approx(s * phi - m * cdf) and 0 < bs[2] < 1e-5
+    assert bs[3] == pytest.approx(3.0)  # missing spread: plain max(-m, 0)
+    assert bs[4] > 4.0  # the spread adds to the rectified mean
+    assert out["vbs_exp"].to_numpy() == pytest.approx(df["flow_speed"].to_numpy() * bs * 1e-3)
+    assert out["bz_spread"].iloc[1] == 0.0
+    pd.testing.assert_frame_equal(bz_spread_terms(df, "b"), out, check_exact=False, rtol=1e-12)
+    with pytest.raises(ValueError):
+        bz_spread_terms(df, "z")

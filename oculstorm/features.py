@@ -14,6 +14,8 @@ N_LAGS = 6  # hours of history given to the model (lag 0 .. N_LAGS-1)
 MEMORY_TAUS = (3, 8, 24)  # e-folding times (hours) of the optional decaying driver memory
 MEMORY_DRIVERS = ("vbs", "newell")
 BOYNTON_VARIANTS = ("a", "b")  # a: with the pressure factor, b: without it (issue 66)
+BZ_SPREAD_VARIANTS = ("bz", "b")  # within hour Bz spread from sigma_bz, or from sigma_b / sqrt(3) (issue 95)
+BZ_SPREAD_FLOOR = 0.1  # nT; smaller spreads are raised to this before the expected rectified field
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -69,6 +71,32 @@ def _coupling(df: pd.DataFrame, boynton: str | None = None) -> pd.DataFrame:
     return out
 
 
+def bz_spread_terms(df: pd.DataFrame, variant: str = "bz") -> pd.DataFrame:
+    """Expected rectified southward field from the hourly mean Bz and its within hour spread (issue 95).
+
+    With Bz normal with mean m (bz_gsm) and standard deviation s inside the hour,
+    E[max(-Bz, 0)] = s * phi(m / s) - m * Phi(-m / s). variant "bz" takes s from sigma_bz,
+    "b" from sigma_b / sqrt(3), which does not depend on the GSE versus GSM frame. s is floored
+    at BZ_SPREAD_FLOOR; a missing s gives the plain max(-m, 0). Returns bz_spread (the s used,
+    before the floor), bs_exp and vbs_exp = flow_speed * bs_exp * 1e-3, all from hour t only.
+    """
+    from scipy.special import ndtr  # only needed with the option on
+
+    if variant not in BZ_SPREAD_VARIANTS:
+        raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
+    m = df["bz_gsm"]
+    spread = df["sigma_bz"] if variant == "bz" else df["sigma_b"] / np.sqrt(3)
+    s = spread.clip(lower=BZ_SPREAD_FLOOR)
+    z = m / s
+    expected = s * np.exp(-0.5 * z**2) / np.sqrt(2 * np.pi) - m * ndtr(-z)
+    bs = expected.where(s.notna(), (-m).clip(lower=0)).clip(lower=0)
+    out = pd.DataFrame(index=df.index)
+    out["bz_spread"] = spread
+    out["bs_exp"] = bs
+    out["vbs_exp"] = df["flow_speed"] * bs * 1e-3
+    return out
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -106,7 +134,7 @@ def build_features(
     memory: tuple[float, ...] = (),
     ring_current: bool = False, n_lags: int = N_LAGS, gap_age: bool = False,
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
-    boynton: str | None = None,
+    boynton: str | None = None, bz_spread: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -139,7 +167,13 @@ def build_features(
     boynton (issue 66) adds the Boynton et al. (2011) coupling function with lags 0 .. n_lags-1
     and 3 and 12 hour means, like newell: "a" is p^(1/2) V^(4/3) BT sin^6(theta/2) with p the
     flow pressure, "b" leaves out p^(1/2). None, the default, adds nothing (needs the solar wind).
+    bz_spread (issue 95) adds the expected rectified southward field of bz_spread_terms with
+    the within hour spread from sigma_bz ("bz") or sigma_b / sqrt(3) ("b"): bz_spread, bs_exp
+    and vbs_exp with lags 0 .. n_lags-1, and 3 and 12 hour means of bs_exp and vbs_exp, like
+    vbs. None, the default, adds nothing (needs the solar wind).
     """
+    if bz_spread is not None and bz_spread not in BZ_SPREAD_VARIANTS:
+        raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
     if boynton is not None and boynton not in BOYNTON_VARIANTS:
         raise ValueError(f"boynton must be one of {BOYNTON_VARIANTS} or None")
     if n_lags < 1:
@@ -173,11 +207,13 @@ def build_features(
         cols["dst_newest_unsettled"] = pd.Series(float(newest_flag), index=df.index)
 
     if use_solar_wind:
-        drivers = pd.concat([df[SOLAR_WIND], _coupling(df, boynton)], axis=1)
+        drivers = pd.concat([df[SOLAR_WIND], _coupling(df, boynton)]
+                            + ([bz_spread_terms(df, bz_spread)] if bz_spread else []), axis=1)
         for name in drivers:
             for lag in range(n_lags):
                 cols[f"{name}_lag{lag}"] = drivers[name].shift(lag)
-        for name in ["vbs", "newell", "bz_gsm", "flow_speed"] + (["boynton"] if boynton else []):
+        means = ["vbs", "newell", "bz_gsm", "flow_speed"] + (["boynton"] if boynton else [])
+        for name in means + (["bs_exp", "vbs_exp"] if bz_spread else []):
             for window in (3, 12):
                 cols[f"{name}_mean{window}"] = drivers[name].rolling(window, min_periods=1).mean()
         for name in MEMORY_DRIVERS:
