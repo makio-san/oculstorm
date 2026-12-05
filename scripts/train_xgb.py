@@ -6,7 +6,8 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--huber-slope D] [--dst-offset-aug K] [--sw-noise-aug LEVEL] [--sw-noise-copies K]
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
        [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
-       [--boynton {a,b}] [--bz-spread {bz,b}] [--quantiles] [--validation-only] [--backtest-shift S] [--fixed-trees N]
+       [--boynton {a,b}] [--bz-spread {bz,b}] [--quantiles] [--train-inputs {omni,ace_rt,omni+ace_rt}]
+       [--validation-only] [--backtest-shift S] [--fixed-trees N]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -37,6 +38,10 @@ and the tag _bzsbz; --bz-spread b takes the spread from sigma_b / sqrt(3) and ad
 --quantiles (off by default, needs --validation-only) fits one multi-quantile change model at
 QUANTILES 0.1, 0.5 and 0.9, prints the coverage and the mean width of the 80% interval per
 regime and scores the 0.5 quantile as the point forecast;
+--train-inputs ace_rt (issue 50) trains on the 2001 to 2016 rows with the archived real-time ACE
+solar wind delayed 1 hour in place of OMNI (oculstorm.realtime_inputs, Dst and F10.7 from OMNI)
+and adds _acert; omni+ace_rt keeps the OMNI train years and adds the ACE copy, tag _omniacert.
+Early stopping, validation and test keep OMNI inputs. The default omni changes nothing.
 --validation-only fits, prints the validation scores and writes nothing; the test years are
 not predicted;
 --backtest-shift S and --fixed-trees N are the refit backtest of issue 44 and imply --validation-only:
@@ -169,9 +174,34 @@ def noisy_copies(
     return pd.concat([p[0] for p in parts]), pd.concat([p[1] for p in parts])
 
 
+TRAIN_INPUTS = {"omni": "", "ace_rt": "_acert", "omni+ace_rt": "_omniacert"}  # solar wind of the train years -> tag
+
+
+def ace_train_rows(df: pd.DataFrame, features: dict, cache: Path | None = None, keep: bool = False) -> tuple[pd.DataFrame, pd.Series]:
+    """Features and target of the train years 2001 .. 2016 with real-time ACE solar wind (issue 50).
+
+    The monthly files are downloaded into `cache` (default data/ace_rt) and deleted afterwards
+    unless `keep`. Only rows before VAL_START are returned.
+    """
+    import shutil
+
+    from oculstorm import realtime_inputs as rt
+
+    cache = rt.CACHE if cache is None else cache
+    try:
+        rt.download(cache, years="train")
+        ace = rt.load_ace(cache, years="train")
+    finally:
+        if not keep:
+            shutil.rmtree(cache, ignore_errors=True)
+    X_ace, y_ace = build_features(rt.train_table(df, ace), **features)
+    return split(X_ace)[0], split(y_ace)[0]
+
+
 def fit(
     X: pd.DataFrame, y: pd.Series, peak: float = 1.0, params: dict | None = None, test: bool = True,
     extra: list[tuple[pd.DataFrame, pd.Series]] | None = None, backtest_shift: int = 0, fixed_trees: int | None = None,
+    train: tuple[pd.DataFrame, pd.Series] | None = None,
 ) -> tuple[xgb.XGBRegressor, np.ndarray, np.ndarray | None]:
     """Fit on train, early stop on validation, return the model and validation and test predictions.
 
@@ -186,15 +216,20 @@ def fit(
     uses those S years, so the validation years are scored by a model that never saw them.
     With `fixed_trees` N the model is fitted on all training years with exactly N trees, without
     an eval set and without early stopping. Both options predict the validation years only.
+    `train` replaces the training rows of X and y (for example the real-time ACE rows of
+    ace_train_rows); validation and test still come from X. The backtest options refuse it.
     """
     if backtest_shift and fixed_trees:
         raise ValueError("backtest_shift and fixed_trees are separate runs of the backtest")
     if backtest_shift or fixed_trees:
-        if extra:
-            raise ValueError("the backtest options take no extra training rows")
+        if extra or train is not None:
+            raise ValueError("the backtest options take no extra or replaced training rows")
         test = False
     delta = y - X["dst_lag0"]
     (X_tr, X_va, X_te), (d_tr, d_va, _), (y_tr, y_va, _) = split(X), split(delta), split(y)
+    if train is not None:
+        X_tr, y_tr = split(train[0])[0][X_tr.columns], split(train[1])[0]
+        d_tr = y_tr - X_tr["dst_lag0"]
     for X_more, y_more in extra or []:
         X_more, y_more = split(X_more)[0][X_tr.columns], split(y_more)[0]
         X_tr, y_tr = pd.concat([X_tr, X_more]), pd.concat([y_tr, y_more])
@@ -267,6 +302,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "(bz: sigma_bz, b: sigma_b / sqrt(3)) and its V E[Bs] term; off by default")
     parser.add_argument("--quantiles", action="store_true",
                         help=f"fit one multi-quantile change model at {QUANTILES} and print the 80%% interval coverage and width (needs --validation-only)")
+    parser.add_argument("--train-inputs", choices=list(TRAIN_INPUTS), default="omni",
+                        help="solar wind of the train years: omni (default), ace_rt (real-time ACE 2001 to 2016, issue 50) or omni+ace_rt")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
     parser.add_argument("--backtest-shift", type=int, default=0, metavar="S",
                         help="fit on the train years up to S years before validation and early stop on those S years (0 = off); implies --validation-only")
@@ -295,8 +332,9 @@ def main() -> None:
     if args.backtest_shift and args.fixed_trees:
         parser.error("--backtest-shift and --fixed-trees are separate runs")
     backtest = args.backtest_shift or args.fixed_trees
-    if backtest and (args.dst_offset_aug or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise or args.dst_newest_flag):
-        parser.error("--backtest-shift and --fixed-trees take no augmentation")
+    if backtest and (args.dst_offset_aug or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise or args.dst_newest_flag
+                     or args.train_inputs != "omni"):
+        parser.error("--backtest-shift and --fixed-trees take no augmentation and no --train-inputs")
     if args.backtest_shift:
         backtest_start(args.backtest_shift)  # raises on a shift that leaves no fit years
     args.validation_only = args.validation_only or bool(backtest)
@@ -321,6 +359,7 @@ def main() -> None:
     variant += (f"_ds{skip}" if skip else "") + (f"_nf{flagged}" if flagged else f"_nn{newest}" if newest else "")
     variant += f"_by{args.boynton}" if args.boynton else ""
     variant += f"_bzs{args.bz_spread}" if args.bz_spread else ""
+    variant += TRAIN_INPUTS[args.train_inputs]
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
                     boynton=args.boynton, bz_spread=args.bz_spread, **flag_feature)
     tag = suffix(h) + weight_tag(peak) + variant
@@ -349,9 +388,17 @@ def main() -> None:
     if skip:
         print(f"Dst history ends at t-{skip}: persistence below is Dst(t-{skip}), {skip + h} hours before the target")
     extra = offset + noisy + gapped + newest_rows
+    train = None
+    if args.train_inputs != "omni":
+        ace_rows = ace_train_rows(df, features)
+        print(f"train inputs: {args.train_inputs}, {len(ace_rows[0]):,} real-time ACE rows of 2001 to 2016")
+        if args.train_inputs == "ace_rt":
+            train = ace_rows
+        else:
+            extra = extra + [ace_rows]
 
     if args.validation_only:
-        model, val_pred, _ = fit(X, y, peak, params, test=False, extra=extra,
+        model, val_pred, _ = fit(X, y, peak, params, test=False, extra=extra, train=train,
                                  backtest_shift=args.backtest_shift, fixed_trees=args.fixed_trees or None)
         if args.backtest_shift:
             print(f"backtest: fit before {backtest_start(args.backtest_shift):%Y-%m-%d}, early stopping until {VAL_START}, scored on validation")
@@ -366,7 +413,7 @@ def main() -> None:
         return
 
     X_dst, _ = build_features(df, use_solar_wind=False, horizon=h, n_lags=n_lags, dst_skip=skip, **flag_feature)
-    model, val_pred, pred = fit(X, y, peak, params, extra=extra)
+    model, val_pred, pred = fit(X, y, peak, params, extra=extra, train=train)
     extra_dst = [offset_copies(df, args.dst_offset_aug, h, False, n_lags)] if args.dst_offset_aug else []
     extra_dst += newest_rows  # fit keeps only the Dst only columns
     model_dst, _, pred_dst = fit(X_dst, y, peak, params, extra=extra_dst)
@@ -411,6 +458,7 @@ def main() -> None:
         "driver_block": args.driver_block,
         "boynton": args.boynton,
         "bz_spread": args.bz_spread,
+        "train_inputs": args.train_inputs,
         "train": f"1995-01-01 .. {VAL_START} (exclusive)",
         "validation": f"{VAL_START} .. {TEST_START} (exclusive)",
         "test": f"{TEST_START} .. {y_te.index.max()}",

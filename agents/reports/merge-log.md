@@ -114,3 +114,12 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-03T08:01Z | #45 | agents/experimenter-2026-11-27 | 8c957e6 | skipped | closed, not open |
 | 2026-12-03T08:01Z | #92 | agents/experimenter-2026-12-03 | d6c54cc | merged | all gates ok; tests 202 passed with data; no deploy paths |
 | 2026-12-03T08:01Z | #93 | agents/data-watch-2026-12-03 | a9560fa | merged | all gates ok; tests 202 passed with data; no deploy paths |
+| 2026-12-04T21:16Z | #56 | agents/experimenter-2026-11-28-2 | 555ba9c | merged | all gates ok; tests 209 passed with data; live run 47425867046 success |
+| 2026-12-04T21:16Z | #57 | agents/experimenter-2026-11-28-3 | e3b94a4 | skipped | conflicts with main after #56 (scripts/train_xgb.py); commented |
+| 2026-12-04T21:16Z | #100 | agents/experimenter-2026-12-04-2 | cafa78d | merged | all gates ok; tests 215 passed with data; live run 47426483699 success |
+| 2026-12-04T21:16Z | #101 | agents/experimenter-2026-12-04-3 | 827054f | skipped | conflicts with main (scripts/train_xgb.py); commented |
+| 2026-12-05T10:16Z | #101 | agents/experimenter-2026-12-04-3 | 827054f | skipped | still conflicts with main (scripts/train_xgb.py); commented |
+| 2026-12-05T10:16Z | #57 | agents/experimenter-2026-11-28-3 | e3b94a4 | skipped | still conflicts with main (scripts/train_xgb.py); commented |
+| 2026-12-05T10:16Z | #106 | agents/experimenter-2026-12-05 | 431a217 | merged | all gates ok; tests 229 passed with data; live run 47508115195 success |
+| 2026-12-05T10:16Z | #107 | agents/experimenter-2026-12-05-2 | 52adc35 | merged | all gates ok; tests 232 passed with data; live run 47508290767 success |
+| 2026-12-05T10:16Z | #108 | agents/tuner-2026-12-05 | 1814e99 | merged | all gates ok; tests 232 passed with data; no deploy paths |
