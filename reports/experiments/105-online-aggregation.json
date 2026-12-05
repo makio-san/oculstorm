@@ -1,0 +1,3571 @@
+{
+  "issue": 105,
+  "experiment": "online aggregation of persistence, GRU and XGBoost with weights updated only from settled targets",
+  "horizon_hours": 1,
+  "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+  "reference": "gru (the production forecast the live page shows); xgboost minus gru is also listed",
+  "data": "validation 2017-01-01 00:00:00 .. 2020-12-31 23:00:00, table cut before 2021-01-01, test years not used",
+  "delay_rows": 2,
+  "causality": "weights of issue row t use the rows up to t-2, whose targets (up to t-1) have settled; the target t of row t-1 (the unsettled newest hour) is not used",
+  "prior": "equal weights over persistence, GRU and XGBoost; a zero persistence prior (as the issue suggests) would keep persistence at 0 forever under multiplicative weights, so it was not used",
+  "variants": {
+    "A ewa": "exponentially weighted average, squared loss, L <- (1 - forget) L + loss, w ~ exp(-eta L)",
+    "B boa": "Bernstein online aggregation with the gradient trick, R <- (1 - forget) R - l - eta l^2, w ~ exp(eta R)",
+    "C ewa by quiet condition": "A with one state for the causal quiet condition of issue 32 (dst_lag0 > -30, dst_min24 > -50, vbs_mean3 < 0.5) and one for the rest",
+    "C boa by quiet condition": "B with the same split"
+  },
+  "grid": {
+    "eta": [
+      0.0003,
+      0.001,
+      0.003,
+      0.01,
+      0.03,
+      0.1
+    ],
+    "forget": [
+      0.005,
+      0.02,
+      0.05
+    ]
+  },
+  "cross_fit": "(eta, forget) with the lowest overall MSE on 2017 to 2018 scores 2019 to 2020, and the reverse; the aggregation itself runs causally over all validation hours; scores are on the pooled out of fold hours",
+  "inputs": {
+    "clean": "validation as it is (the production comparison and the label)",
+    "newest hour error (issue 30 copy)": "oculstorm.augment.newest_hour_error seed 12345 on the newest Dst hour of every row",
+    "weekly baseline offset (issue 23 copy)": "oculstorm.augment.block_offsets seed 12345, added to every validation Dst value",
+    "offset plus newest hour error": "both of the above",
+    "not_run": "issue 31 archived real-time ACE inputs and the issue 59 corrected forecasts as a fourth expert"
+  },
+  "scoring_regimes": "by the observed target Dst, as in oculstorm.metrics.REGIMES, plus the first 6 target hours of every fall to -50 nT after at least 24 hours above it",
+  "bootstrap": {
+    "method": "oculstorm.metrics.block_bootstrap_rmse, paired against the production GRU",
+    "block_hours": 168,
+    "resamples": 2000,
+    "seed": 0
+  },
+  "promising_bar": "retrain policy on the pooled out of fold clean hours against the GRU: overall MSE at least 2% lower, or storm MSE at least 3% lower with overall at most 1% higher, intervals excluding zero",
+  "results": {
+    "clean": {
+      "n_hours": 35063,
+      "n_hours_onset": 246,
+      "n_hours_causal_quiet": 25049,
+      "best_single_model_all_validation": "gru",
+      "eta_forget_chosen": {
+        "A ewa": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.01,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.01,
+            "forget": 0.005
+          }
+        },
+        "B boa": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.1,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.03,
+            "forget": 0.005
+          }
+        },
+        "C ewa by quiet condition": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.01,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.01,
+            "forget": 0.005
+          }
+        },
+        "C boa by quiet condition": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.1,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.1,
+            "forget": 0.005
+          }
+        }
+      },
+      "weights_out_of_fold": {
+        "A ewa": {
+          "persistence": {
+            "mean": 0.0039,
+            "p10": 0.0,
+            "p90": 0.0096
+          },
+          "gru": {
+            "mean": 0.5801,
+            "p10": 0.4659,
+            "p90": 0.7198
+          },
+          "xgboost": {
+            "mean": 0.416,
+            "p10": 0.2798,
+            "p90": 0.5288
+          }
+        },
+        "B boa": {
+          "persistence": {
+            "mean": 0.0002,
+            "p10": 0.0,
+            "p90": 0.0
+          },
+          "gru": {
+            "mean": 0.8609,
+            "p10": 0.4041,
+            "p90": 1.0
+          },
+          "xgboost": {
+            "mean": 0.1389,
+            "p10": 0.0,
+            "p90": 0.5928
+          }
+        },
+        "C ewa by quiet condition": {
+          "persistence": {
+            "mean": 0.0125,
+            "p10": 0.0,
+            "p90": 0.0356
+          },
+          "gru": {
+            "mean": 0.5732,
+            "p10": 0.453,
+            "p90": 0.7142
+          },
+          "xgboost": {
+            "mean": 0.4143,
+            "p10": 0.283,
+            "p90": 0.5313
+          }
+        },
+        "C boa by quiet condition": {
+          "persistence": {
+            "mean": 0.0003,
+            "p10": 0.0,
+            "p90": 0.0
+          },
+          "gru": {
+            "mean": 0.9865,
+            "p10": 0.9819,
+            "p90": 1.0
+          },
+          "xgboost": {
+            "mean": 0.0131,
+            "p10": 0.0,
+            "p90": 0.018
+          }
+        }
+      },
+      "mse_change_percent_vs_gru_fixed_grid_all_validation": {
+        "A ewa": {
+          "eta=0.0003 forget=0.005": 5.28,
+          "eta=0.0003 forget=0.02": 7.02,
+          "eta=0.0003 forget=0.05": 7.44,
+          "eta=0.001 forget=0.005": 2.37,
+          "eta=0.001 forget=0.02": 5.59,
+          "eta=0.001 forget=0.05": 6.61,
+          "eta=0.003 forget=0.005": 0.35,
+          "eta=0.003 forget=0.02": 3.53,
+          "eta=0.003 forget=0.05": 5.34,
+          "eta=0.01 forget=0.005": 0.06,
+          "eta=0.01 forget=0.02": 1.64,
+          "eta=0.01 forget=0.05": 3.93,
+          "eta=0.03 forget=0.005": 0.22,
+          "eta=0.03 forget=0.02": 1.35,
+          "eta=0.03 forget=0.05": 3.62,
+          "eta=0.1 forget=0.005": 0.46,
+          "eta=0.1 forget=0.02": 1.74,
+          "eta=0.1 forget=0.05": 3.83
+        },
+        "B boa": {
+          "eta=0.0003 forget=0.005": 6.11,
+          "eta=0.0003 forget=0.02": 7.29,
+          "eta=0.0003 forget=0.05": 7.59,
+          "eta=0.001 forget=0.005": 3.96,
+          "eta=0.001 forget=0.02": 6.23,
+          "eta=0.001 forget=0.05": 6.95,
+          "eta=0.003 forget=0.005": 1.67,
+          "eta=0.003 forget=0.02": 4.6,
+          "eta=0.003 forget=0.05": 5.91,
+          "eta=0.01 forget=0.005": 0.18,
+          "eta=0.01 forget=0.02": 2.03,
+          "eta=0.01 forget=0.05": 4.82,
+          "eta=0.03 forget=0.005": 0.16,
+          "eta=0.03 forget=0.02": 0.82,
+          "eta=0.03 forget=0.05": 1.68,
+          "eta=0.1 forget=0.005": 0.01,
+          "eta=0.1 forget=0.02": 0.56,
+          "eta=0.1 forget=0.05": 1.07
+        },
+        "C ewa by quiet condition": {
+          "eta=0.0003 forget=0.005": 4.61,
+          "eta=0.0003 forget=0.02": 6.83,
+          "eta=0.0003 forget=0.05": 7.41,
+          "eta=0.001 forget=0.005": 2.02,
+          "eta=0.001 forget=0.02": 5.17,
+          "eta=0.001 forget=0.05": 6.53,
+          "eta=0.003 forget=0.005": 0.59,
+          "eta=0.003 forget=0.02": 3.04,
+          "eta=0.003 forget=0.05": 5.18,
+          "eta=0.01 forget=0.005": 0.06,
+          "eta=0.01 forget=0.02": 1.44,
+          "eta=0.01 forget=0.05": 3.74,
+          "eta=0.03 forget=0.005": 0.1,
+          "eta=0.03 forget=0.02": 1.19,
+          "eta=0.03 forget=0.05": 3.5,
+          "eta=0.1 forget=0.005": 0.26,
+          "eta=0.1 forget=0.02": 1.5,
+          "eta=0.1 forget=0.05": 3.99
+        },
+        "C boa by quiet condition": {
+          "eta=0.0003 forget=0.005": 5.7,
+          "eta=0.0003 forget=0.02": 7.18,
+          "eta=0.0003 forget=0.05": 7.58,
+          "eta=0.001 forget=0.005": 3.53,
+          "eta=0.001 forget=0.02": 6.0,
+          "eta=0.001 forget=0.05": 6.94,
+          "eta=0.003 forget=0.005": 1.51,
+          "eta=0.003 forget=0.02": 4.22,
+          "eta=0.003 forget=0.05": 5.89,
+          "eta=0.01 forget=0.005": 0.35,
+          "eta=0.01 forget=0.02": 1.64,
+          "eta=0.01 forget=0.05": 4.71,
+          "eta=0.03 forget=0.005": 0.01,
+          "eta=0.03 forget=0.02": 0.54,
+          "eta=0.03 forget=0.05": 1.47,
+          "eta=0.1 forget=0.005": 0.0,
+          "eta=0.1 forget=0.02": 0.34,
+          "eta=0.1 forget=0.05": 0.51
+        }
+      },
+      "scores": {
+        "all": {
+          "n_hours": 35063,
+          "rmse": {
+            "persistence": {
+              "value": 3.3704,
+              "ci95": [
+                3.21,
+                3.544
+              ]
+            },
+            "gru": {
+              "value": 2.6205,
+              "ci95": [
+                2.509,
+                2.738
+              ]
+            },
+            "xgboost": {
+              "value": 2.6565,
+              "ci95": [
+                2.541,
+                2.778
+              ]
+            },
+            "A ewa": {
+              "value": 2.6213,
+              "ci95": [
+                2.51,
+                2.739
+              ]
+            },
+            "B boa": {
+              "value": 2.6229,
+              "ci95": [
+                2.511,
+                2.74
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 2.6213,
+              "ci95": [
+                2.51,
+                2.739
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 2.6206,
+              "ci95": [
+                2.509,
+                2.738
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 0.036,
+              "rmse_ci95": [
+                0.024,
+                0.047
+              ],
+              "mse_change_percent": 2.76,
+              "mse_change_percent_ci95": [
+                1.89,
+                3.6
+              ],
+              "significant": true,
+              "share_first_better": 0.0
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.0008,
+              "rmse_ci95": [
+                -0.004,
+                0.005
+              ],
+              "mse_change_percent": 0.06,
+              "mse_change_percent_ci95": [
+                -0.31,
+                0.38
+              ],
+              "significant": false,
+              "share_first_better": 0.392
+            },
+            "B boa minus gru": {
+              "rmse_value": 0.0024,
+              "rmse_ci95": [
+                -0.001,
+                0.006
+              ],
+              "mse_change_percent": 0.18,
+              "mse_change_percent_ci95": [
+                -0.09,
+                0.45
+              ],
+              "significant": false,
+              "share_first_better": 0.087
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.0008,
+              "rmse_ci95": [
+                -0.004,
+                0.005
+              ],
+              "mse_change_percent": 0.06,
+              "mse_change_percent_ci95": [
+                -0.31,
+                0.39
+              ],
+              "significant": false,
+              "share_first_better": 0.389
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.0001,
+              "rmse_ci95": [
+                -0.0,
+                0.0
+              ],
+              "mse_change_percent": 0.0,
+              "mse_change_percent_ci95": [
+                -0.02,
+                0.01
+              ],
+              "significant": false,
+              "share_first_better": 0.591
+            }
+          }
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34701,
+          "rmse": {
+            "persistence": {
+              "value": 3.2359,
+              "ci95": [
+                3.113,
+                3.363
+              ]
+            },
+            "gru": {
+              "value": 2.5325,
+              "ci95": [
+                2.443,
+                2.624
+              ]
+            },
+            "xgboost": {
+              "value": 2.5679,
+              "ci95": [
+                2.476,
+                2.663
+              ]
+            },
+            "A ewa": {
+              "value": 2.5343,
+              "ci95": [
+                2.443,
+                2.628
+              ]
+            },
+            "B boa": {
+              "value": 2.5368,
+              "ci95": [
+                2.445,
+                2.63
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 2.5344,
+              "ci95": [
+                2.443,
+                2.627
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 2.5325,
+              "ci95": [
+                2.443,
+                2.624
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 0.0354,
+              "rmse_ci95": [
+                0.026,
+                0.046
+              ],
+              "mse_change_percent": 2.81,
+              "mse_change_percent_ci95": [
+                2.05,
+                3.6
+              ],
+              "significant": true,
+              "share_first_better": 0.0
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.0018,
+              "rmse_ci95": [
+                -0.002,
+                0.006
+              ],
+              "mse_change_percent": 0.14,
+              "mse_change_percent_ci95": [
+                -0.18,
+                0.44
+              ],
+              "significant": false,
+              "share_first_better": 0.2
+            },
+            "B boa minus gru": {
+              "rmse_value": 0.0044,
+              "rmse_ci95": [
+                0.0,
+                0.009
+              ],
+              "mse_change_percent": 0.34,
+              "mse_change_percent_ci95": [
+                0.0,
+                0.7
+              ],
+              "significant": false,
+              "share_first_better": 0.024
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.0019,
+              "rmse_ci95": [
+                -0.002,
+                0.006
+              ],
+              "mse_change_percent": 0.15,
+              "mse_change_percent_ci95": [
+                -0.18,
+                0.47
+              ],
+              "significant": false,
+              "share_first_better": 0.187
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.0001,
+              "rmse_ci95": [
+                -0.0,
+                0.0
+              ],
+              "mse_change_percent": 0.01,
+              "mse_change_percent_ci95": [
+                -0.02,
+                0.02
+              ],
+              "significant": false,
+              "share_first_better": 0.591
+            }
+          }
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": {
+            "persistence": {
+              "value": 9.8253,
+              "ci95": [
+                8.406,
+                11.053
+              ]
+            },
+            "gru": {
+              "value": 7.0968,
+              "ci95": [
+                6.279,
+                7.852
+              ]
+            },
+            "xgboost": {
+              "value": 7.1727,
+              "ci95": [
+                6.337,
+                7.924
+              ]
+            },
+            "A ewa": {
+              "value": 7.0627,
+              "ci95": [
+                6.259,
+                7.784
+              ]
+            },
+            "B boa": {
+              "value": 7.0335,
+              "ci95": [
+                6.208,
+                7.812
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 7.0601,
+              "ci95": [
+                6.242,
+                7.788
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 7.0968,
+              "ci95": [
+                6.279,
+                7.852
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 0.0759,
+              "rmse_ci95": [
+                -0.249,
+                0.329
+              ],
+              "mse_change_percent": 2.15,
+              "mse_change_percent_ci95": [
+                -6.67,
+                9.72
+              ],
+              "significant": false,
+              "share_first_better": 0.342
+            },
+            "A ewa minus gru": {
+              "rmse_value": -0.0341,
+              "rmse_ci95": [
+                -0.157,
+                0.059
+              ],
+              "mse_change_percent": -0.96,
+              "mse_change_percent_ci95": [
+                -4.31,
+                1.75
+              ],
+              "significant": false,
+              "share_first_better": 0.755
+            },
+            "B boa minus gru": {
+              "rmse_value": -0.0633,
+              "rmse_ci95": [
+                -0.16,
+                -0.002
+              ],
+              "mse_change_percent": -1.78,
+              "mse_change_percent_ci95": [
+                -4.55,
+                -0.05
+              ],
+              "significant": true,
+              "share_first_better": 0.982
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.0367,
+              "rmse_ci95": [
+                -0.157,
+                0.051
+              ],
+              "mse_change_percent": -1.03,
+              "mse_change_percent_ci95": [
+                -4.2,
+                1.47
+              ],
+              "significant": false,
+              "share_first_better": 0.778
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.0,
+              "rmse_ci95": [
+                -0.0,
+                0.0
+              ],
+              "mse_change_percent": 0.0,
+              "mse_change_percent_ci95": [
+                -0.0,
+                0.0
+              ],
+              "significant": false,
+              "share_first_better": 0.193
+            }
+          }
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": {
+            "persistence": {
+              "value": 15.9553,
+              "ci95": [
+                12.895,
+                18.319
+              ]
+            },
+            "gru": {
+              "value": 10.5678,
+              "ci95": [
+                9.319,
+                11.712
+              ]
+            },
+            "xgboost": {
+              "value": 11.6867,
+              "ci95": [
+                8.804,
+                13.939
+              ]
+            },
+            "A ewa": {
+              "value": 10.7592,
+              "ci95": [
+                8.995,
+                12.238
+              ]
+            },
+            "B boa": {
+              "value": 10.5123,
+              "ci95": [
+                8.804,
+                11.815
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 10.6863,
+              "ci95": [
+                8.874,
+                12.246
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 10.5678,
+              "ci95": [
+                9.319,
+                11.712
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 1.1189,
+              "rmse_ci95": [
+                -0.514,
+                2.227
+              ],
+              "mse_change_percent": 22.3,
+              "mse_change_percent_ci95": [
+                -10.74,
+                41.64
+              ],
+              "significant": false,
+              "share_first_better": 0.098
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.1914,
+              "rmse_ci95": [
+                -0.324,
+                0.526
+              ],
+              "mse_change_percent": 3.65,
+              "mse_change_percent_ci95": [
+                -6.83,
+                9.17
+              ],
+              "significant": false,
+              "share_first_better": 0.14
+            },
+            "B boa minus gru": {
+              "rmse_value": -0.0556,
+              "rmse_ci95": [
+                -0.514,
+                0.103
+              ],
+              "mse_change_percent": -1.05,
+              "mse_change_percent_ci95": [
+                -10.74,
+                1.77
+              ],
+              "significant": false,
+              "share_first_better": 0.62
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.1185,
+              "rmse_ci95": [
+                -0.445,
+                0.533
+              ],
+              "mse_change_percent": 2.25,
+              "mse_change_percent_ci95": [
+                -9.31,
+                9.31
+              ],
+              "significant": false,
+              "share_first_better": 0.265
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": -0.0,
+              "rmse_ci95": [
+                0.0,
+                0.0
+              ],
+              "mse_change_percent": -0.0,
+              "mse_change_percent_ci95": [
+                0.0,
+                0.0
+              ],
+              "significant": false,
+              "share_first_better": 0.0
+            }
+          }
+        },
+        "first 6 h after Dst falls to -50": {
+          "n_hours": 246,
+          "rmse": {
+            "persistence": {
+              "value": 10.0049,
+              "ci95": [
+                8.222,
+                11.989
+              ]
+            },
+            "gru": {
+              "value": 6.8789,
+              "ci95": [
+                5.647,
+                8.015
+              ]
+            },
+            "xgboost": {
+              "value": 6.8354,
+              "ci95": [
+                5.611,
+                8.147
+              ]
+            },
+            "A ewa": {
+              "value": 6.7948,
+              "ci95": [
+                5.595,
+                7.95
+              ]
+            },
+            "B boa": {
+              "value": 6.801,
+              "ci95": [
+                5.606,
+                7.949
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 6.7952,
+              "ci95": [
+                5.586,
+                7.96
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 6.8789,
+              "ci95": [
+                5.647,
+                8.015
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": -0.0435,
+              "rmse_ci95": [
+                -0.365,
+                0.291
+              ],
+              "mse_change_percent": -1.26,
+              "mse_change_percent_ci95": [
+                -10.67,
+                8.73
+              ],
+              "significant": false,
+              "share_first_better": 0.64
+            },
+            "A ewa minus gru": {
+              "rmse_value": -0.0841,
+              "rmse_ci95": [
+                -0.226,
+                0.028
+              ],
+              "mse_change_percent": -2.43,
+              "mse_change_percent_ci95": [
+                -6.4,
+                0.91
+              ],
+              "significant": false,
+              "share_first_better": 0.921
+            },
+            "B boa minus gru": {
+              "rmse_value": -0.0779,
+              "rmse_ci95": [
+                -0.174,
+                -0.001
+              ],
+              "mse_change_percent": -2.25,
+              "mse_change_percent_ci95": [
+                -5.21,
+                -0.03
+              ],
+              "significant": true,
+              "share_first_better": 0.977
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.0837,
+              "rmse_ci95": [
+                -0.223,
+                0.027
+              ],
+              "mse_change_percent": -2.42,
+              "mse_change_percent_ci95": [
+                -6.35,
+                0.84
+              ],
+              "significant": false,
+              "share_first_better": 0.923
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.0,
+              "rmse_ci95": [
+                -0.0,
+                0.0
+              ],
+              "mse_change_percent": 0.0,
+              "mse_change_percent_ci95": [
+                -0.0,
+                0.0
+              ],
+              "significant": false,
+              "share_first_better": 0.812
+            }
+          }
+        }
+      },
+      "skill_vs_persistence": {
+        "all": {
+          "gru": 0.3955,
+          "xgboost": 0.3788,
+          "A ewa": 0.3951,
+          "B boa": 0.3944,
+          "C ewa by quiet condition": 0.3951,
+          "C boa by quiet condition": 0.3955
+        },
+        "quiet (Dst > -50)": {
+          "gru": 0.3875,
+          "xgboost": 0.3703,
+          "A ewa": 0.3866,
+          "B boa": 0.3854,
+          "C ewa by quiet condition": 0.3866,
+          "C boa by quiet condition": 0.3875
+        },
+        "storm (Dst <= -50)": {
+          "gru": 0.4783,
+          "xgboost": 0.4671,
+          "A ewa": 0.4833,
+          "B boa": 0.4875,
+          "C ewa by quiet condition": 0.4837,
+          "C boa by quiet condition": 0.4783
+        },
+        "intense (Dst <= -100)": {
+          "gru": 0.5613,
+          "xgboost": 0.4635,
+          "A ewa": 0.5453,
+          "B boa": 0.5659,
+          "C ewa by quiet condition": 0.5514,
+          "C boa by quiet condition": 0.5613
+        },
+        "first 6 h after Dst falls to -50": {
+          "gru": 0.5273,
+          "xgboost": 0.5332,
+          "A ewa": 0.5388,
+          "B boa": 0.5379,
+          "C ewa by quiet condition": 0.5387,
+          "C boa by quiet condition": 0.5273
+        }
+      },
+      "promising_vs_gru": {
+        "A ewa": false,
+        "B boa": false,
+        "C ewa by quiet condition": false,
+        "C boa by quiet condition": false
+      }
+    },
+    "newest hour error (issue 30 copy)": {
+      "n_hours": 35063,
+      "n_hours_onset": 246,
+      "n_hours_causal_quiet": 24725,
+      "best_single_model_all_validation": "xgboost",
+      "eta_forget_chosen": {
+        "A ewa": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.03,
+            "forget": 0.05
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.1,
+            "forget": 0.05
+          }
+        },
+        "B boa": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.001,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.03,
+            "forget": 0.02
+          }
+        },
+        "C ewa by quiet condition": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.003,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.03,
+            "forget": 0.02
+          }
+        },
+        "C boa by quiet condition": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.003,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.003,
+            "forget": 0.005
+          }
+        }
+      },
+      "weights_out_of_fold": {
+        "A ewa": {
+          "persistence": {
+            "mean": 0.7431,
+            "p10": 0.0006,
+            "p90": 1.0
+          },
+          "gru": {
+            "mean": 0.1158,
+            "p10": 0.0,
+            "p90": 0.4364
+          },
+          "xgboost": {
+            "mean": 0.1411,
+            "p10": 0.0,
+            "p90": 0.561
+          }
+        },
+        "B boa": {
+          "persistence": {
+            "mean": 0.7815,
+            "p10": 0.4974,
+            "p90": 1.0
+          },
+          "gru": {
+            "mean": 0.099,
+            "p10": 0.0,
+            "p90": 0.2297
+          },
+          "xgboost": {
+            "mean": 0.1196,
+            "p10": 0.0,
+            "p90": 0.2747
+          }
+        },
+        "C ewa by quiet condition": {
+          "persistence": {
+            "mean": 0.7896,
+            "p10": 0.02,
+            "p90": 1.0
+          },
+          "gru": {
+            "mean": 0.0874,
+            "p10": 0.0,
+            "p90": 0.2777
+          },
+          "xgboost": {
+            "mean": 0.123,
+            "p10": 0.0,
+            "p90": 0.4817
+          }
+        },
+        "C boa by quiet condition": {
+          "persistence": {
+            "mean": 0.7468,
+            "p10": 0.1569,
+            "p90": 0.9681
+          },
+          "gru": {
+            "mean": 0.1159,
+            "p10": 0.0089,
+            "p90": 0.3344
+          },
+          "xgboost": {
+            "mean": 0.1372,
+            "p10": 0.0201,
+            "p90": 0.4073
+          }
+        }
+      },
+      "mse_change_percent_vs_gru_fixed_grid_all_validation": {
+        "A ewa": {
+          "eta=0.0003 forget=0.005": -8.14,
+          "eta=0.0003 forget=0.02": -7.47,
+          "eta=0.0003 forget=0.05": -7.3,
+          "eta=0.001 forget=0.005": -9.97,
+          "eta=0.001 forget=0.02": -8.23,
+          "eta=0.001 forget=0.05": -7.69,
+          "eta=0.003 forget=0.005": -11.6,
+          "eta=0.003 forget=0.02": -9.89,
+          "eta=0.003 forget=0.05": -8.64,
+          "eta=0.01 forget=0.005": -11.7,
+          "eta=0.01 forget=0.02": -11.94,
+          "eta=0.01 forget=0.05": -10.75,
+          "eta=0.03 forget=0.005": -11.58,
+          "eta=0.03 forget=0.02": -12.21,
+          "eta=0.03 forget=0.05": -12.41,
+          "eta=0.1 forget=0.005": -11.52,
+          "eta=0.1 forget=0.02": -12.02,
+          "eta=0.1 forget=0.05": -12.59
+        },
+        "B boa": {
+          "eta=0.0003 forget=0.005": -8.22,
+          "eta=0.0003 forget=0.02": -7.49,
+          "eta=0.0003 forget=0.05": -7.29,
+          "eta=0.001 forget=0.005": -9.93,
+          "eta=0.001 forget=0.02": -8.27,
+          "eta=0.001 forget=0.05": -7.69,
+          "eta=0.003 forget=0.005": -10.58,
+          "eta=0.003 forget=0.02": -9.73,
+          "eta=0.003 forget=0.05": -8.64,
+          "eta=0.01 forget=0.005": -10.68,
+          "eta=0.01 forget=0.02": -10.4,
+          "eta=0.01 forget=0.05": -9.99,
+          "eta=0.03 forget=0.005": -10.68,
+          "eta=0.03 forget=0.02": -10.68,
+          "eta=0.03 forget=0.05": -10.53,
+          "eta=0.1 forget=0.005": -0.0,
+          "eta=0.1 forget=0.02": -0.0,
+          "eta=0.1 forget=0.05": -1.38
+        },
+        "C ewa by quiet condition": {
+          "eta=0.0003 forget=0.005": -8.32,
+          "eta=0.0003 forget=0.02": -7.47,
+          "eta=0.0003 forget=0.05": -7.28,
+          "eta=0.001 forget=0.005": -10.66,
+          "eta=0.001 forget=0.02": -8.23,
+          "eta=0.001 forget=0.05": -7.65,
+          "eta=0.003 forget=0.005": -13.03,
+          "eta=0.003 forget=0.02": -10.0,
+          "eta=0.003 forget=0.05": -8.52,
+          "eta=0.01 forget=0.005": -13.05,
+          "eta=0.01 forget=0.02": -12.39,
+          "eta=0.01 forget=0.05": -10.54,
+          "eta=0.03 forget=0.005": -12.91,
+          "eta=0.03 forget=0.02": -12.68,
+          "eta=0.03 forget=0.05": -12.23,
+          "eta=0.1 forget=0.005": -12.85,
+          "eta=0.1 forget=0.02": -12.5,
+          "eta=0.1 forget=0.05": -12.45
+        },
+        "C boa by quiet condition": {
+          "eta=0.0003 forget=0.005": -8.38,
+          "eta=0.0003 forget=0.02": -7.48,
+          "eta=0.0003 forget=0.05": -7.28,
+          "eta=0.001 forget=0.005": -10.53,
+          "eta=0.001 forget=0.02": -8.26,
+          "eta=0.001 forget=0.05": -7.65,
+          "eta=0.003 forget=0.005": -12.91,
+          "eta=0.003 forget=0.02": -9.99,
+          "eta=0.003 forget=0.05": -8.53,
+          "eta=0.01 forget=0.005": -12.62,
+          "eta=0.01 forget=0.02": -10.38,
+          "eta=0.01 forget=0.05": -9.96,
+          "eta=0.03 forget=0.005": -10.68,
+          "eta=0.03 forget=0.02": -12.27,
+          "eta=0.03 forget=0.05": -12.33,
+          "eta=0.1 forget=0.005": -11.92,
+          "eta=0.1 forget=0.02": -11.92,
+          "eta=0.1 forget=0.05": -12.02
+        }
+      },
+      "scores": {
+        "all": {
+          "n_hours": 35063,
+          "rmse": {
+            "persistence": {
+              "value": 6.002,
+              "ci95": [
+                5.896,
+                6.105
+              ]
+            },
+            "gru": {
+              "value": 6.3508,
+              "ci95": [
+                6.276,
+                6.42
+              ]
+            },
+            "xgboost": {
+              "value": 6.2823,
+              "ci95": [
+                6.21,
+                6.351
+              ]
+            },
+            "A ewa": {
+              "value": 5.9438,
+              "ci95": [
+                5.862,
+                6.022
+              ]
+            },
+            "B boa": {
+              "value": 6.0542,
+              "ci95": [
+                5.954,
+                6.153
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 5.9361,
+              "ci95": [
+                5.854,
+                6.016
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 5.9268,
+              "ci95": [
+                5.848,
+                6.002
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": -0.0685,
+              "rmse_ci95": [
+                -0.083,
+                -0.056
+              ],
+              "mse_change_percent": -2.15,
+              "mse_change_percent_ci95": [
+                -2.58,
+                -1.74
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "A ewa minus gru": {
+              "rmse_value": -0.407,
+              "rmse_ci95": [
+                -0.447,
+                -0.367
+              ],
+              "mse_change_percent": -12.41,
+              "mse_change_percent_ci95": [
+                -13.6,
+                -11.23
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "B boa minus gru": {
+              "rmse_value": -0.2966,
+              "rmse_ci95": [
+                -0.353,
+                -0.232
+              ],
+              "mse_change_percent": -9.12,
+              "mse_change_percent_ci95": [
+                -10.82,
+                -7.13
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.4147,
+              "rmse_ci95": [
+                -0.454,
+                -0.375
+              ],
+              "mse_change_percent": -12.63,
+              "mse_change_percent_ci95": [
+                -13.79,
+                -11.45
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": -0.4241,
+              "rmse_ci95": [
+                -0.458,
+                -0.391
+              ],
+              "mse_change_percent": -12.91,
+              "mse_change_percent_ci95": [
+                -13.89,
+                -11.92
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            }
+          }
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34701,
+          "rmse": {
+            "persistence": {
+              "value": 5.9387,
+              "ci95": [
+                5.85,
+                6.023
+              ]
+            },
+            "gru": {
+              "value": 6.3334,
+              "ci95": [
+                6.26,
+                6.404
+              ]
+            },
+            "xgboost": {
+              "value": 6.2624,
+              "ci95": [
+                6.19,
+                6.331
+              ]
+            },
+            "A ewa": {
+              "value": 5.9159,
+              "ci95": [
+                5.84,
+                5.985
+              ]
+            },
+            "B boa": {
+              "value": 5.9952,
+              "ci95": [
+                5.913,
+                6.072
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 5.9094,
+              "ci95": [
+                5.831,
+                5.98
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 5.9011,
+              "ci95": [
+                5.826,
+                5.971
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": -0.071,
+              "rmse_ci95": [
+                -0.084,
+                -0.059
+              ],
+              "mse_change_percent": -2.23,
+              "mse_change_percent_ci95": [
+                -2.64,
+                -1.84
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "A ewa minus gru": {
+              "rmse_value": -0.4175,
+              "rmse_ci95": [
+                -0.456,
+                -0.379
+              ],
+              "mse_change_percent": -12.75,
+              "mse_change_percent_ci95": [
+                -13.89,
+                -11.65
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "B boa minus gru": {
+              "rmse_value": -0.3382,
+              "rmse_ci95": [
+                -0.383,
+                -0.293
+              ],
+              "mse_change_percent": -10.39,
+              "mse_change_percent_ci95": [
+                -11.72,
+                -9.07
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.424,
+              "rmse_ci95": [
+                -0.462,
+                -0.385
+              ],
+              "mse_change_percent": -12.94,
+              "mse_change_percent_ci95": [
+                -14.04,
+                -11.82
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": -0.4323,
+              "rmse_ci95": [
+                -0.464,
+                -0.401
+              ],
+              "mse_change_percent": -13.18,
+              "mse_change_percent_ci95": [
+                -14.11,
+                -12.28
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            }
+          }
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": {
+            "persistence": {
+              "value": 10.4153,
+              "ci95": [
+                8.911,
+                11.516
+              ]
+            },
+            "gru": {
+              "value": 7.8455,
+              "ci95": [
+                6.958,
+                8.586
+              ]
+            },
+            "xgboost": {
+              "value": 7.9603,
+              "ci95": [
+                6.935,
+                8.724
+              ]
+            },
+            "A ewa": {
+              "value": 8.1933,
+              "ci95": [
+                7.233,
+                8.952
+              ]
+            },
+            "B boa": {
+              "value": 10.2393,
+              "ci95": [
+                8.58,
+                11.43
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 8.0939,
+              "ci95": [
+                7.112,
+                8.872
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 8.0142,
+              "ci95": [
+                7.083,
+                8.761
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 0.1147,
+              "rmse_ci95": [
+                -0.317,
+                0.404
+              ],
+              "mse_change_percent": 2.95,
+              "mse_change_percent_ci95": [
+                -7.86,
+                10.44
+              ],
+              "significant": false,
+              "share_first_better": 0.287
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.3478,
+              "rmse_ci95": [
+                -0.049,
+                0.779
+              ],
+              "mse_change_percent": 9.06,
+              "mse_change_percent_ci95": [
+                -1.24,
+                21.68
+              ],
+              "significant": false,
+              "share_first_better": 0.041
+            },
+            "B boa minus gru": {
+              "rmse_value": 2.3938,
+              "rmse_ci95": [
+                1.353,
+                3.171
+              ],
+              "mse_change_percent": 70.33,
+              "mse_change_percent_ci95": [
+                38.64,
+                94.55
+              ],
+              "significant": true,
+              "share_first_better": 0.0
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.2484,
+              "rmse_ci95": [
+                -0.132,
+                0.622
+              ],
+              "mse_change_percent": 6.43,
+              "mse_change_percent_ci95": [
+                -3.37,
+                17.14
+              ],
+              "significant": false,
+              "share_first_better": 0.096
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.1686,
+              "rmse_ci95": [
+                -0.053,
+                0.443
+              ],
+              "mse_change_percent": 4.34,
+              "mse_change_percent_ci95": [
+                -1.4,
+                11.83
+              ],
+              "significant": false,
+              "share_first_better": 0.082
+            }
+          }
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": {
+            "persistence": {
+              "value": 15.7988,
+              "ci95": [
+                11.18,
+                18.334
+              ]
+            },
+            "gru": {
+              "value": 10.5083,
+              "ci95": [
+                8.911,
+                11.923
+              ]
+            },
+            "xgboost": {
+              "value": 11.5915,
+              "ci95": [
+                7.436,
+                14.344
+              ]
+            },
+            "A ewa": {
+              "value": 10.9842,
+              "ci95": [
+                7.436,
+                13.452
+              ]
+            },
+            "B boa": {
+              "value": 15.7988,
+              "ci95": [
+                11.18,
+                18.334
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 10.8628,
+              "ci95": [
+                7.436,
+                13.43
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 11.1332,
+              "ci95": [
+                8.911,
+                13.777
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 1.0833,
+              "rmse_ci95": [
+                -1.475,
+                2.421
+              ],
+              "mse_change_percent": 21.68,
+              "mse_change_percent_ci95": [
+                -30.37,
+                44.74
+              ],
+              "significant": false,
+              "share_first_better": 0.112
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.4759,
+              "rmse_ci95": [
+                -1.475,
+                1.529
+              ],
+              "mse_change_percent": 9.26,
+              "mse_change_percent_ci95": [
+                -30.37,
+                27.3
+              ],
+              "significant": false,
+              "share_first_better": 0.218
+            },
+            "B boa minus gru": {
+              "rmse_value": 5.2905,
+              "rmse_ci95": [
+                2.269,
+                6.729
+              ],
+              "mse_change_percent": 126.04,
+              "mse_change_percent_ci95": [
+                57.4,
+                163.69
+              ],
+              "significant": true,
+              "share_first_better": 0.004
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.3545,
+              "rmse_ci95": [
+                -1.475,
+                1.507
+              ],
+              "mse_change_percent": 6.86,
+              "mse_change_percent_ci95": [
+                -30.37,
+                26.88
+              ],
+              "significant": false,
+              "share_first_better": 0.266
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.6249,
+              "rmse_ci95": [
+                -0.096,
+                1.854
+              ],
+              "mse_change_percent": 12.25,
+              "mse_change_percent_ci95": [
+                -1.98,
+                33.52
+              ],
+              "significant": false,
+              "share_first_better": 0.269
+            }
+          }
+        },
+        "first 6 h after Dst falls to -50": {
+          "n_hours": 246,
+          "rmse": {
+            "persistence": {
+              "value": 10.6023,
+              "ci95": [
+                9.167,
+                12.193
+              ]
+            },
+            "gru": {
+              "value": 8.133,
+              "ci95": [
+                7.083,
+                9.189
+              ]
+            },
+            "xgboost": {
+              "value": 8.0898,
+              "ci95": [
+                6.952,
+                9.252
+              ]
+            },
+            "A ewa": {
+              "value": 8.6454,
+              "ci95": [
+                7.527,
+                9.712
+              ]
+            },
+            "B boa": {
+              "value": 10.2867,
+              "ci95": [
+                8.757,
+                11.965
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 8.6799,
+              "ci95": [
+                7.519,
+                9.84
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 8.5029,
+              "ci95": [
+                7.445,
+                9.601
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": -0.0432,
+              "rmse_ci95": [
+                -0.435,
+                0.279
+              ],
+              "mse_change_percent": -1.06,
+              "mse_change_percent_ci95": [
+                -10.38,
+                7.14
+              ],
+              "significant": false,
+              "share_first_better": 0.608
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.5124,
+              "rmse_ci95": [
+                0.003,
+                1.082
+              ],
+              "mse_change_percent": 13.0,
+              "mse_change_percent_ci95": [
+                0.07,
+                30.08
+              ],
+              "significant": true,
+              "share_first_better": 0.024
+            },
+            "B boa minus gru": {
+              "rmse_value": 2.1536,
+              "rmse_ci95": [
+                1.23,
+                3.18
+              ],
+              "mse_change_percent": 59.97,
+              "mse_change_percent_ci95": [
+                32.45,
+                92.41
+              ],
+              "significant": true,
+              "share_first_better": 0.0
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.5469,
+              "rmse_ci95": [
+                0.012,
+                1.1
+              ],
+              "mse_change_percent": 13.9,
+              "mse_change_percent_ci95": [
+                0.29,
+                30.47
+              ],
+              "significant": true,
+              "share_first_better": 0.024
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.3699,
+              "rmse_ci95": [
+                0.069,
+                0.762
+              ],
+              "mse_change_percent": 9.3,
+              "mse_change_percent_ci95": [
+                1.61,
+                20.45
+              ],
+              "significant": true,
+              "share_first_better": 0.009
+            }
+          }
+        }
+      },
+      "skill_vs_persistence": {
+        "all": {
+          "gru": -0.1196,
+          "xgboost": -0.0956,
+          "A ewa": 0.0193,
+          "B boa": -0.0175,
+          "C ewa by quiet condition": 0.0218,
+          "C boa by quiet condition": 0.0249
+        },
+        "quiet (Dst > -50)": {
+          "gru": -0.1373,
+          "xgboost": -0.112,
+          "A ewa": 0.0077,
+          "B boa": -0.0191,
+          "C ewa by quiet condition": 0.0098,
+          "C boa by quiet condition": 0.0126
+        },
+        "storm (Dst <= -50)": {
+          "gru": 0.4326,
+          "xgboost": 0.4159,
+          "A ewa": 0.3812,
+          "B boa": 0.0335,
+          "C ewa by quiet condition": 0.3961,
+          "C boa by quiet condition": 0.4079
+        },
+        "intense (Dst <= -100)": {
+          "gru": 0.5576,
+          "xgboost": 0.4617,
+          "A ewa": 0.5166,
+          "B boa": 0.0,
+          "C ewa by quiet condition": 0.5272,
+          "C boa by quiet condition": 0.5034
+        },
+        "first 6 h after Dst falls to -50": {
+          "gru": 0.4116,
+          "xgboost": 0.4178,
+          "A ewa": 0.3351,
+          "B boa": 0.0586,
+          "C ewa by quiet condition": 0.3298,
+          "C boa by quiet condition": 0.3568
+        }
+      },
+      "promising_vs_gru": {
+        "A ewa": true,
+        "B boa": true,
+        "C ewa by quiet condition": true,
+        "C boa by quiet condition": true
+      }
+    },
+    "weekly baseline offset (issue 23 copy)": {
+      "n_hours": 35063,
+      "n_hours_onset": 414,
+      "n_hours_causal_quiet": 22061,
+      "best_single_model_all_validation": "gru",
+      "eta_forget_chosen": {
+        "A ewa": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.003,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.01,
+            "forget": 0.02
+          }
+        },
+        "B boa": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.01,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.01,
+            "forget": 0.02
+          }
+        },
+        "C ewa by quiet condition": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.003,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.01,
+            "forget": 0.02
+          }
+        },
+        "C boa by quiet condition": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.01,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.01,
+            "forget": 0.02
+          }
+        }
+      },
+      "weights_out_of_fold": {
+        "A ewa": {
+          "persistence": {
+            "mean": 0.1237,
+            "p10": 0.0127,
+            "p90": 0.2545
+          },
+          "gru": {
+            "mean": 0.4678,
+            "p10": 0.3758,
+            "p90": 0.559
+          },
+          "xgboost": {
+            "mean": 0.4085,
+            "p10": 0.3224,
+            "p90": 0.4877
+          }
+        },
+        "B boa": {
+          "persistence": {
+            "mean": 0.1501,
+            "p10": 0.0009,
+            "p90": 0.3493
+          },
+          "gru": {
+            "mean": 0.4682,
+            "p10": 0.3225,
+            "p90": 0.6231
+          },
+          "xgboost": {
+            "mean": 0.3817,
+            "p10": 0.2586,
+            "p90": 0.5088
+          }
+        },
+        "C ewa by quiet condition": {
+          "persistence": {
+            "mean": 0.1435,
+            "p10": 0.0058,
+            "p90": 0.2755
+          },
+          "gru": {
+            "mean": 0.4583,
+            "p10": 0.3651,
+            "p90": 0.567
+          },
+          "xgboost": {
+            "mean": 0.3982,
+            "p10": 0.321,
+            "p90": 0.4925
+          }
+        },
+        "C boa by quiet condition": {
+          "persistence": {
+            "mean": 0.1682,
+            "p10": 0.0001,
+            "p90": 0.361
+          },
+          "gru": {
+            "mean": 0.4634,
+            "p10": 0.319,
+            "p90": 0.639
+          },
+          "xgboost": {
+            "mean": 0.3684,
+            "p10": 0.255,
+            "p90": 0.4965
+          }
+        }
+      },
+      "mse_change_percent_vs_gru_fixed_grid_all_validation": {
+        "A ewa": {
+          "eta=0.0003 forget=0.005": 0.97,
+          "eta=0.0003 forget=0.02": 1.84,
+          "eta=0.0003 forget=0.05": 2.06,
+          "eta=0.001 forget=0.005": -0.3,
+          "eta=0.001 forget=0.02": 1.05,
+          "eta=0.001 forget=0.05": 1.54,
+          "eta=0.003 forget=0.005": -0.72,
+          "eta=0.003 forget=0.02": 0.09,
+          "eta=0.003 forget=0.05": 0.82,
+          "eta=0.01 forget=0.005": -0.29,
+          "eta=0.01 forget=0.02": -0.41,
+          "eta=0.01 forget=0.05": 0.22,
+          "eta=0.03 forget=0.005": -0.08,
+          "eta=0.03 forget=0.02": 0.12,
+          "eta=0.03 forget=0.05": 0.66,
+          "eta=0.1 forget=0.005": 0.01,
+          "eta=0.1 forget=0.02": 1.07,
+          "eta=0.1 forget=0.05": 2.13
+        },
+        "B boa": {
+          "eta=0.0003 forget=0.005": 1.45,
+          "eta=0.0003 forget=0.02": 2.01,
+          "eta=0.0003 forget=0.05": 2.16,
+          "eta=0.001 forget=0.005": 0.46,
+          "eta=0.001 forget=0.02": 1.41,
+          "eta=0.001 forget=0.05": 1.74,
+          "eta=0.003 forget=0.005": -0.42,
+          "eta=0.003 forget=0.02": 0.59,
+          "eta=0.003 forget=0.05": 1.08,
+          "eta=0.01 forget=0.005": -0.75,
+          "eta=0.01 forget=0.02": -0.24,
+          "eta=0.01 forget=0.05": 0.19,
+          "eta=0.03 forget=0.005": 1.17,
+          "eta=0.03 forget=0.02": 0.07,
+          "eta=0.03 forget=0.05": -0.25,
+          "eta=0.1 forget=0.005": -0.01,
+          "eta=0.1 forget=0.02": 0.21,
+          "eta=0.1 forget=0.05": 1.62
+        },
+        "C ewa by quiet condition": {
+          "eta=0.0003 forget=0.005": 0.61,
+          "eta=0.0003 forget=0.02": 1.75,
+          "eta=0.0003 forget=0.05": 2.05,
+          "eta=0.001 forget=0.005": -0.6,
+          "eta=0.001 forget=0.02": 0.84,
+          "eta=0.001 forget=0.05": 1.52,
+          "eta=0.003 forget=0.005": -0.79,
+          "eta=0.003 forget=0.02": -0.15,
+          "eta=0.003 forget=0.05": 0.79,
+          "eta=0.01 forget=0.005": -0.42,
+          "eta=0.01 forget=0.02": -0.44,
+          "eta=0.01 forget=0.05": 0.33,
+          "eta=0.03 forget=0.005": -0.17,
+          "eta=0.03 forget=0.02": 0.15,
+          "eta=0.03 forget=0.05": 0.91,
+          "eta=0.1 forget=0.005": 0.03,
+          "eta=0.1 forget=0.02": 0.92,
+          "eta=0.1 forget=0.05": 2.34
+        },
+        "C boa by quiet condition": {
+          "eta=0.0003 forget=0.005": 1.24,
+          "eta=0.0003 forget=0.02": 1.96,
+          "eta=0.0003 forget=0.05": 2.16,
+          "eta=0.001 forget=0.005": 0.18,
+          "eta=0.001 forget=0.02": 1.31,
+          "eta=0.001 forget=0.05": 1.76,
+          "eta=0.003 forget=0.005": -0.66,
+          "eta=0.003 forget=0.02": 0.43,
+          "eta=0.003 forget=0.05": 1.14,
+          "eta=0.01 forget=0.005": -0.79,
+          "eta=0.01 forget=0.02": -0.46,
+          "eta=0.01 forget=0.05": 0.25,
+          "eta=0.03 forget=0.005": -0.19,
+          "eta=0.03 forget=0.02": -0.41,
+          "eta=0.03 forget=0.05": 2.28,
+          "eta=0.1 forget=0.005": -0.01,
+          "eta=0.1 forget=0.02": 4.75,
+          "eta=0.1 forget=0.05": 0.58
+        }
+      },
+      "scores": {
+        "all": {
+          "n_hours": 35063,
+          "rmse": {
+            "persistence": {
+              "value": 3.537,
+              "ci95": [
+                3.388,
+                3.706
+              ]
+            },
+            "gru": {
+              "value": 2.9505,
+              "ci95": [
+                2.845,
+                3.061
+              ]
+            },
+            "xgboost": {
+              "value": 2.9959,
+              "ci95": [
+                2.888,
+                3.109
+              ]
+            },
+            "A ewa": {
+              "value": 2.9469,
+              "ci95": [
+                2.84,
+                3.061
+              ]
+            },
+            "B boa": {
+              "value": 2.9489,
+              "ci95": [
+                2.843,
+                3.062
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 2.9458,
+              "ci95": [
+                2.837,
+                3.061
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 2.9461,
+              "ci95": [
+                2.839,
+                3.059
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 0.0453,
+              "rmse_ci95": [
+                0.032,
+                0.058
+              ],
+              "mse_change_percent": 3.1,
+              "mse_change_percent_ci95": [
+                2.19,
+                3.97
+              ],
+              "significant": true,
+              "share_first_better": 0.0
+            },
+            "A ewa minus gru": {
+              "rmse_value": -0.0037,
+              "rmse_ci95": [
+                -0.014,
+                0.006
+              ],
+              "mse_change_percent": -0.25,
+              "mse_change_percent_ci95": [
+                -0.94,
+                0.43
+              ],
+              "significant": false,
+              "share_first_better": 0.781
+            },
+            "B boa minus gru": {
+              "rmse_value": -0.0017,
+              "rmse_ci95": [
+                -0.012,
+                0.009
+              ],
+              "mse_change_percent": -0.11,
+              "mse_change_percent_ci95": [
+                -0.85,
+                0.6
+              ],
+              "significant": false,
+              "share_first_better": 0.649
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.0047,
+              "rmse_ci95": [
+                -0.015,
+                0.006
+              ],
+              "mse_change_percent": -0.32,
+              "mse_change_percent_ci95": [
+                -1.03,
+                0.42
+              ],
+              "significant": false,
+              "share_first_better": 0.823
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": -0.0044,
+              "rmse_ci95": [
+                -0.015,
+                0.006
+              ],
+              "mse_change_percent": -0.3,
+              "mse_change_percent_ci95": [
+                -1.0,
+                0.4
+              ],
+              "significant": false,
+              "share_first_better": 0.831
+            }
+          }
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34144,
+          "rmse": {
+            "persistence": {
+              "value": 3.3541,
+              "ci95": [
+                3.243,
+                3.47
+              ]
+            },
+            "gru": {
+              "value": 2.8373,
+              "ci95": [
+                2.754,
+                2.92
+              ]
+            },
+            "xgboost": {
+              "value": 2.8737,
+              "ci95": [
+                2.787,
+                2.96
+              ]
+            },
+            "A ewa": {
+              "value": 2.8301,
+              "ci95": [
+                2.745,
+                2.915
+              ]
+            },
+            "B boa": {
+              "value": 2.8319,
+              "ci95": [
+                2.746,
+                2.918
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 2.8293,
+              "ci95": [
+                2.742,
+                2.917
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 2.829,
+              "ci95": [
+                2.743,
+                2.916
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 0.0364,
+              "rmse_ci95": [
+                0.025,
+                0.047
+              ],
+              "mse_change_percent": 2.58,
+              "mse_change_percent_ci95": [
+                1.78,
+                3.34
+              ],
+              "significant": true,
+              "share_first_better": 0.0
+            },
+            "A ewa minus gru": {
+              "rmse_value": -0.0072,
+              "rmse_ci95": [
+                -0.017,
+                0.002
+              ],
+              "mse_change_percent": -0.51,
+              "mse_change_percent_ci95": [
+                -1.18,
+                0.12
+              ],
+              "significant": false,
+              "share_first_better": 0.945
+            },
+            "B boa minus gru": {
+              "rmse_value": -0.0054,
+              "rmse_ci95": [
+                -0.015,
+                0.003
+              ],
+              "mse_change_percent": -0.38,
+              "mse_change_percent_ci95": [
+                -1.03,
+                0.24
+              ],
+              "significant": false,
+              "share_first_better": 0.894
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.008,
+              "rmse_ci95": [
+                -0.018,
+                0.002
+              ],
+              "mse_change_percent": -0.56,
+              "mse_change_percent_ci95": [
+                -1.27,
+                0.18
+              ],
+              "significant": false,
+              "share_first_better": 0.937
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": -0.0083,
+              "rmse_ci95": [
+                -0.017,
+                -0.0
+              ],
+              "mse_change_percent": -0.58,
+              "mse_change_percent_ci95": [
+                -1.21,
+                -0.01
+              ],
+              "significant": false,
+              "share_first_better": 0.977
+            }
+          }
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 919,
+          "rmse": {
+            "persistence": {
+              "value": 7.7035,
+              "ci95": [
+                6.744,
+                8.654
+              ]
+            },
+            "gru": {
+              "value": 5.7492,
+              "ci95": [
+                5.222,
+                6.242
+              ]
+            },
+            "xgboost": {
+              "value": 5.9678,
+              "ci95": [
+                5.446,
+                6.448
+              ]
+            },
+            "A ewa": {
+              "value": 5.8102,
+              "ci95": [
+                5.28,
+                6.29
+              ]
+            },
+            "B boa": {
+              "value": 5.8159,
+              "ci95": [
+                5.292,
+                6.294
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 5.8036,
+              "ci95": [
+                5.277,
+                6.281
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 5.814,
+              "ci95": [
+                5.292,
+                6.302
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 0.2185,
+              "rmse_ci95": [
+                0.06,
+                0.36
+              ],
+              "mse_change_percent": 7.75,
+              "mse_change_percent_ci95": [
+                2.11,
+                13.27
+              ],
+              "significant": true,
+              "share_first_better": 0.005
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.061,
+              "rmse_ci95": [
+                -0.023,
+                0.157
+              ],
+              "mse_change_percent": 2.13,
+              "mse_change_percent_ci95": [
+                -0.79,
+                5.63
+              ],
+              "significant": false,
+              "share_first_better": 0.08
+            },
+            "B boa minus gru": {
+              "rmse_value": 0.0667,
+              "rmse_ci95": [
+                -0.025,
+                0.167
+              ],
+              "mse_change_percent": 2.33,
+              "mse_change_percent_ci95": [
+                -0.84,
+                5.98
+              ],
+              "significant": false,
+              "share_first_better": 0.079
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.0544,
+              "rmse_ci95": [
+                -0.022,
+                0.141
+              ],
+              "mse_change_percent": 1.9,
+              "mse_change_percent_ci95": [
+                -0.71,
+                5.06
+              ],
+              "significant": false,
+              "share_first_better": 0.081
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.0648,
+              "rmse_ci95": [
+                -0.02,
+                0.173
+              ],
+              "mse_change_percent": 2.27,
+              "mse_change_percent_ci95": [
+                -0.69,
+                6.19
+              ],
+              "significant": false,
+              "share_first_better": 0.079
+            }
+          }
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 39,
+          "rmse": {
+            "persistence": {
+              "value": 16.0895,
+              "ci95": [
+                10.863,
+                18.382
+              ]
+            },
+            "gru": {
+              "value": 10.6548,
+              "ci95": [
+                8.439,
+                13.177
+              ]
+            },
+            "xgboost": {
+              "value": 11.757,
+              "ci95": [
+                6.74,
+                13.977
+              ]
+            },
+            "A ewa": {
+              "value": 10.8178,
+              "ci95": [
+                7.473,
+                13.363
+              ]
+            },
+            "B boa": {
+              "value": 10.7181,
+              "ci95": [
+                7.334,
+                13.379
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 10.8285,
+              "ci95": [
+                7.489,
+                13.389
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 10.7358,
+              "ci95": [
+                7.506,
+                13.407
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 1.1022,
+              "rmse_ci95": [
+                -2.075,
+                2.007
+              ],
+              "mse_change_percent": 21.76,
+              "mse_change_percent_ci95": [
+                -43.14,
+                52.77
+              ],
+              "significant": false,
+              "share_first_better": 0.037
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.1631,
+              "rmse_ci95": [
+                -1.098,
+                0.464
+              ],
+              "mse_change_percent": 3.08,
+              "mse_change_percent_ci95": [
+                -26.86,
+                11.2
+              ],
+              "significant": false,
+              "share_first_better": 0.152
+            },
+            "B boa minus gru": {
+              "rmse_value": 0.0634,
+              "rmse_ci95": [
+                -1.183,
+                0.207
+              ],
+              "mse_change_percent": 1.19,
+              "mse_change_percent_ci95": [
+                -28.16,
+                4.03
+              ],
+              "significant": false,
+              "share_first_better": 0.361
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.1738,
+              "rmse_ci95": [
+                -0.87,
+                0.482
+              ],
+              "mse_change_percent": 3.29,
+              "mse_change_percent_ci95": [
+                -22.27,
+                11.65
+              ],
+              "significant": false,
+              "share_first_better": 0.11
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.0811,
+              "rmse_ci95": [
+                -0.771,
+                0.229
+              ],
+              "mse_change_percent": 1.53,
+              "mse_change_percent_ci95": [
+                -18.68,
+                3.51
+              ],
+              "significant": false,
+              "share_first_better": 0.191
+            }
+          }
+        },
+        "first 6 h after Dst falls to -50": {
+          "n_hours": 414,
+          "rmse": {
+            "persistence": {
+              "value": 8.9728,
+              "ci95": [
+                7.413,
+                10.519
+              ]
+            },
+            "gru": {
+              "value": 6.0428,
+              "ci95": [
+                5.103,
+                6.975
+              ]
+            },
+            "xgboost": {
+              "value": 6.2304,
+              "ci95": [
+                5.255,
+                7.203
+              ]
+            },
+            "A ewa": {
+              "value": 6.1333,
+              "ci95": [
+                5.196,
+                7.054
+              ]
+            },
+            "B boa": {
+              "value": 6.1381,
+              "ci95": [
+                5.215,
+                7.048
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 6.1107,
+              "ci95": [
+                5.184,
+                7.025
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 6.1488,
+              "ci95": [
+                5.217,
+                7.066
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 0.1876,
+              "rmse_ci95": [
+                -0.075,
+                0.458
+              ],
+              "mse_change_percent": 6.3,
+              "mse_change_percent_ci95": [
+                -2.42,
+                15.97
+              ],
+              "significant": false,
+              "share_first_better": 0.088
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.0904,
+              "rmse_ci95": [
+                -0.067,
+                0.256
+              ],
+              "mse_change_percent": 3.02,
+              "mse_change_percent_ci95": [
+                -1.99,
+                9.14
+              ],
+              "significant": false,
+              "share_first_better": 0.131
+            },
+            "B boa minus gru": {
+              "rmse_value": 0.0952,
+              "rmse_ci95": [
+                -0.089,
+                0.308
+              ],
+              "mse_change_percent": 3.18,
+              "mse_change_percent_ci95": [
+                -2.72,
+                11.31
+              ],
+              "significant": false,
+              "share_first_better": 0.174
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.0679,
+              "rmse_ci95": [
+                -0.079,
+                0.211
+              ],
+              "mse_change_percent": 2.26,
+              "mse_change_percent_ci95": [
+                -2.38,
+                7.64
+              ],
+              "significant": false,
+              "share_first_better": 0.179
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.106,
+              "rmse_ci95": [
+                -0.072,
+                0.339
+              ],
+              "mse_change_percent": 3.54,
+              "mse_change_percent_ci95": [
+                -2.37,
+                12.33
+              ],
+              "significant": false,
+              "share_first_better": 0.153
+            }
+          }
+        }
+      },
+      "skill_vs_persistence": {
+        "all": {
+          "gru": 0.3041,
+          "xgboost": 0.2826,
+          "A ewa": 0.3059,
+          "B boa": 0.3049,
+          "C ewa by quiet condition": 0.3063,
+          "C boa by quiet condition": 0.3062
+        },
+        "quiet (Dst > -50)": {
+          "gru": 0.2844,
+          "xgboost": 0.2659,
+          "A ewa": 0.2881,
+          "B boa": 0.2871,
+          "C ewa by quiet condition": 0.2884,
+          "C boa by quiet condition": 0.2886
+        },
+        "storm (Dst <= -50)": {
+          "gru": 0.443,
+          "xgboost": 0.3999,
+          "A ewa": 0.4311,
+          "B boa": 0.43,
+          "C ewa by quiet condition": 0.4324,
+          "C boa by quiet condition": 0.4304
+        },
+        "intense (Dst <= -100)": {
+          "gru": 0.5615,
+          "xgboost": 0.466,
+          "A ewa": 0.5479,
+          "B boa": 0.5562,
+          "C ewa by quiet condition": 0.547,
+          "C boa by quiet condition": 0.5548
+        },
+        "first 6 h after Dst falls to -50": {
+          "gru": 0.5465,
+          "xgboost": 0.5179,
+          "A ewa": 0.5328,
+          "B boa": 0.532,
+          "C ewa by quiet condition": 0.5362,
+          "C boa by quiet condition": 0.5304
+        }
+      },
+      "promising_vs_gru": {
+        "A ewa": false,
+        "B boa": false,
+        "C ewa by quiet condition": false,
+        "C boa by quiet condition": false
+      }
+    },
+    "offset plus newest hour error": {
+      "n_hours": 35063,
+      "n_hours_onset": 414,
+      "n_hours_causal_quiet": 20534,
+      "best_single_model_all_validation": "xgboost",
+      "eta_forget_chosen": {
+        "A ewa": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.03,
+            "forget": 0.05
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.03,
+            "forget": 0.05
+          }
+        },
+        "B boa": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.003,
+            "forget": 0.02
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.003,
+            "forget": 0.005
+          }
+        },
+        "C ewa by quiet condition": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.03,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.01,
+            "forget": 0.005
+          }
+        },
+        "C boa by quiet condition": {
+          "fit 2017-2018, score 2019-2020": {
+            "eta": 0.01,
+            "forget": 0.005
+          },
+          "fit 2019-2020, score 2017-2018": {
+            "eta": 0.01,
+            "forget": 0.005
+          }
+        }
+      },
+      "weights_out_of_fold": {
+        "A ewa": {
+          "persistence": {
+            "mean": 0.519,
+            "p10": 0.0032,
+            "p90": 0.9928
+          },
+          "gru": {
+            "mean": 0.1824,
+            "p10": 0.0014,
+            "p90": 0.5175
+          },
+          "xgboost": {
+            "mean": 0.2986,
+            "p10": 0.0039,
+            "p90": 0.7407
+          }
+        },
+        "B boa": {
+          "persistence": {
+            "mean": 0.4555,
+            "p10": 0.1605,
+            "p90": 0.7875
+          },
+          "gru": {
+            "mean": 0.2131,
+            "p10": 0.0566,
+            "p90": 0.3482
+          },
+          "xgboost": {
+            "mean": 0.3313,
+            "p10": 0.1304,
+            "p90": 0.5469
+          }
+        },
+        "C ewa by quiet condition": {
+          "persistence": {
+            "mean": 0.5949,
+            "p10": 0.0,
+            "p90": 1.0
+          },
+          "gru": {
+            "mean": 0.0571,
+            "p10": 0.0,
+            "p90": 0.1651
+          },
+          "xgboost": {
+            "mean": 0.3479,
+            "p10": 0.0,
+            "p90": 0.9992
+          }
+        },
+        "C boa by quiet condition": {
+          "persistence": {
+            "mean": 0.5798,
+            "p10": 0.0,
+            "p90": 1.0
+          },
+          "gru": {
+            "mean": 0.028,
+            "p10": 0.0,
+            "p90": 0.0779
+          },
+          "xgboost": {
+            "mean": 0.3922,
+            "p10": 0.0,
+            "p90": 0.9987
+          }
+        }
+      },
+      "mse_change_percent_vs_gru_fixed_grid_all_validation": {
+        "A ewa": {
+          "eta=0.0003 forget=0.005": -6.1,
+          "eta=0.0003 forget=0.02": -5.89,
+          "eta=0.0003 forget=0.05": -5.79,
+          "eta=0.001 forget=0.005": -6.84,
+          "eta=0.001 forget=0.02": -6.39,
+          "eta=0.001 forget=0.05": -6.1,
+          "eta=0.003 forget=0.005": -7.42,
+          "eta=0.003 forget=0.02": -7.36,
+          "eta=0.003 forget=0.05": -6.79,
+          "eta=0.01 forget=0.005": -7.29,
+          "eta=0.01 forget=0.02": -8.2,
+          "eta=0.01 forget=0.05": -8.07,
+          "eta=0.03 forget=0.005": -7.05,
+          "eta=0.03 forget=0.02": -8.09,
+          "eta=0.03 forget=0.05": -8.79,
+          "eta=0.1 forget=0.005": -6.9,
+          "eta=0.1 forget=0.02": -7.88,
+          "eta=0.1 forget=0.05": -8.72
+        },
+        "B boa": {
+          "eta=0.0003 forget=0.005": -6.14,
+          "eta=0.0003 forget=0.02": -5.88,
+          "eta=0.0003 forget=0.05": -5.77,
+          "eta=0.001 forget=0.005": -6.94,
+          "eta=0.001 forget=0.02": -6.39,
+          "eta=0.001 forget=0.05": -6.08,
+          "eta=0.003 forget=0.005": -6.6,
+          "eta=0.003 forget=0.02": -7.37,
+          "eta=0.003 forget=0.05": -6.77,
+          "eta=0.01 forget=0.005": -4.15,
+          "eta=0.01 forget=0.02": -5.44,
+          "eta=0.01 forget=0.05": -7.13,
+          "eta=0.03 forget=0.005": -3.54,
+          "eta=0.03 forget=0.02": -4.13,
+          "eta=0.03 forget=0.05": -3.96,
+          "eta=0.1 forget=0.005": -0.0,
+          "eta=0.1 forget=0.02": -0.0,
+          "eta=0.1 forget=0.05": -2.62
+        },
+        "C ewa by quiet condition": {
+          "eta=0.0003 forget=0.005": -6.55,
+          "eta=0.0003 forget=0.02": -5.93,
+          "eta=0.0003 forget=0.05": -5.78,
+          "eta=0.001 forget=0.005": -8.12,
+          "eta=0.001 forget=0.02": -6.54,
+          "eta=0.001 forget=0.05": -6.1,
+          "eta=0.003 forget=0.005": -9.86,
+          "eta=0.003 forget=0.02": -7.8,
+          "eta=0.003 forget=0.05": -6.79,
+          "eta=0.01 forget=0.005": -10.21,
+          "eta=0.01 forget=0.02": -9.38,
+          "eta=0.01 forget=0.05": -8.17,
+          "eta=0.03 forget=0.005": -10.14,
+          "eta=0.03 forget=0.02": -9.6,
+          "eta=0.03 forget=0.05": -9.05,
+          "eta=0.1 forget=0.005": -10.08,
+          "eta=0.1 forget=0.02": -9.43,
+          "eta=0.1 forget=0.05": -9.03
+        },
+        "C boa by quiet condition": {
+          "eta=0.0003 forget=0.005": -6.49,
+          "eta=0.0003 forget=0.02": -5.91,
+          "eta=0.0003 forget=0.05": -5.77,
+          "eta=0.001 forget=0.005": -7.93,
+          "eta=0.001 forget=0.02": -6.49,
+          "eta=0.001 forget=0.05": -6.07,
+          "eta=0.003 forget=0.005": -9.7,
+          "eta=0.003 forget=0.02": -7.74,
+          "eta=0.003 forget=0.05": -6.76,
+          "eta=0.01 forget=0.005": -10.2,
+          "eta=0.01 forget=0.02": -9.16,
+          "eta=0.01 forget=0.05": -7.63,
+          "eta=0.03 forget=0.005": -2.33,
+          "eta=0.03 forget=0.02": -10.12,
+          "eta=0.03 forget=0.05": -9.32,
+          "eta=0.1 forget=0.005": -0.0,
+          "eta=0.1 forget=0.02": -0.0,
+          "eta=0.1 forget=0.05": -1.85
+        }
+      },
+      "scores": {
+        "all": {
+          "n_hours": 35063,
+          "rmse": {
+            "persistence": {
+              "value": 6.1005,
+              "ci95": [
+                5.995,
+                6.203
+              ]
+            },
+            "gru": {
+              "value": 6.2318,
+              "ci95": [
+                6.153,
+                6.314
+              ]
+            },
+            "xgboost": {
+              "value": 6.1189,
+              "ci95": [
+                6.038,
+                6.201
+              ]
+            },
+            "A ewa": {
+              "value": 5.9518,
+              "ci95": [
+                5.873,
+                6.028
+              ]
+            },
+            "B boa": {
+              "value": 6.0371,
+              "ci95": [
+                5.945,
+                6.13
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 5.9076,
+              "ci95": [
+                5.827,
+                5.985
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 5.9053,
+              "ci95": [
+                5.825,
+                5.984
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": -0.1129,
+              "rmse_ci95": [
+                -0.129,
+                -0.097
+              ],
+              "mse_change_percent": -3.59,
+              "mse_change_percent_ci95": [
+                -4.09,
+                -3.08
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "A ewa minus gru": {
+              "rmse_value": -0.28,
+              "rmse_ci95": [
+                -0.316,
+                -0.246
+              ],
+              "mse_change_percent": -8.79,
+              "mse_change_percent_ci95": [
+                -9.86,
+                -7.76
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "B boa minus gru": {
+              "rmse_value": -0.1947,
+              "rmse_ci95": [
+                -0.239,
+                -0.146
+              ],
+              "mse_change_percent": -6.15,
+              "mse_change_percent_ci95": [
+                -7.52,
+                -4.63
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.3242,
+              "rmse_ci95": [
+                -0.355,
+                -0.295
+              ],
+              "mse_change_percent": -10.13,
+              "mse_change_percent_ci95": [
+                -11.04,
+                -9.29
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": -0.3265,
+              "rmse_ci95": [
+                -0.356,
+                -0.298
+              ],
+              "mse_change_percent": -10.2,
+              "mse_change_percent_ci95": [
+                -11.11,
+                -9.36
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            }
+          }
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34144,
+          "rmse": {
+            "persistence": {
+              "value": 6.0129,
+              "ci95": [
+                5.928,
+                6.091
+              ]
+            },
+            "gru": {
+              "value": 6.217,
+              "ci95": [
+                6.14,
+                6.298
+              ]
+            },
+            "xgboost": {
+              "value": 6.1015,
+              "ci95": [
+                6.025,
+                6.181
+              ]
+            },
+            "A ewa": {
+              "value": 5.9223,
+              "ci95": [
+                5.848,
+                5.995
+              ]
+            },
+            "B boa": {
+              "value": 5.9904,
+              "ci95": [
+                5.912,
+                6.07
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 5.8847,
+              "ci95": [
+                5.806,
+                5.961
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 5.8819,
+              "ci95": [
+                5.806,
+                5.959
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": -0.1155,
+              "rmse_ci95": [
+                -0.131,
+                -0.101
+              ],
+              "mse_change_percent": -3.68,
+              "mse_change_percent_ci95": [
+                -4.18,
+                -3.21
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "A ewa minus gru": {
+              "rmse_value": -0.2948,
+              "rmse_ci95": [
+                -0.329,
+                -0.263
+              ],
+              "mse_change_percent": -9.26,
+              "mse_change_percent_ci95": [
+                -10.26,
+                -8.3
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "B boa minus gru": {
+              "rmse_value": -0.2266,
+              "rmse_ci95": [
+                -0.258,
+                -0.192
+              ],
+              "mse_change_percent": -7.16,
+              "mse_change_percent_ci95": [
+                -8.11,
+                -6.11
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.3324,
+              "rmse_ci95": [
+                -0.362,
+                -0.304
+              ],
+              "mse_change_percent": -10.41,
+              "mse_change_percent_ci95": [
+                -11.28,
+                -9.59
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": -0.3351,
+              "rmse_ci95": [
+                -0.364,
+                -0.308
+              ],
+              "mse_change_percent": -10.49,
+              "mse_change_percent_ci95": [
+                -11.33,
+                -9.69
+              ],
+              "significant": true,
+              "share_first_better": 1.0
+            }
+          }
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 919,
+          "rmse": {
+            "persistence": {
+              "value": 8.7538,
+              "ci95": [
+                7.805,
+                9.614
+              ]
+            },
+            "gru": {
+              "value": 6.7578,
+              "ci95": [
+                6.2,
+                7.225
+              ]
+            },
+            "xgboost": {
+              "value": 6.7347,
+              "ci95": [
+                6.104,
+                7.27
+              ]
+            },
+            "A ewa": {
+              "value": 6.9601,
+              "ci95": [
+                6.333,
+                7.548
+              ]
+            },
+            "B boa": {
+              "value": 7.5702,
+              "ci95": [
+                6.582,
+                8.507
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 6.7043,
+              "ci95": [
+                6.111,
+                7.2
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 6.718,
+              "ci95": [
+                6.091,
+                7.237
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": -0.0231,
+              "rmse_ci95": [
+                -0.206,
+                0.119
+              ],
+              "mse_change_percent": -0.68,
+              "mse_change_percent_ci95": [
+                -6.23,
+                3.5
+              ],
+              "significant": false,
+              "share_first_better": 0.64
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.2023,
+              "rmse_ci95": [
+                -0.031,
+                0.508
+              ],
+              "mse_change_percent": 6.08,
+              "mse_change_percent_ci95": [
+                -0.93,
+                15.62
+              ],
+              "significant": false,
+              "share_first_better": 0.048
+            },
+            "B boa minus gru": {
+              "rmse_value": 0.8124,
+              "rmse_ci95": [
+                0.224,
+                1.435
+              ],
+              "mse_change_percent": 25.49,
+              "mse_change_percent_ci95": [
+                7.07,
+                45.11
+              ],
+              "significant": true,
+              "share_first_better": 0.0
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.0535,
+              "rmse_ci95": [
+                -0.196,
+                0.068
+              ],
+              "mse_change_percent": -1.58,
+              "mse_change_percent_ci95": [
+                -5.85,
+                1.97
+              ],
+              "significant": false,
+              "share_first_better": 0.816
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": -0.0398,
+              "rmse_ci95": [
+                -0.208,
+                0.09
+              ],
+              "mse_change_percent": -1.17,
+              "mse_change_percent_ci95": [
+                -6.28,
+                2.63
+              ],
+              "significant": false,
+              "share_first_better": 0.727
+            }
+          }
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 39,
+          "rmse": {
+            "persistence": {
+              "value": 15.6179,
+              "ci95": [
+                7.006,
+                18.176
+              ]
+            },
+            "gru": {
+              "value": 10.3563,
+              "ci95": [
+                5.008,
+                13.101
+              ]
+            },
+            "xgboost": {
+              "value": 11.2024,
+              "ci95": [
+                4.435,
+                14.218
+              ]
+            },
+            "A ewa": {
+              "value": 10.4188,
+              "ci95": [
+                4.417,
+                13.23
+              ]
+            },
+            "B boa": {
+              "value": 13.6595,
+              "ci95": [
+                7.005,
+                16.975
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 10.5999,
+              "ci95": [
+                4.455,
+                13.819
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 10.9771,
+              "ci95": [
+                4.435,
+                13.846
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": 0.846,
+              "rmse_ci95": [
+                -0.378,
+                1.335
+              ],
+              "mse_change_percent": 17.01,
+              "mse_change_percent_ci95": [
+                -17.39,
+                27.44
+              ],
+              "significant": false,
+              "share_first_better": 0.108
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.0625,
+              "rmse_ci95": [
+                -0.213,
+                0.183
+              ],
+              "mse_change_percent": 1.21,
+              "mse_change_percent_ci95": [
+                -10.01,
+                3.58
+              ],
+              "significant": false,
+              "share_first_better": 0.176
+            },
+            "B boa minus gru": {
+              "rmse_value": 3.3032,
+              "rmse_ci95": [
+                -0.006,
+                6.819
+              ],
+              "mse_change_percent": 73.96,
+              "mse_change_percent_ci95": [
+                -0.15,
+                184.38
+              ],
+              "significant": false,
+              "share_first_better": 0.03
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": 0.2436,
+              "rmse_ci95": [
+                -0.179,
+                0.719
+              ],
+              "mse_change_percent": 4.76,
+              "mse_change_percent_ci95": [
+                -8.44,
+                11.27
+              ],
+              "significant": false,
+              "share_first_better": 0.286
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": 0.6208,
+              "rmse_ci95": [
+                -0.378,
+                1.058
+              ],
+              "mse_change_percent": 12.35,
+              "mse_change_percent_ci95": [
+                -17.39,
+                21.93
+              ],
+              "significant": false,
+              "share_first_better": 0.11
+            }
+          }
+        },
+        "first 6 h after Dst falls to -50": {
+          "n_hours": 414,
+          "rmse": {
+            "persistence": {
+              "value": 9.6725,
+              "ci95": [
+                8.425,
+                10.97
+              ]
+            },
+            "gru": {
+              "value": 7.09,
+              "ci95": [
+                6.28,
+                7.963
+              ]
+            },
+            "xgboost": {
+              "value": 7.0791,
+              "ci95": [
+                6.186,
+                7.999
+              ]
+            },
+            "A ewa": {
+              "value": 7.6517,
+              "ci95": [
+                6.707,
+                8.671
+              ]
+            },
+            "B boa": {
+              "value": 8.1872,
+              "ci95": [
+                6.925,
+                9.491
+              ]
+            },
+            "C ewa by quiet condition": {
+              "value": 7.0893,
+              "ci95": [
+                6.233,
+                7.993
+              ]
+            },
+            "C boa by quiet condition": {
+              "value": 7.0511,
+              "ci95": [
+                6.18,
+                7.96
+              ]
+            }
+          },
+          "differences": {
+            "xgboost minus gru": {
+              "rmse_value": -0.0109,
+              "rmse_ci95": [
+                -0.282,
+                0.24
+              ],
+              "mse_change_percent": -0.31,
+              "mse_change_percent_ci95": [
+                -7.97,
+                6.84
+              ],
+              "significant": false,
+              "share_first_better": 0.559
+            },
+            "A ewa minus gru": {
+              "rmse_value": 0.5617,
+              "rmse_ci95": [
+                0.155,
+                1.121
+              ],
+              "mse_change_percent": 16.47,
+              "mse_change_percent_ci95": [
+                4.46,
+                34.6
+              ],
+              "significant": true,
+              "share_first_better": 0.001
+            },
+            "B boa minus gru": {
+              "rmse_value": 1.0972,
+              "rmse_ci95": [
+                0.393,
+                1.818
+              ],
+              "mse_change_percent": 33.35,
+              "mse_change_percent_ci95": [
+                11.53,
+                55.49
+              ],
+              "significant": true,
+              "share_first_better": 0.0
+            },
+            "C ewa by quiet condition minus gru": {
+              "rmse_value": -0.0007,
+              "rmse_ci95": [
+                -0.251,
+                0.236
+              ],
+              "mse_change_percent": -0.02,
+              "mse_change_percent_ci95": [
+                -7.07,
+                6.81
+              ],
+              "significant": false,
+              "share_first_better": 0.515
+            },
+            "C boa by quiet condition minus gru": {
+              "rmse_value": -0.0389,
+              "rmse_ci95": [
+                -0.293,
+                0.185
+              ],
+              "mse_change_percent": -1.1,
+              "mse_change_percent_ci95": [
+                -8.17,
+                5.14
+              ],
+              "significant": false,
+              "share_first_better": 0.641
+            }
+          }
+        }
+      },
+      "skill_vs_persistence": {
+        "all": {
+          "gru": -0.0435,
+          "xgboost": -0.0061,
+          "A ewa": 0.0481,
+          "B boa": 0.0207,
+          "C ewa by quiet condition": 0.0622,
+          "C boa by quiet condition": 0.0629
+        },
+        "quiet (Dst > -50)": {
+          "gru": -0.0691,
+          "xgboost": -0.0297,
+          "A ewa": 0.0299,
+          "B boa": 0.0075,
+          "C ewa by quiet condition": 0.0422,
+          "C boa by quiet condition": 0.0431
+        },
+        "storm (Dst <= -50)": {
+          "gru": 0.404,
+          "xgboost": 0.4081,
+          "A ewa": 0.3678,
+          "B boa": 0.2521,
+          "C ewa by quiet condition": 0.4134,
+          "C boa by quiet condition": 0.411
+        },
+        "intense (Dst <= -100)": {
+          "gru": 0.5603,
+          "xgboost": 0.4855,
+          "A ewa": 0.555,
+          "B boa": 0.2351,
+          "C ewa by quiet condition": 0.5394,
+          "C boa by quiet condition": 0.506
+        },
+        "first 6 h after Dst falls to -50": {
+          "gru": 0.4627,
+          "xgboost": 0.4644,
+          "A ewa": 0.3742,
+          "B boa": 0.2835,
+          "C ewa by quiet condition": 0.4628,
+          "C boa by quiet condition": 0.4686
+        }
+      },
+      "promising_vs_gru": {
+        "A ewa": true,
+        "B boa": true,
+        "C ewa by quiet condition": true,
+        "C boa by quiet condition": true
+      }
+    }
+  },
+  "seconds": 93
+}
