@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 SPEC = importlib.util.spec_from_file_location("train_xgb", Path(__file__).resolve().parent.parent / "scripts" / "train_xgb.py")
 train_xgb = importlib.util.module_from_spec(SPEC)
@@ -130,6 +131,27 @@ def test_gap_options_are_off_by_default():
     assert args.gap_aug == 0 and args.gap_aug_rate == 1.0 and not args.gap_age
 
 
+def test_train_inputs_default_is_omni_and_adds_no_tag():
+    args = train_xgb.build_parser().parse_args([])
+    assert args.train_inputs == "omni" and train_xgb.TRAIN_INPUTS["omni"] == ""
+
+
+def test_fit_with_replaced_train_rows_keeps_validation_and_never_trains_on_it():
+    X, y = _frame()
+    keep = y.notna()
+    X, y = X[keep], y[keep]
+    params = {**train_xgb.PARAMS, "n_estimators": 5, "early_stopping_rounds": 2}
+    _, base, _ = train_xgb.fit(X, y, params=params, test=False)
+    X_alt = X.copy()
+    X_alt["dst_lag1"] = X_alt["dst_lag1"] + 50.0  # only the train rows of this copy may be read
+    _, val_pred, _ = train_xgb.fit(X, y, params=params, test=False, train=(X_alt, y))
+    assert len(val_pred) == len(base) == len(train_xgb.split(X)[1])
+    leaked = X_alt.copy()
+    leaked.loc[leaked.index >= train_xgb.VAL_START, "dst_lag0"] = 1e6  # validation rows of `train` are ignored
+    _, same, _ = train_xgb.fit(X, y, params=params, test=False, train=(leaked, y))
+    assert np.allclose(same, val_pred)
+
+
 def _long_frame() -> tuple[pd.DataFrame, pd.Series]:
     hours = pd.date_range("2011-06-01", "2021-01-10", freq="6h")
     rng = np.random.default_rng(1)
@@ -178,3 +200,36 @@ def test_backtest_early_stopping_ignores_the_years_it_scores():
     model_hidden, _, _ = train_xgb.fit(X, hidden, params=params, backtest_shift=4)
     assert train_xgb.n_trees(model_hidden) == train_xgb.n_trees(model)
     assert len(early) > 0
+
+
+def test_backtest_refuses_replaced_train_rows():
+    X, y = _long_frame()
+    params = {**train_xgb.PARAMS, "n_estimators": 5, "early_stopping_rounds": 2}
+    for options in ({"backtest_shift": 4}, {"fixed_trees": 3}):
+        with pytest.raises(ValueError):
+            train_xgb.fit(X, y, params=params, train=(X, y), **options)
+
+
+def test_ace_train_rows_downloads_the_train_years_and_keeps_only_training_rows(monkeypatch, tmp_path):
+    from oculstorm import realtime_inputs as rt
+
+    calls = []
+
+    def fake_download(cache, kinds=tuple(rt.KINDS), years="validation"):
+        calls.append((tuple(kinds), years))
+        for kind in kinds:
+            rt.file_name("200101", kind, years)  # raises for an unknown kind, like the real download
+        cache.mkdir(parents=True, exist_ok=True)
+        return []
+
+    X, y = _frame()
+    monkeypatch.setattr(rt, "download", fake_download)
+    monkeypatch.setattr(rt, "load_ace", lambda cache, years="validation": years)
+    monkeypatch.setattr(rt, "train_table", lambda df, ace: ace)
+    monkeypatch.setattr(train_xgb, "build_features", lambda table, **k: (X, y) if table == "train" else None)
+    cache = tmp_path / "ace_rt"
+    X_ace, y_ace = train_xgb.ace_train_rows(None, {}, cache=cache)
+    assert calls == [(tuple(rt.KINDS), "train")]
+    assert len(X_ace) and X_ace.index.max() < pd.Timestamp(train_xgb.VAL_START)
+    assert y_ace.index.equals(X_ace.index)
+    assert not cache.exists()

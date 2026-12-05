@@ -1,0 +1,1871 @@
+{
+  "model": "xgboost",
+  "horizon_hours": 1,
+  "storm_weight": 1.0,
+  "date": "2026-12-05",
+  "agent": "tuner",
+  "split": {
+    "train": "1995-01-01 .. 2017-01-01 (exclusive)",
+    "validation": "2017-01-01 .. 2021-01-01 (exclusive)",
+    "test": "not used"
+  },
+  "note": "Training code is fit of scripts/train_xgb.py, unchanged. Early stopping uses the validation set, as in scripts/train_xgb.py, so validation RMSE is slightly optimistic for every configuration alike. Sampling: Latin hypercube over the same space as tuning-2026-11-23-xgb.json with a new seed 20261205; configuration 0 is the current production configuration (PARAMS of scripts/train_xgb.py, N_LAGS 6, unchanged since 2026-11-23). Configuration 21 of tuning-2026-11-23-xgb.json (max_depth 4, min_child_weight 13.842, learning_rate 0.042, subsample 0.959, colsample_bytree 0.912, 10 lags) was rejected in issues 13 and 27 and is excluded. Every configuration is compared with configuration 0 by a paired block bootstrap (168 hour blocks, 2000 resamples, seed 0) of the MSE change; meets_promising_bar applies agents/retrain-policy.md: overall MSE at least 2% lower, or storm hour MSE at least 3% lower with overall MSE no more than 1% higher, with a 95% interval that excludes zero for the claimed gain. significantly_worse_in lists regimes whose interval lies above zero, which agents/bin/champion_challenger.py also counts as a fail. Lag counts other than 6 are not supported by scripts/live_forecast.py and agents/bin/champion_challenger.py yet (issue 27).",
+  "fixed": {
+    "n_estimators": 3000,
+    "tree_method": "hist",
+    "early_stopping_rounds": 100,
+    "random_state": 0,
+    "n_jobs": 3
+  },
+  "search_space": {
+    "max_depth": "4..8",
+    "min_child_weight": "1..20 log",
+    "learning_rate": "0.02..0.06 log",
+    "subsample": "0.6..1.0",
+    "colsample_bytree": "0.5..1.0",
+    "n_lags": "3..12"
+  },
+  "excluded": [
+    {
+      "source": "tuning-2026-11-23-xgb.json",
+      "id": 21,
+      "params": {
+        "max_depth": 4,
+        "min_child_weight": 13.842,
+        "learning_rate": 0.042,
+        "subsample": 0.959,
+        "colsample_bytree": 0.912,
+        "n_lags": 10
+      },
+      "reason": "rejected in issues 13 and 27"
+    }
+  ],
+  "n_configurations": 24,
+  "wall_seconds": 1943.5,
+  "best_overall_id": 3,
+  "best_storm_id": 1,
+  "promising_ids": [
+    1,
+    12
+  ],
+  "promising": true,
+  "configurations": [
+    {
+      "id": 0,
+      "current": true,
+      "params": {
+        "max_depth": 6,
+        "min_child_weight": 5.0,
+        "learning_rate": 0.03,
+        "subsample": 0.8,
+        "colsample_bytree": 0.8,
+        "n_lags": 6
+      },
+      "n_features": 89,
+      "best_iteration": 2150,
+      "hit_tree_cap": false,
+      "fit_seconds": 75.2,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6565,
+          "mse": 7.0568,
+          "skill_vs_persistence": 0.3788
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5678,
+          "mse": 6.5937,
+          "skill_vs_persistence": 0.3703
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1727,
+          "mse": 51.448,
+          "skill_vs_persistence": 0.4671
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.6867,
+          "mse": 136.5794,
+          "skill_vs_persistence": 0.4635
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": []
+    },
+    {
+      "id": 1,
+      "current": false,
+      "params": {
+        "max_depth": 6,
+        "min_child_weight": 3.493,
+        "learning_rate": 0.042,
+        "subsample": 0.613,
+        "colsample_bytree": 0.827,
+        "n_lags": 3
+      },
+      "n_features": 53,
+      "best_iteration": 1134,
+      "hit_tree_cap": false,
+      "fit_seconds": 24.7,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6601,
+          "mse": 7.0761,
+          "skill_vs_persistence": 0.3771
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5768,
+          "mse": 6.6398,
+          "skill_vs_persistence": 0.3659
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 6.9925,
+          "mse": 48.8957,
+          "skill_vs_persistence": 0.4935
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.0036,
+          "mse": 121.0787,
+          "skill_vs_persistence": 0.5244
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0027,
+          "ci95": [
+            -0.004,
+            0.0089
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.007,
+          "ci95": [
+            0.0017,
+            0.0117
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0496,
+          "ci95": [
+            -0.0876,
+            -0.0007
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.1135,
+          "ci95": [
+            -0.1496,
+            -0.0197
+          ]
+        }
+      },
+      "meets_promising_bar": true,
+      "significantly_worse_in": [
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 2,
+      "current": false,
+      "params": {
+        "max_depth": 6,
+        "min_child_weight": 9.085,
+        "learning_rate": 0.0345,
+        "subsample": 0.727,
+        "colsample_bytree": 0.987,
+        "n_lags": 12
+      },
+      "n_features": 161,
+      "best_iteration": 1736,
+      "hit_tree_cap": false,
+      "fit_seconds": 127.4,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6646,
+          "mse": 7.1,
+          "skill_vs_persistence": 0.375
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5733,
+          "mse": 6.6218,
+          "skill_vs_persistence": 0.3676
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.2762,
+          "mse": 52.9435,
+          "skill_vs_persistence": 0.4516
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 12.0921,
+          "mse": 146.2194,
+          "skill_vs_persistence": 0.4256
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0061,
+          "ci95": [
+            0.0008,
+            0.0123
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0043,
+          "ci95": [
+            0.0001,
+            0.0086
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0291,
+          "ci95": [
+            -0.0205,
+            0.0829
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.0706,
+          "ci95": [
+            -0.0272,
+            0.1663
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 3,
+      "current": false,
+      "params": {
+        "max_depth": 6,
+        "min_child_weight": 1.054,
+        "learning_rate": 0.0397,
+        "subsample": 0.768,
+        "colsample_bytree": 0.593,
+        "n_lags": 8
+      },
+      "n_features": 113,
+      "best_iteration": 1867,
+      "hit_tree_cap": false,
+      "fit_seconds": 87.9,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6557,
+          "mse": 7.0529,
+          "skill_vs_persistence": 0.3791
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5673,
+          "mse": 6.591,
+          "skill_vs_persistence": 0.3706
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1645,
+          "mse": 51.33,
+          "skill_vs_persistence": 0.4683
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.3137,
+          "mse": 127.999,
+          "skill_vs_persistence": 0.4972
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": -0.0006,
+          "ci95": [
+            -0.0054,
+            0.0043
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": -0.0004,
+          "ci95": [
+            -0.0047,
+            0.0041
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0023,
+          "ci95": [
+            -0.0428,
+            0.0469
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.0628,
+          "ci95": [
+            -0.1451,
+            0.0304
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": []
+    },
+    {
+      "id": 4,
+      "current": false,
+      "params": {
+        "max_depth": 4,
+        "min_child_weight": 2.332,
+        "learning_rate": 0.0561,
+        "subsample": 0.972,
+        "colsample_bytree": 0.89,
+        "n_lags": 11
+      },
+      "n_features": 149,
+      "best_iteration": 1699,
+      "hit_tree_cap": false,
+      "fit_seconds": 93.4,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6699,
+          "mse": 7.1284,
+          "skill_vs_persistence": 0.3725
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.582,
+          "mse": 6.6669,
+          "skill_vs_persistence": 0.3633
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1674,
+          "mse": 51.3709,
+          "skill_vs_persistence": 0.4679
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.7134,
+          "mse": 137.2032,
+          "skill_vs_persistence": 0.461
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0101,
+          "ci95": [
+            0.0052,
+            0.0153
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0111,
+          "ci95": [
+            0.007,
+            0.0153
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0015,
+          "ci95": [
+            -0.0483,
+            0.0525
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.0046,
+          "ci95": [
+            -0.0425,
+            0.1252
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 5,
+      "current": false,
+      "params": {
+        "max_depth": 8,
+        "min_child_weight": 14.472,
+        "learning_rate": 0.032,
+        "subsample": 0.807,
+        "colsample_bytree": 0.745,
+        "n_lags": 8
+      },
+      "n_features": 113,
+      "best_iteration": 1087,
+      "hit_tree_cap": false,
+      "fit_seconds": 65.7,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6645,
+          "mse": 7.0997,
+          "skill_vs_persistence": 0.375
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5727,
+          "mse": 6.6189,
+          "skill_vs_persistence": 0.3679
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.2934,
+          "mse": 53.1939,
+          "skill_vs_persistence": 0.449
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 12.4392,
+          "mse": 154.7344,
+          "skill_vs_persistence": 0.3922
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0061,
+          "ci95": [
+            0.0003,
+            0.013
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0038,
+          "ci95": [
+            -0.0008,
+            0.0086
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0339,
+          "ci95": [
+            -0.0307,
+            0.1062
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.1329,
+          "ci95": [
+            0.0207,
+            0.2464
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "intense (Dst <= -100)"
+      ]
+    },
+    {
+      "id": 6,
+      "current": false,
+      "params": {
+        "max_depth": 8,
+        "min_child_weight": 6.061,
+        "learning_rate": 0.0251,
+        "subsample": 0.909,
+        "colsample_bytree": 0.819,
+        "n_lags": 4
+      },
+      "n_features": 65,
+      "best_iteration": 1384,
+      "hit_tree_cap": false,
+      "fit_seconds": 48.4,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6591,
+          "mse": 7.0709,
+          "skill_vs_persistence": 0.3775
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5706,
+          "mse": 6.6081,
+          "skill_vs_persistence": 0.3689
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.172,
+          "mse": 51.4379,
+          "skill_vs_persistence": 0.4672
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.22,
+          "mse": 125.8877,
+          "skill_vs_persistence": 0.5055
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.002,
+          "ci95": [
+            -0.0035,
+            0.0074
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0022,
+          "ci95": [
+            -0.0024,
+            0.0068
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0002,
+          "ci95": [
+            -0.0394,
+            0.0603
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.0783,
+          "ci95": [
+            -0.1211,
+            0.0475
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": []
+    },
+    {
+      "id": 7,
+      "current": false,
+      "params": {
+        "max_depth": 4,
+        "min_child_weight": 4.08,
+        "learning_rate": 0.0379,
+        "subsample": 0.677,
+        "colsample_bytree": 0.77,
+        "n_lags": 10
+      },
+      "n_features": 137,
+      "best_iteration": 2999,
+      "hit_tree_cap": true,
+      "fit_seconds": 134.0,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6626,
+          "mse": 7.0892,
+          "skill_vs_persistence": 0.3759
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5757,
+          "mse": 6.6344,
+          "skill_vs_persistence": 0.3664
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1196,
+          "mse": 50.6888,
+          "skill_vs_persistence": 0.4749
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.616,
+          "mse": 134.9308,
+          "skill_vs_persistence": 0.47
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0046,
+          "ci95": [
+            -0.0015,
+            0.0107
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0062,
+          "ci95": [
+            0.0017,
+            0.011
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0148,
+          "ci95": [
+            -0.0697,
+            0.0498
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.0121,
+          "ci95": [
+            -0.3182,
+            0.1363
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 8,
+      "current": false,
+      "params": {
+        "max_depth": 4,
+        "min_child_weight": 7.842,
+        "learning_rate": 0.0241,
+        "subsample": 0.883,
+        "colsample_bytree": 0.658,
+        "n_lags": 7
+      },
+      "n_features": 101,
+      "best_iteration": 2996,
+      "hit_tree_cap": true,
+      "fit_seconds": 101.1,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6718,
+          "mse": 7.1384,
+          "skill_vs_persistence": 0.3716
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5851,
+          "mse": 6.683,
+          "skill_vs_persistence": 0.3618
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1276,
+          "mse": 50.8022,
+          "skill_vs_persistence": 0.4737
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.7232,
+          "mse": 137.4339,
+          "skill_vs_persistence": 0.4601
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0116,
+          "ci95": [
+            0.0066,
+            0.0166
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0135,
+          "ci95": [
+            0.0094,
+            0.0178
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0126,
+          "ci95": [
+            -0.0567,
+            0.0419
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.0063,
+          "ci95": [
+            -0.0667,
+            0.3558
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 9,
+      "current": false,
+      "params": {
+        "max_depth": 6,
+        "min_child_weight": 13.103,
+        "learning_rate": 0.0359,
+        "subsample": 0.868,
+        "colsample_bytree": 0.688,
+        "n_lags": 12
+      },
+      "n_features": 161,
+      "best_iteration": 2028,
+      "hit_tree_cap": false,
+      "fit_seconds": 130.2,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6609,
+          "mse": 7.0803,
+          "skill_vs_persistence": 0.3767
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5679,
+          "mse": 6.594,
+          "skill_vs_persistence": 0.3703
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.3281,
+          "mse": 53.7008,
+          "skill_vs_persistence": 0.4437
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 12.3145,
+          "mse": 151.6462,
+          "skill_vs_persistence": 0.4043
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0033,
+          "ci95": [
+            -0.0021,
+            0.0096
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0,
+          "ci95": [
+            -0.0043,
+            0.0043
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0438,
+          "ci95": [
+            -0.0072,
+            0.1072
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.1103,
+          "ci95": [
+            0.0595,
+            0.2515
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "intense (Dst <= -100)"
+      ]
+    },
+    {
+      "id": 10,
+      "current": false,
+      "params": {
+        "max_depth": 5,
+        "min_child_weight": 2.125,
+        "learning_rate": 0.0214,
+        "subsample": 0.621,
+        "colsample_bytree": 0.503,
+        "n_lags": 5
+      },
+      "n_features": 77,
+      "best_iteration": 2998,
+      "hit_tree_cap": true,
+      "fit_seconds": 73.9,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6638,
+          "mse": 7.0956,
+          "skill_vs_persistence": 0.3754
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5777,
+          "mse": 6.6443,
+          "skill_vs_persistence": 0.3655
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.0962,
+          "mse": 50.3554,
+          "skill_vs_persistence": 0.4784
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.4261,
+          "mse": 130.5567,
+          "skill_vs_persistence": 0.4872
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0055,
+          "ci95": [
+            0.0009,
+            0.0099
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0077,
+          "ci95": [
+            0.0042,
+            0.0111
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0212,
+          "ci95": [
+            -0.0618,
+            0.0242
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.0441,
+          "ci95": [
+            -0.0963,
+            0.0071
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 11,
+      "current": false,
+      "params": {
+        "max_depth": 8,
+        "min_child_weight": 6.756,
+        "learning_rate": 0.0327,
+        "subsample": 0.845,
+        "colsample_bytree": 0.908,
+        "n_lags": 9
+      },
+      "n_features": 125,
+      "best_iteration": 871,
+      "hit_tree_cap": false,
+      "fit_seconds": 68.9,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6619,
+          "mse": 7.0856,
+          "skill_vs_persistence": 0.3762
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5705,
+          "mse": 6.6076,
+          "skill_vs_persistence": 0.369
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.274,
+          "mse": 52.9115,
+          "skill_vs_persistence": 0.4519
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 12.1159,
+          "mse": 146.7948,
+          "skill_vs_persistence": 0.4234
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0041,
+          "ci95": [
+            -0.0009,
+            0.0096
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0021,
+          "ci95": [
+            -0.0021,
+            0.0063
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0284,
+          "ci95": [
+            -0.0206,
+            0.0812
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.0748,
+          "ci95": [
+            -0.0433,
+            0.1563
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": []
+    },
+    {
+      "id": 12,
+      "current": false,
+      "params": {
+        "max_depth": 6,
+        "min_child_weight": 1.835,
+        "learning_rate": 0.0484,
+        "subsample": 0.638,
+        "colsample_bytree": 0.943,
+        "n_lags": 4
+      },
+      "n_features": 65,
+      "best_iteration": 965,
+      "hit_tree_cap": false,
+      "fit_seconds": 27.5,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6636,
+          "mse": 7.0948,
+          "skill_vs_persistence": 0.3754
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5796,
+          "mse": 6.6545,
+          "skill_vs_persistence": 0.3645
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.0216,
+          "mse": 49.303,
+          "skill_vs_persistence": 0.4893
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.031,
+          "mse": 121.6825,
+          "skill_vs_persistence": 0.522
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0054,
+          "ci95": [
+            -0.0005,
+            0.011
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0092,
+          "ci95": [
+            0.0039,
+            0.0142
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0417,
+          "ci95": [
+            -0.0752,
+            -0.0016
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.1091,
+          "ci95": [
+            -0.1751,
+            -0.0427
+          ]
+        }
+      },
+      "meets_promising_bar": true,
+      "significantly_worse_in": [
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 13,
+      "current": false,
+      "params": {
+        "max_depth": 5,
+        "min_child_weight": 4.612,
+        "learning_rate": 0.0591,
+        "subsample": 0.656,
+        "colsample_bytree": 0.961,
+        "n_lags": 9
+      },
+      "n_features": 125,
+      "best_iteration": 1734,
+      "hit_tree_cap": false,
+      "fit_seconds": 79.9,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6613,
+          "mse": 7.0825,
+          "skill_vs_persistence": 0.3765
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5701,
+          "mse": 6.6053,
+          "skill_vs_persistence": 0.3692
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.268,
+          "mse": 52.8245,
+          "skill_vs_persistence": 0.4528
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.5939,
+          "mse": 134.4184,
+          "skill_vs_persistence": 0.472
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0036,
+          "ci95": [
+            -0.002,
+            0.0092
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0018,
+          "ci95": [
+            -0.0029,
+            0.0063
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0268,
+          "ci95": [
+            -0.0144,
+            0.074
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.0158,
+          "ci95": [
+            -0.115,
+            0.0736
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": []
+    },
+    {
+      "id": 14,
+      "current": false,
+      "params": {
+        "max_depth": 4,
+        "min_child_weight": 2.769,
+        "learning_rate": 0.02,
+        "subsample": 0.774,
+        "colsample_bytree": 0.643,
+        "n_lags": 6
+      },
+      "n_features": 89,
+      "best_iteration": 2996,
+      "hit_tree_cap": true,
+      "fit_seconds": 81.8,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.677,
+          "mse": 7.1663,
+          "skill_vs_persistence": 0.3691
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5906,
+          "mse": 6.7113,
+          "skill_vs_persistence": 0.3591
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.126,
+          "mse": 50.7802,
+          "skill_vs_persistence": 0.474
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.655,
+          "mse": 135.8399,
+          "skill_vs_persistence": 0.4664
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0155,
+          "ci95": [
+            0.0098,
+            0.0215
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0178,
+          "ci95": [
+            0.0136,
+            0.0221
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.013,
+          "ci95": [
+            -0.0669,
+            0.0525
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.0054,
+          "ci95": [
+            -0.1016,
+            0.5049
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 15,
+      "current": false,
+      "params": {
+        "max_depth": 5,
+        "min_child_weight": 1.32,
+        "learning_rate": 0.028,
+        "subsample": 0.812,
+        "colsample_bytree": 0.863,
+        "n_lags": 12
+      },
+      "n_features": 161,
+      "best_iteration": 2938,
+      "hit_tree_cap": true,
+      "fit_seconds": 171.1,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.656,
+          "mse": 7.0544,
+          "skill_vs_persistence": 0.379
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5671,
+          "mse": 6.5902,
+          "skill_vs_persistence": 0.3706
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1798,
+          "mse": 51.549,
+          "skill_vs_persistence": 0.466
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.6124,
+          "mse": 134.8474,
+          "skill_vs_persistence": 0.4703
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": -0.0003,
+          "ci95": [
+            -0.0054,
+            0.0048
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": -0.0005,
+          "ci95": [
+            -0.0049,
+            0.0041
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.002,
+          "ci95": [
+            -0.0393,
+            0.0467
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.0127,
+          "ci95": [
+            -0.2743,
+            0.0688
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": []
+    },
+    {
+      "id": 16,
+      "current": false,
+      "params": {
+        "max_depth": 4,
+        "min_child_weight": 1.15,
+        "learning_rate": 0.0446,
+        "subsample": 0.918,
+        "colsample_bytree": 0.539,
+        "n_lags": 11
+      },
+      "n_features": 149,
+      "best_iteration": 2966,
+      "hit_tree_cap": true,
+      "fit_seconds": 143.5,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6627,
+          "mse": 7.0899,
+          "skill_vs_persistence": 0.3759
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.574,
+          "mse": 6.6256,
+          "skill_vs_persistence": 0.3673
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1832,
+          "mse": 51.5988,
+          "skill_vs_persistence": 0.4655
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.9752,
+          "mse": 143.406,
+          "skill_vs_persistence": 0.4367
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0047,
+          "ci95": [
+            0.0003,
+            0.0092
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0048,
+          "ci95": [
+            0.0006,
+            0.0089
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0029,
+          "ci95": [
+            -0.0374,
+            0.0352
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.05,
+          "ci95": [
+            -0.0392,
+            0.1674
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 17,
+      "current": false,
+      "params": {
+        "max_depth": 8,
+        "min_child_weight": 9.562,
+        "learning_rate": 0.0304,
+        "subsample": 0.988,
+        "colsample_bytree": 0.716,
+        "n_lags": 3
+      },
+      "n_features": 53,
+      "best_iteration": 1032,
+      "hit_tree_cap": false,
+      "fit_seconds": 27.2,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6651,
+          "mse": 7.1026,
+          "skill_vs_persistence": 0.3747
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5802,
+          "mse": 6.6573,
+          "skill_vs_persistence": 0.3642
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.0564,
+          "mse": 49.7925,
+          "skill_vs_persistence": 0.4842
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 10.9901,
+          "mse": 120.7822,
+          "skill_vs_persistence": 0.5255
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0065,
+          "ci95": [
+            0.0016,
+            0.0117
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0096,
+          "ci95": [
+            0.0048,
+            0.0146
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0322,
+          "ci95": [
+            -0.0626,
+            0.0066
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.1157,
+          "ci95": [
+            -0.1854,
+            -0.0461
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 18,
+      "current": false,
+      "params": {
+        "max_depth": 7,
+        "min_child_weight": 5.023,
+        "learning_rate": 0.0534,
+        "subsample": 0.834,
+        "colsample_bytree": 0.796,
+        "n_lags": 4
+      },
+      "n_features": 65,
+      "best_iteration": 654,
+      "hit_tree_cap": false,
+      "fit_seconds": 20.1,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6667,
+          "mse": 7.1115,
+          "skill_vs_persistence": 0.374
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5782,
+          "mse": 6.6471,
+          "skill_vs_persistence": 0.3652
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1854,
+          "mse": 51.6306,
+          "skill_vs_persistence": 0.4652
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.4533,
+          "mse": 131.178,
+          "skill_vs_persistence": 0.4847
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0078,
+          "ci95": [
+            0.003,
+            0.0126
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0081,
+          "ci95": [
+            0.0035,
+            0.0127
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0035,
+          "ci95": [
+            -0.0199,
+            0.0354
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.0395,
+          "ci95": [
+            -0.0735,
+            0.0056
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 19,
+      "current": false,
+      "params": {
+        "max_depth": 5,
+        "min_child_weight": 16.785,
+        "learning_rate": 0.0508,
+        "subsample": 0.936,
+        "colsample_bytree": 0.734,
+        "n_lags": 9
+      },
+      "n_features": 125,
+      "best_iteration": 1748,
+      "hit_tree_cap": false,
+      "fit_seconds": 77.5,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6601,
+          "mse": 7.0764,
+          "skill_vs_persistence": 0.3771
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5735,
+          "mse": 6.623,
+          "skill_vs_persistence": 0.3675
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1092,
+          "mse": 50.5412,
+          "skill_vs_persistence": 0.4765
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.0242,
+          "mse": 121.533,
+          "skill_vs_persistence": 0.5226
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0028,
+          "ci95": [
+            -0.0034,
+            0.0082
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0044,
+          "ci95": [
+            0.0004,
+            0.0085
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": -0.0176,
+          "ci95": [
+            -0.0617,
+            0.0448
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.1102,
+          "ci95": [
+            -0.2797,
+            -0.0648
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "quiet (Dst > -50)"
+      ]
+    },
+    {
+      "id": 20,
+      "current": false,
+      "params": {
+        "max_depth": 7,
+        "min_child_weight": 1.636,
+        "learning_rate": 0.023,
+        "subsample": 0.96,
+        "colsample_bytree": 0.555,
+        "n_lags": 8
+      },
+      "n_features": 113,
+      "best_iteration": 1736,
+      "hit_tree_cap": false,
+      "fit_seconds": 86.8,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6578,
+          "mse": 7.0639,
+          "skill_vs_persistence": 0.3782
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5688,
+          "mse": 6.5988,
+          "skill_vs_persistence": 0.3698
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1864,
+          "mse": 51.6447,
+          "skill_vs_persistence": 0.465
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.4841,
+          "mse": 131.8839,
+          "skill_vs_persistence": 0.4819
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.001,
+          "ci95": [
+            -0.0025,
+            0.0045
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0008,
+          "ci95": [
+            -0.0033,
+            0.0047
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0038,
+          "ci95": [
+            -0.0299,
+            0.0438
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": -0.0344,
+          "ci95": [
+            -0.1518,
+            -0.0002
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": []
+    },
+    {
+      "id": 21,
+      "current": false,
+      "params": {
+        "max_depth": 8,
+        "min_child_weight": 11.636,
+        "learning_rate": 0.0453,
+        "subsample": 0.69,
+        "colsample_bytree": 0.617,
+        "n_lags": 5
+      },
+      "n_features": 77,
+      "best_iteration": 648,
+      "hit_tree_cap": false,
+      "fit_seconds": 25.0,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6689,
+          "mse": 7.1231,
+          "skill_vs_persistence": 0.3729
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5761,
+          "mse": 6.6363,
+          "skill_vs_persistence": 0.3662
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.3341,
+          "mse": 53.7889,
+          "skill_vs_persistence": 0.4428
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 12.4922,
+          "mse": 156.0547,
+          "skill_vs_persistence": 0.387
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0094,
+          "ci95": [
+            0.0037,
+            0.0149
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": 0.0065,
+          "ci95": [
+            0.0014,
+            0.0116
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0455,
+          "ci95": [
+            0.0018,
+            0.0803
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.1426,
+          "ci95": [
+            -0.0223,
+            0.1885
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": [
+        "all",
+        "quiet (Dst > -50)",
+        "storm (Dst <= -50)"
+      ]
+    },
+    {
+      "id": 22,
+      "current": false,
+      "params": {
+        "max_depth": 7,
+        "min_child_weight": 18.377,
+        "learning_rate": 0.0254,
+        "subsample": 0.751,
+        "colsample_bytree": 0.577,
+        "n_lags": 6
+      },
+      "n_features": 89,
+      "best_iteration": 2591,
+      "hit_tree_cap": false,
+      "fit_seconds": 90.6,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6596,
+          "mse": 7.0737,
+          "skill_vs_persistence": 0.3773
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5662,
+          "mse": 6.5852,
+          "skill_vs_persistence": 0.3711
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.342,
+          "mse": 53.905,
+          "skill_vs_persistence": 0.4416
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 12.2139,
+          "mse": 149.1798,
+          "skill_vs_persistence": 0.414
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": 0.0024,
+          "ci95": [
+            -0.0024,
+            0.0082
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": -0.0013,
+          "ci95": [
+            -0.0056,
+            0.0027
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0478,
+          "ci95": [
+            -0.0022,
+            0.1074
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.0923,
+          "ci95": [
+            -0.0127,
+            0.2148
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": []
+    },
+    {
+      "id": 23,
+      "current": false,
+      "params": {
+        "max_depth": 7,
+        "min_child_weight": 3.209,
+        "learning_rate": 0.0275,
+        "subsample": 0.71,
+        "colsample_bytree": 0.922,
+        "n_lags": 7
+      },
+      "n_features": 101,
+      "best_iteration": 1612,
+      "hit_tree_cap": false,
+      "fit_seconds": 79.1,
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6562,
+          "mse": 7.0555,
+          "skill_vs_persistence": 0.3789
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5659,
+          "mse": 6.5839,
+          "skill_vs_persistence": 0.3712
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.2291,
+          "mse": 52.2602,
+          "skill_vs_persistence": 0.4586
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.7448,
+          "mse": 137.9397,
+          "skill_vs_persistence": 0.4581
+        }
+      },
+      "bootstrap_vs_current": {
+        "all": {
+          "mse_change": -0.0002,
+          "ci95": [
+            -0.0043,
+            0.0044
+          ]
+        },
+        "quiet (Dst > -50)": {
+          "mse_change": -0.0015,
+          "ci95": [
+            -0.0056,
+            0.003
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change": 0.0158,
+          "ci95": [
+            -0.0209,
+            0.0574
+          ]
+        },
+        "intense (Dst <= -100)": {
+          "mse_change": 0.01,
+          "ci95": [
+            -0.0357,
+            0.063
+          ]
+        }
+      },
+      "meets_promising_bar": false,
+      "significantly_worse_in": []
+    }
+  ]
+}
