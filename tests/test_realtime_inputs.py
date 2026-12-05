@@ -319,3 +319,62 @@ def test_dscovr_reads_gzipped_archive_files_and_names(tmp_path):
     assert rt.dscovr_folder("f1m", "201801") == "DSCOVR/DSCOVR/FC/f1m/2018/01/"
     with pytest.raises(ValueError):
         rt.dscovr_folder("m1m", "202101")
+
+
+def _wind(hours, scale=1.0) -> pd.DataFrame:
+    base = {"bz_gsm": -2.0, "by_gsm": 1.0, "b_mag_avg": 3.0, "flow_speed": 400.0, "proton_density": 5.0, "proton_temp": 1e5}
+    frame = pd.DataFrame([base] * len(hours), index=hours) * scale
+    frame["flow_pressure"] = 2e-6 * frame["proton_density"] * frame["flow_speed"] ** 2
+    frame["electric_field"] = -frame["flow_speed"] * frame["bz_gsm"] * 1e-3
+    return frame[SOLAR_WIND]
+
+
+def test_combined_monitors_average_only_where_both_report():
+    hours = pd.date_range("2018-01-01", periods=4, freq="h")
+    dscovr, ace = _wind(hours), _wind(hours, 2.0)
+    dscovr.loc[hours[1], "bz_gsm"] = np.nan          # only ACE: the reference (block fallback) value stays
+    ace.loc[hours[2], "by_gsm"] = np.nan             # only DSCOVR for by: DSCOVR stays, bz still averaged
+    ace.loc[hours[3], "proton_density"] = np.nan
+    reference, _ = rt.merge_primary(dscovr, ace)
+    imf, both = rt.combine_monitors(dscovr, ace, reference, rt.COMBINED["imf_mean"])
+    assert list(imf.columns) == SOLAR_WIND
+    assert imf.loc[hours[0], "bz_gsm"] == -3.0 and imf.loc[hours[0], "b_mag_avg"] == 4.5
+    assert imf.loc[hours[1], "bz_gsm"] == reference.loc[hours[1], "bz_gsm"] == -4.0
+    assert imf.loc[hours[2], "by_gsm"] == 1.0 and imf.loc[hours[2], "bz_gsm"] == -3.0
+    assert (imf["flow_speed"] == reference["flow_speed"]).all()  # (b) keeps the plasma of the reference
+    assert imf.loc[hours[0], "electric_field"] == pytest.approx(-400.0 * -3.0 * 1e-3)
+    assert both["bz_gsm"].tolist() == [True, False, True, True] and both["by_gsm"].tolist() == [True, True, False, True]
+    speed, _ = rt.combine_monitors(dscovr, ace, reference, rt.COMBINED["imf_speed_mean"])
+    assert speed.loc[hours[0], "flow_speed"] == 600.0
+    assert speed.loc[hours[0], "flow_pressure"] == pytest.approx(2e-6 * 5.0 * 600.0 ** 2)
+    assert speed.loc[hours[3], "proton_density"] == 5.0  # density is never averaged
+
+
+def test_combined_copy_never_uses_a_later_hour():
+    hours = pd.date_range("2018-01-01", periods=6, freq="h")
+    dscovr = pd.DataFrame({c: np.arange(6.0) for c in SOLAR_WIND}, index=hours)
+    ace = dscovr + 10.0
+    reference, _ = rt.merge_primary(dscovr, ace)
+    combined, _ = rt.combine_monitors(dscovr, ace, reference, rt.COMBINED["imf_speed_mean"])
+    changed = dscovr.copy()
+    changed.iloc[4:] = 999.0
+    again, _ = rt.combine_monitors(changed, ace, rt.merge_primary(changed, ace)[0], rt.COMBINED["imf_speed_mean"])
+    pd.testing.assert_frame_equal(combined.iloc[:4], again.iloc[:4])
+    late = rt.delayed(combined, 1)
+    assert np.isnan(late["bz_gsm"].iloc[0]) and late["bz_gsm"].iloc[1:].tolist() == [5.0, 6.0, 7.0, 8.0, 9.0]
+
+
+def test_monitor_statistics_split_by_omni_source():
+    hours = pd.date_range("2018-01-01", periods=8, freq="h")
+    omni = _wind(hours)
+    omni["bz_gsm"] = np.arange(8.0)
+    omni["imf_spacecraft_id"] = [51.0] * 4 + [71.0] * 4
+    omni["plasma_spacecraft_id"] = 52.0
+    dscovr, ace = omni[SOLAR_WIND] + 1.0, omni[SOLAR_WIND] - 1.0
+    reference, _ = rt.merge_primary(dscovr, ace)
+    combined, both = rt.combine_monitors(dscovr, ace, reference, ["bz_gsm"])
+    stats = rt.monitor_statistics(omni, {"dscovr": dscovr, "ace": ace, "mean": combined}, both)
+    assert stats["bz_gsm"]["share_of_hours_both_monitors"] == 1.0
+    assert stats["bz_gsm"]["all"]["dscovr"]["bias"] == 1.0 and stats["bz_gsm"]["all"]["mean"]["bias"] == 0.0
+    assert set(stats["bz_gsm"]["by_omni_source"]) == {"51", "71"}
+    assert stats["bz_gsm"]["by_omni_source"]["71"]["ace"]["hours"] == 4
