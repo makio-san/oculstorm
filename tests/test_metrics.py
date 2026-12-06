@@ -1,7 +1,10 @@
 """Storm weights and the block bootstrap behind the model comparison."""
-import numpy as np
+import warnings
 
-from oculstorm.metrics import block_bootstrap_rmse, rmse, storm_weights
+import numpy as np
+import pandas as pd
+
+from oculstorm.metrics import block_bootstrap_rmse, evaluate, rmse, storm_weights
 
 
 def test_storm_weights_ramp_from_one_to_peak():
@@ -27,3 +30,15 @@ def test_bootstrap_only_scores_masked_hours():
     mask = np.arange(1000) < 500
     boot = block_bootstrap_rmse(y, {"p": pred}, mask, n_boot=200, block=20)
     assert np.allclose(boot[~np.isnan(boot)], 0.0)
+
+
+def test_evaluate_scores_an_empty_regime_as_nan_without_a_warning():
+    y = pd.Series([-20.0, -30.0, -40.0])  # no storm hours
+    preds = {"persistence": np.array([-21.0, -29.0, -42.0]), "model": np.array([-20.0, -31.0, -40.0])}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        scores = evaluate(y, preds)
+    storm = scores[scores["regime"] == "storm (Dst <= -50)"]
+    assert (storm["n_hours"] == 0).all() and storm[["rmse", "mae", "skill_vs_persistence"]].isna().all().all()
+    full = scores[(scores["regime"] == "all") & (scores["model"] == "model")].iloc[0]
+    assert full["n_hours"] == 3 and np.isclose(full["rmse"], rmse(y.to_numpy(), preds["model"]))

@@ -40,14 +40,15 @@ def evaluate(y: pd.Series, predictions: dict[str, np.ndarray], reference: str = 
     rows = []
     for regime, mask_fn in REGIMES.items():
         mask = mask_fn(truth)
+        empty = not mask.any()  # an empty regime scores NaN, without numpy's empty slice warning
         for name, pred in predictions.items():
             rows.append({
                 "regime": regime,
                 "n_hours": int(mask.sum()),
                 "model": name,
-                "rmse": rmse(truth[mask], pred[mask]),
-                "mae": mae(truth[mask], pred[mask]),
-                "skill_vs_persistence": skill(truth[mask], pred[mask], predictions[reference][mask]),
+                "rmse": float("nan") if empty else rmse(truth[mask], pred[mask]),
+                "mae": float("nan") if empty else mae(truth[mask], pred[mask]),
+                "skill_vs_persistence": float("nan") if empty else skill(truth[mask], pred[mask], predictions[reference][mask]),
             })
     return pd.DataFrame(rows)
 
