@@ -127,3 +127,7 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-05T20:41Z | #101 | agents/experimenter-2026-12-04-3 | 2a6c735 | skipped | conflicts with main after #57 (oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py); commented |
 | 2026-12-05T20:41Z | #111 | agents/experimenter-2026-12-05-2 | 6770aa6 | merged | all gates ok; tests 235 passed with data; no deploy paths |
 | 2026-12-05T20:41Z | #112 | agents/experimenter-2026-12-05-3 | d3e31f3 | merged | all gates ok; tests 235 passed with data; no deploy paths |
+| 2026-12-06T08:28Z | #101 | agents/experimenter-2026-12-04-3 | 4af1f46 | merged | all gates ok; tests 240 passed with data; live forecast finite; live run 47628101347 success |
+| 2026-12-06T08:30Z | #116 | agents/experimenter-2026-12-06 | 7061ad6 | merged | all gates ok; tests 244 passed with data; live forecast finite; live run 47628276795 success |
+| 2026-12-06T08:31Z | #117 | agents/experimenter-2026-12-06-2 | 14876db | skipped | conflicts with main after #101 (scripts/train_xgb.py); commented |
+| 2026-12-06T08:33Z | #115 | agents/code-health-2026-12-06 | 45b28f8 | merged | all gates ok; tests 245 passed with data; live forecast finite; live run 47628485628 success |
