@@ -12,6 +12,9 @@ no. Follow [RULES.md](RULES.md).
    - an open `agents:retrain` issue exists: add new evidence as a comment if there is any, stop;
    - the last merged PR labelled `agents:trainer` merged less than 7 days ago (unless T5);
    - `python3 agents/bin/live_status.py --json` says `storm_in_progress`.
+   - same inputs (T2, T3 and T4 only): the last closed `agents:retrain` issue is labelled
+     `result:no-gain` and since it closed no training default and no training data changed,
+     as the policy's "Same inputs" block defines it. Quote the closed issue and the empty diff.
 3. Triggers, each with the exact command and numbers:
    - T1: closed or open issues with both `agents:experiment` and `result:promising` whose PR is
      merged and that no earlier retrain issue references.
