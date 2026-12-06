@@ -14,8 +14,13 @@ from oculstorm.features import (
 
 CUT = pd.Timestamp("2024-05-10 12:00")
 
+# The leakage tests overwrite future hours with -1234, a negative flow pressure, so
+# sqrt_pressure warns there. The NaN it gives is still a change the tests can see.
+NEGATIVE_PRESSURE = pytest.mark.filterwarnings("ignore:invalid value encountered in sqrt:RuntimeWarning")
+
 
 @pytest.mark.requires_data
+@NEGATIVE_PRESSURE
 def test_features_do_not_depend_on_the_future():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df)
@@ -44,6 +49,7 @@ def test_target_is_dst_one_horizon_ahead(horizon):
 
 
 @pytest.mark.requires_data
+@NEGATIVE_PRESSURE
 def test_ring_current_features_do_not_depend_on_the_future():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df, ring_current=True)
@@ -83,6 +89,7 @@ def test_ring_current_is_off_by_default_and_matches_the_published_formulas():
 
 
 @pytest.mark.requires_data
+@NEGATIVE_PRESSURE
 def test_n_lags_default_is_unchanged_and_longer_history_does_not_look_ahead():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df)
@@ -108,6 +115,7 @@ def test_n_lags_default_is_unchanged_and_longer_history_does_not_look_ahead():
 
 
 @pytest.mark.requires_data
+@NEGATIVE_PRESSURE
 def test_driver_memory_does_not_depend_on_the_future():
     df = load_hourly("2024-01-01")
     X, _ = build_features(df, memory=MEMORY_TAUS)
@@ -141,6 +149,7 @@ def test_decaying_memory_is_a_causal_exponential_filter():
 
 @pytest.mark.requires_data
 @pytest.mark.parametrize("future", [-1234.0, np.nan])
+@NEGATIVE_PRESSURE
 def test_gap_age_features_do_not_depend_on_the_future(future):
     """imf_age and plasma_age count backwards from t: a corrupted or missing future changes nothing."""
     df = load_hourly("2024-01-01")
@@ -167,6 +176,7 @@ def test_gap_age_is_off_by_default():
 
 @pytest.mark.requires_data
 @pytest.mark.parametrize("variant", ["a", "b"])
+@NEGATIVE_PRESSURE
 def test_boynton_features_do_not_depend_on_the_future(variant):
     """Issue 66: the Boynton coupling, its lags and its 3 and 12 hour means look backwards from t only."""
     df = load_hourly("2024-01-01")
@@ -274,6 +284,7 @@ TIMING_SUFFIXES = ("max2", "min2", "max3", "min3", "mean2")
 
 @pytest.mark.requires_data
 @pytest.mark.parametrize("variant", TIMING_VARIANTS)
+@NEGATIVE_PRESSURE
 def test_timing_robust_windows_do_not_depend_on_the_future(variant):
     df = load_hourly("2024-01-01")
     X, _ = build_features(df, timing_robust=variant)

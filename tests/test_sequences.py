@@ -10,8 +10,13 @@ from oculstorm.sequences import WINDOW, build_channels, build_windows, channel_s
 
 CUT = pd.Timestamp("2024-05-10 12:00")
 
+# The leakage tests overwrite future hours with -1234, a negative flow pressure, so
+# sqrt_pressure warns there. The NaN it gives is still a change the tests can see.
+NEGATIVE_PRESSURE = pytest.mark.filterwarnings("ignore:invalid value encountered in sqrt:RuntimeWarning")
+
 
 @pytest.mark.requires_data
+@NEGATIVE_PRESSURE
 def test_windows_do_not_depend_on_the_future():
     df = load_hourly()
     windows, meta = build_windows(df)
@@ -46,6 +51,7 @@ def test_window_ends_at_t_and_target_is_one_horizon_ahead(horizon):
 
 
 @pytest.mark.requires_data
+@NEGATIVE_PRESSURE
 def test_ring_current_windows_do_not_depend_on_the_future():
     df = load_hourly()
     windows, meta = build_windows(df, ring_current=True)
@@ -63,6 +69,7 @@ def test_ring_current_windows_do_not_depend_on_the_future():
 
 
 @pytest.mark.requires_data
+@NEGATIVE_PRESSURE
 def test_driver_memory_windows_do_not_depend_on_the_future():
     df = load_hourly()
     windows, meta = build_windows(df, memory=MEMORY_TAUS)
