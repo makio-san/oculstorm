@@ -7,7 +7,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
        [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
        [--boynton {a,b}] [--timing-robust {add,replace}] [--quantiles] [--train-inputs {omni,ace_rt,omni+ace_rt}]
-       [--validation-only] [--backtest-shift S] [--fixed-trees N]
+       [--monotone {drivers,drivers_dst}] [--max-bin B] [--validation-only] [--backtest-shift S] [--fixed-trees N]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -41,6 +41,11 @@ regime and scores the 0.5 quantile as the point forecast;
 solar wind delayed 1 hour in place of OMNI (oculstorm.realtime_inputs, Dst and F10.7 from OMNI)
 and adds _acert; omni+ace_rt keeps the OMNI train years and adds the ACE copy, tag _omniacert.
 Early stopping, validation and test keep OMNI inputs. The default omni changes nothing.
+--monotone drivers (issue 110, off by default) makes the predicted change non-increasing in every
+southward driving input (vbs_*, newell_*, electric_field_*, their means and memories) and
+non-decreasing in bz_gsm_*, with XGBoost monotone_constraints, tag _mono; drivers_dst also makes it
+non-increasing in dst_lag0 (decay toward zero), tag _monod. --max-bin B sets the histogram bins
+(default 256, the XGBoost default) and adds _mbB when it differs.
 --validation-only fits, prints the validation scores and writes nothing; the test years are
 not predicted;
 --backtest-shift S and --fixed-trees N are the refit backtest of issue 44 and imply --validation-only:
@@ -118,6 +123,34 @@ def interval_scores(y: pd.Series, quantile_pred: np.ndarray, lower: int = 0, upp
             "mean_width": float(np.mean(hi - lo)) if mask.any() else float("nan"),
         })
     return pd.DataFrame(rows)
+
+
+MONOTONE_VARIANTS = ("drivers", "drivers_dst")
+# Sign of the physical response of the change Dst(t+h) - Dst(t) to each driver, by feature name prefix
+# (Burton and O'Brien and McPherron injection): more southward driving gives a more negative change.
+# OMNI E = -V Bz, so a positive electric_field is southward. Pressure, density, speed, By and the
+# Dst history other than dst_lag0 are left unconstrained.
+MONOTONE_PREFIXES = {"vbs_": -1, "newell_": -1, "electric_field_": -1, "bz_gsm_": 1}
+MAX_BIN = 256  # XGBoost default for tree_method="hist"; PARAMS leaves it out
+
+
+def monotone_constraints(columns, variant: str | None) -> dict[str, int]:
+    """XGBoost monotone_constraints by feature name for a --monotone variant (issue 110), empty when off.
+
+    Only constrained features are listed; every other feature is free (0).
+    """
+    if variant is None:
+        return {}
+    if variant not in MONOTONE_VARIANTS:
+        raise ValueError(f"unknown monotone variant {variant!r}")
+    out = {}
+    for col in columns:
+        for prefix, sign in MONOTONE_PREFIXES.items():
+            if col.startswith(prefix):
+                out[col] = sign
+    if variant == "drivers_dst" and "dst_lag0" in columns:
+        out["dst_lag0"] = -1  # the more negative Dst(t), the larger the recovery toward zero
+    return out
 
 
 def objective_params(objective: str, huber_slope: float = 3.0) -> dict:
@@ -302,6 +335,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"fit one multi-quantile change model at {QUANTILES} and print the 80%% interval coverage and width (needs --validation-only)")
     parser.add_argument("--train-inputs", choices=list(TRAIN_INPUTS), default="omni",
                         help="solar wind of the train years: omni (default), ace_rt (real-time ACE 2001 to 2016, issue 50) or omni+ace_rt")
+    parser.add_argument("--monotone", choices=MONOTONE_VARIANTS, default=None,
+                        help="issue 110: physics monotone constraints on the southward drivers (drivers) and also on dst_lag0 (drivers_dst); off by default")
+    parser.add_argument("--max-bin", type=int, default=MAX_BIN, help=f"XGBoost max_bin of the hist method (default {MAX_BIN})")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
     parser.add_argument("--backtest-shift", type=int, default=0, metavar="S",
                         help="fit on the train years up to S years before validation and early stop on those S years (0 = off); implies --validation-only")
@@ -357,12 +393,17 @@ def main() -> None:
     timing = args.timing_robust
     variant += {None: "", "add": "_tr", "replace": "_trr"}[timing]
     variant += TRAIN_INPUTS[args.train_inputs]
+    variant += {None: "", "drivers": "_mono", "drivers_dst": "_monod"}[args.monotone]
+    variant += f"_mb{args.max_bin}" if args.max_bin != MAX_BIN else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
                     boynton=args.boynton, timing_robust=timing, **flag_feature)
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     X, y = build_features(df, **features)
     X = X[block_columns(X.columns, args.driver_block)]
+    constraints = monotone_constraints(X.columns, args.monotone)
+    params = {**params, **({"monotone_constraints": constraints} if constraints else {}),
+              **({"max_bin": args.max_bin} if args.max_bin != MAX_BIN else {})}
     (_, X_va, X_te), (_, y_va, y_te) = split(X), split(y)
     print(f"horizon: {h}h  storm weight: {peak:g}  ring current: {args.ring_current}  lags: {n_lags}  features: {X.shape[1]}  train: {len(split(X)[0]):,}  val: {len(split(X)[1]):,}")
     if params != PARAMS:
@@ -413,7 +454,10 @@ def main() -> None:
     model, val_pred, pred = fit(X, y, peak, params, extra=extra, train=train)
     extra_dst = [offset_copies(df, args.dst_offset_aug, h, False, n_lags)] if args.dst_offset_aug else []
     extra_dst += newest_rows  # fit keeps only the Dst only columns
-    model_dst, _, pred_dst = fit(X_dst, y, peak, params, extra=extra_dst)
+    dst_constraints = monotone_constraints(X_dst.columns, args.monotone)  # the Dst only model has no driver columns
+    params_dst = {k: v for k, v in params.items() if k != "monotone_constraints"}
+    params_dst = {**params_dst, **({"monotone_constraints": dst_constraints} if dst_constraints else {})}
+    model_dst, _, pred_dst = fit(X_dst, y, peak, params_dst, extra=extra_dst)
     print(f"test: {len(X_te):,}  trees: full={model.best_iteration + 1}, dst-only={model_dst.best_iteration + 1}")
 
     predictions = {
@@ -456,6 +500,8 @@ def main() -> None:
         "boynton": args.boynton,
         "timing_robust": timing,
         "train_inputs": args.train_inputs,
+        "monotone": args.monotone,
+        "max_bin": args.max_bin,
         "train": f"1995-01-01 .. {VAL_START} (exclusive)",
         "validation": f"{VAL_START} .. {TEST_START} (exclusive)",
         "test": f"{TEST_START} .. {y_te.index.max()}",
