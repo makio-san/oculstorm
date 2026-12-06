@@ -378,3 +378,34 @@ def test_monitor_statistics_split_by_omni_source():
     assert stats["bz_gsm"]["all"]["dscovr"]["bias"] == 1.0 and stats["bz_gsm"]["all"]["mean"]["bias"] == 0.0
     assert set(stats["bz_gsm"]["by_omni_source"]) == {"51", "71"}
     assert stats["bz_gsm"]["by_omni_source"]["71"]["ace"]["hours"] == 4
+
+
+def test_speed_source_swaps_only_the_named_columns_where_ace_reports():
+    hours = pd.date_range("2018-01-01", periods=3, freq="h")
+    dscovr, ace = _wind(hours), _wind(hours, 2.0)
+    ace.loc[hours[1], "flow_speed"] = np.nan          # ACE speed missing: the reference speed stays
+    reference, _ = rt.merge_primary(dscovr, ace)
+    speed, swapped = rt.swap_source(ace, reference, rt.SPEED_SOURCE["ace_speed"])
+    assert list(speed.columns) == SOLAR_WIND
+    assert speed["flow_speed"].tolist() == [800.0, 400.0, 800.0]
+    assert swapped["flow_speed"].tolist() == [True, False, True]
+    for col in ("bz_gsm", "by_gsm", "b_mag_avg", "proton_density", "proton_temp"):
+        assert (speed[col] == reference[col]).all()  # IMF, density and temperature stay DSCOVR
+    assert speed.loc[hours[0], "flow_pressure"] == pytest.approx(2e-6 * 5.0 * 800.0 ** 2)
+    assert speed.loc[hours[0], "electric_field"] == pytest.approx(-800.0 * -2.0 * 1e-3)
+    both, _ = rt.swap_source(ace, reference, rt.SPEED_SOURCE["ace_speed_temp"])
+    assert both.loc[hours[0], "proton_temp"] == 2e5 and both.loc[hours[0], "proton_density"] == 5.0
+
+
+def test_speed_source_never_uses_a_later_hour():
+    hours = pd.date_range("2018-01-01", periods=6, freq="h")
+    dscovr = pd.DataFrame({c: np.arange(6.0) for c in SOLAR_WIND}, index=hours)
+    ace = dscovr + 10.0
+    reference, _ = rt.merge_primary(dscovr, ace)
+    swapped, _ = rt.swap_source(ace, reference, rt.SPEED_SOURCE["ace_speed_temp"])
+    changed = ace.copy()
+    changed.iloc[4:] = 999.0
+    again, _ = rt.swap_source(changed, rt.merge_primary(dscovr, changed)[0], rt.SPEED_SOURCE["ace_speed_temp"])
+    pd.testing.assert_frame_equal(swapped.iloc[:4], again.iloc[:4])
+    late = rt.delayed(swapped, 1)
+    assert np.isnan(late["flow_speed"].iloc[0]) and late["flow_speed"].iloc[1:].tolist() == [10.0, 11.0, 12.0, 13.0, 14.0]
