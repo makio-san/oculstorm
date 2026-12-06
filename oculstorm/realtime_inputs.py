@@ -94,6 +94,7 @@ COMBINED = {"imf_mean": BLOCKS["imf"], "imf_speed_mean": [*BLOCKS["imf"], "flow_
 OUT_SPEED = ROOT / "reports" / "experiments" / "113-ace-first-speed.json"
 SPEED_SOURCE = {"ace_speed": ["flow_speed"], "ace_speed_temp": ["flow_speed", "proton_temp"]}  # issue 113 copies (d), (e)
 WORKERS = 8  # parallel day downloads; each day's files are deleted as soon as they are read
+SPEED_QUALITY = ["speed_minutes", "speed_std"]  # issue 114: accepted flow speed minutes and their std per hour
 
 
 def months(start: str = VAL_START, stop: str = TEST_START) -> list[str]:
@@ -332,8 +333,17 @@ def hourly_means(minutes: pd.DataFrame, min_minutes: int = MIN_MINUTES) -> pd.Da
     return grouped.mean().where(grouped.count() >= min_minutes)
 
 
-def dscovr_day(day: str, chosen: dict, cache: Path) -> tuple[pd.DataFrame, dict]:
-    """Hourly DSCOVR values of one validation day; the day's files are deleted after use."""
+def speed_quality(minutes: pd.DataFrame) -> pd.DataFrame:
+    """Issue 114: per hour, the count of accepted flow speed minutes and their standard deviation (km/s)."""
+    grouped = minutes["flow_speed"].groupby(minutes.index.floor("h"))
+    return pd.DataFrame({"speed_minutes": grouped.count().astype(float), "speed_std": grouped.std()})
+
+
+def dscovr_day(day: str, chosen: dict, cache: Path, quality: bool = False) -> tuple[pd.DataFrame, dict]:
+    """Hourly DSCOVR values of one validation day; the day's files are deleted after use.
+
+    With `quality` the frame also holds the SPEED_QUALITY columns of the plasma minutes (issue 114).
+    """
     if day not in set(days()):
         raise ValueError(f"{day} is outside the validation years")
     hours = pd.date_range(pd.Timestamp(day), periods=24, freq="h")
@@ -343,6 +353,8 @@ def dscovr_day(day: str, chosen: dict, cache: Path) -> tuple[pd.DataFrame, dict]
         if name is None:
             info["absent"].append(kind)
             parts.append(pd.DataFrame(np.nan, index=hours, columns=list(names.values())))
+            if quality and kind == "f1m":
+                parts.append(pd.DataFrame({"speed_minutes": 0.0, "speed_std": np.nan}, index=hours))
             continue
         path = cache / name
         try:
@@ -364,27 +376,34 @@ def dscovr_day(day: str, chosen: dict, cache: Path) -> tuple[pd.DataFrame, dict]
             path.unlink(missing_ok=True)
         minutes = minutes[minutes.index.floor("D") == pd.Timestamp(day)]  # a file only speaks for its own day
         parts.append(hourly_means(minutes).reindex(hours))
+        if quality and kind == "f1m":
+            parts.append(speed_quality(minutes).reindex(hours).fillna({"speed_minutes": 0.0}))
     return pd.concat(parts, axis=1), info
 
 
-def load_dscovr(cache: Path = DSCOVR_CACHE, workers: int = WORKERS) -> tuple[pd.DataFrame, dict]:
-    """Hourly DSCOVR table on the validation hours, not delayed, streamed one day at a time."""
+def load_dscovr(cache: Path = DSCOVR_CACHE, workers: int = WORKERS, quality: bool = False) -> tuple[pd.DataFrame, dict]:
+    """Hourly DSCOVR table on the validation hours, not delayed, streamed one day at a time.
+
+    With `quality` the SPEED_QUALITY columns follow the solar wind columns (issue 114).
+    """
     cache.mkdir(parents=True, exist_ok=True)
     chosen = {}
     for month in months():
         chosen.update(dscovr_listing(month))
     with ThreadPoolExecutor(workers) as pool:
-        results = list(pool.map(lambda d: dscovr_day(d, chosen, cache), days()))
+        results = list(pool.map(lambda d: dscovr_day(d, chosen, cache, quality), days()))
     index = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
     raw = pd.concat([r[0] for r in results]).reindex(index)
     out = raw[["bz_gsm", "by_gsm", "b_mag_avg", "flow_speed", "proton_density", "proton_temp"]].copy()
     out["flow_pressure"] = 2e-6 * out["proton_density"] * out["flow_speed"] ** 2
     out["electric_field"] = -out["flow_speed"] * out["bz_gsm"] * 1e-3
+    if quality:
+        out[SPEED_QUALITY] = raw[SPEED_QUALITY]
     absent = {kind: sorted(d for d, (_, i) in zip(days(), results) if kind in i["absent"]) for kind in DSCOVR_KINDS}
     source = {"files": sum(i["files"] for _, i in results), "megabytes": round(sum(i["bytes"] for _, i in results) / 1e6, 1),
               "days_without_file": {k: len(v) for k, v in absent.items()},
               "first_and_last_day_without_file": {k: [v[0], v[-1]] if v else [] for k, v in absent.items()}}
-    return out[SOLAR_WIND], source
+    return out[SOLAR_WIND + (SPEED_QUALITY if quality else [])], source
 
 
 def merge_primary(primary: pd.DataFrame, fallback: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
