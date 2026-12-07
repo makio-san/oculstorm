@@ -233,3 +233,9 @@ def test_ace_train_rows_downloads_the_train_years_and_keeps_only_training_rows(m
     assert len(X_ace) and X_ace.index.max() < pd.Timestamp(train_xgb.VAL_START)
     assert y_ace.index.equals(X_ace.index)
     assert not cache.exists()
+
+
+def test_symh_trend_is_off_by_default_and_needs_validation_only():
+    parser = train_xgb.build_parser()
+    assert not parser.parse_args([]).symh_trend
+    assert parser.parse_args(["--symh-trend", "--validation-only"]).symh_trend
