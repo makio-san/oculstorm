@@ -5,6 +5,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --shrink [--out PATH]
        python scripts/compare_models.py --bias-correct [--out PATH]
        python scripts/compare_models.py --anchor-correct [--out PATH]
+       python scripts/compare_models.py --ground-anchor [--ground-cache DIR] [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -26,6 +27,10 @@ With --anchor-correct (experiment, validation only, issue 59) the newest Dst hou
 production models is corrected by the error predicted from the known revision of the previous
 hour (oculstorm.anchor), on clean validation and on copies whose newest hour carries simulated
 quick-look errors; persistence stays the uncorrected quick-look value.
+
+With --ground-anchor (experiment, validation only, issue 119) the newest Dst hour of the same
+copies is instead rebuilt as the settled previous hour plus the hourly change of the USGS ground
+magnetometers (oculstorm.ground_dst), downloaded for the validation years into --ground-cache.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -672,6 +677,264 @@ def anchor_experiment(out_path: Path) -> None:
         print(f"  meets bar {block['meets_policy_bar']}")
 
 
+def ground_inputs(hours: pd.DatetimeIndex, settled: pd.Series, cache: Path) -> dict:
+    """Ground rebuilds of the newest Dst hour on `hours` and the checks of their input error (issue 119)."""
+    from oculstorm.ground_dst import (STATIONS, clean_change, dipole_latitude, fit_scale, hourly_change, hourly_series, rebuild,
+                                      remove_sq, station_change)
+
+    start, end = str(hours[0]), str(hours[-1] + pd.Timedelta(hours=1))
+    latitudes = {name: dipole_latitude(*STATIONS[name]) for name in STATIONS}
+    changes = {name: hourly_change(hourly_series(name, "H", start, end, cache)).reindex(hours) for name in STATIONS}
+    cosine = {name: np.cos(np.radians(latitudes[name])) for name in STATIONS}
+    cleaned = {name: remove_sq(clean_change(changes[name] / cosine[name])) * cosine[name] for name in STATIONS}
+    ux3 = hourly_change(hourly_series("USGS", "UX3", "2019-01-01", end, cache)).reindex(hours)
+    ground = {"stations as specified": station_change(changes, latitudes),
+              "stations cleaned": station_change(cleaned, latitudes),
+              "ux3": ux3, "ux3 cleaned": clean_change(ux3)}
+    target_change = settled - settled.shift(1)
+
+    halves = [("2017-2018", hours < "2019-01-01"), ("2019-2020", hours >= "2019-01-01")]
+    rebuilt, scales = {}, {}
+    for name in ("stations as specified", "stations cleaned"):
+        scale = pd.Series(np.nan, index=hours)
+        scales[name] = {}
+        for (fit_name, fit_mask), (score_name, score_mask) in [(halves[0], halves[1]), (halves[1], halves[0])]:
+            s = fit_scale(target_change[fit_mask], ground[name][fit_mask])
+            scale[score_mask] = s
+            scales[name][f"fit {fit_name}, score {score_name}"] = round(s, 4)
+        rebuilt[name] = rebuild(settled, ground[name], scale.to_numpy())
+    for name in ("ux3", "ux3 cleaned"):  # already in Dst units: scale 1, and a fitted scale for reference (2019 to 2020 only)
+        rebuilt[f"{name}, scale 1"] = rebuild(settled, ground[name], 1.0)
+        s = fit_scale(target_change, ground[name])
+        scales[f"{name}, in sample"] = round(s, 4)
+        rebuilt[f"{name}, in sample scale"] = rebuild(settled, ground[name], s)
+    rebuilt["no ground change (Dst(t-1))"] = settled.shift(1)
+
+    alignment = {name: {f"lag {lag}": round(float(g.corr(target_change.shift(-lag))), 4) for lag in (-1, 0, 1)}
+                 for name, g in ground.items()}
+    per_station = {name: {"dipole_latitude": round(latitudes[name], 2), "hours": int(changes[name].notna().sum()),
+                          "corr lag 0 as specified": round(float(changes[name].corr(target_change)), 4),
+                          "corr lag 0 cleaned": round(float(cleaned[name].corr(target_change)), 4),
+                          "hours dropped as spikes": int((changes[name].notna() & clean_change(changes[name] / cosine[name]).isna()).sum())}
+                   for name in STATIONS}
+
+    def error_stats(error: pd.Series) -> dict:
+        out = {}
+        for regime, mask_fn in REGIMES.items():
+            mask = mask_fn(settled.to_numpy()) & error.notna().to_numpy()
+            if not mask.any():
+                out[regime] = {"n_hours": 0}
+                continue
+            e = error[mask]
+            out[regime] = {"n_hours": int(mask.sum()), "rmse": round(float(np.sqrt(np.mean(e**2))), 3),
+                           "bias": round(float(e.mean()), 3), "sd": round(float(e.std()), 3)}
+        whole = error.dropna()
+        out["all"]["lag1_autocorrelation"] = round(float(error.autocorr(1)), 3)
+        out["all"]["abs_error_p95"] = round(float(np.percentile(np.abs(whole), 95)), 3)
+        return out
+
+    errors = {name: rebuilt[name] - settled for name in rebuilt}
+    checks = {name: error_stats(e) for name, e in errors.items()}
+    checks["stations cleaned, by fold"] = {n: error_stats(errors["stations cleaned"].where(m)) for n, m in halves}
+    checks["stations cleaned, on the ux3 hours"] = error_stats(errors["stations cleaned"].where(errors["ux3 cleaned, scale 1"].notna()))
+    checks["coverage"] = {"hours": len(hours), **{name: int(r.notna().sum()) for name, r in rebuilt.items()},
+                          "ux3 first": str(ux3.first_valid_index()), "ux3 last": str(ux3.last_valid_index())}
+    return {"rebuilt": rebuilt, "scales": scales, "alignment": alignment, "per_station": per_station, "checks": checks}
+
+
+def ground_anchor_experiment(out_path: Path, cache: Path) -> None:
+    """Validation only: rebuild the newest Dst hour from the settled previous hour plus a ground change (issue 119)."""
+    from oculstorm.anchor import blend, blend_weight, revision_correction
+    from oculstorm.augment import NEWEST_ERROR, newest_hour_error
+    from oculstorm.data import TEST_START, VAL_START, load_hourly
+    from oculstorm.ground_dst import inverse_variance_weight
+    from oculstorm.metrics import skill
+
+    started = time.time()
+    seed = 12345  # the issue 30 validation copy
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    settled = load_hourly()["dst"].reindex(hours).astype(float)
+    ground = ground_inputs(hours, settled, cache)
+    rebuilt = ground["rebuilt"]["stations cleaned"]
+    station_rmse = ground["checks"]["stations cleaned"]["all"]["rmse"]
+    print(f"alignment {ground['alignment']}\nscales {ground['scales']}\nper station {ground['per_station']}")
+    for name, check in ground["checks"].items():
+        print(f"{name}: {check}")
+
+    report = {
+        "issue": 119,
+        "experiment": "rebuild the unsettled newest Dst hour from a ground change: Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1))",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used; ground data from the "
+                "USGS geomagnetism web service (adjusted 1 minute values, not the first issued real-time minutes), downloaded "
+                "for 2017 to 2020 only and deleted after the run",
+        "ground": {
+            "stations as specified": "G = mean over HON, SJG, GUA (those with hour t and t-1) of the change of the hourly mean "
+                                     "H divided by cos(dipole latitude, dipole pole 80.5 N 72.7 W); s fitted through the origin "
+                                     "on the settled Dst change of one half of validation, applied to the other half (both ways)",
+            "stations cleaned": "as specified, but per station first a change above 50 nT (after the cosine) is dropped as a "
+                                "spike or baseline jump, then the median change at the same UT hour of the previous 27 days "
+                                "is subtracted (causal Sq estimate); the as specified version fails the input gate because "
+                                "of spikes up to thousands of nT at SJG and GUA and the daily Sq change",
+            "ux3": "G = hourly mean of the USGS 3 station near real-time Dst (observatory USGS, element UX3), s = 1 or fitted in "
+                   "sample (reference only, it covers too few validation hours to score the models); cleaned drops changes "
+                   "above 50 nT",
+            "no ground change (Dst(t-1))": "Dst_in(t) = Dst(t-1), the settled previous hour alone, for reference",
+            "hour convention": "G(t) is the mean of the minutes t:00 to t:59, the OMNI hour labelled t; an hour needs 45 valid minutes",
+            "alignment check": "correlation of G(t) - G(t-1) with the settled Dst(t + lag) - Dst(t + lag - 1)",
+        },
+        "alignment": ground["alignment"],
+        "per_station": ground["per_station"],
+        "scales": ground["scales"],
+        "input_error_vs_settled_dst": ground["checks"],
+        "input_error_note": "error of the rebuilt Dst_in(t) against the settled OMNI Dst(t), regimes by Dst(t); the issue 59 "
+                            "corrected input has RMSE 3.214 nT on the issue 30 copy (reports/experiments/59-anchor-correction.json)",
+    }
+    gate = station_rmse < 3.214 * 0.8
+    report["input_gate"] = {"rule": "go on only if the cleaned station rebuild RMSE is clearly below 3.214 nT (taken as at least 20% lower)",
+                            "station_rmse": station_rmse, "passed": bool(gate)}
+    if not gate:
+        report["seconds"] = round(time.time() - started)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, indent=2) + "\n")
+        print("input gate failed, models not scored")
+        return
+
+    copies = {
+        "issue 30 copy": newest_hour_error(hours, seed),
+        "mismatch coefficient 0.3": newest_hour_error(hours, seed, coef=0.3),
+        "mismatch coefficient 0.8": newest_hour_error(hours, seed, coef=0.8),
+        "mismatch UT dependent mean": newest_hour_error(hours, seed, mean=0.0) + ut_mean_profile(hours),
+    }
+    families = ["gru", "xgboost"]
+    halves = [("2017-2018", hours < "2019-01-01"), ("2019-2020", hours >= "2019-01-01")]
+    folds = [(halves[0], halves[1]), (halves[1], halves[0])]
+    production = validation_predictions()
+    ground_error = rebuilt - settled
+    results = {}
+    for copy_name, error in copies.items():
+        raw = validation_predictions(error)
+        anchor_error = error - revision_correction(error)["e_hat"]  # issue 59, variant A
+        # (a) the ground rebuild; where the ground change is missing the quick-look value is kept
+        ground_input_error = ground_error.where(ground_error.notna(), error)
+        # (c) inverse variance blend of (a) and (b), weights from the errors of one half, applied to the other
+        w_of_hour = pd.Series(np.nan, index=hours)
+        weights = {}
+        for (fit_name, fit_mask), (score_name, score_mask) in folds:
+            w = inverse_variance_weight(ground_error[fit_mask], anchor_error[fit_mask])
+            w_of_hour[score_mask] = w
+            weights[f"fit {fit_name}, score {score_name}"] = round(w, 4)
+        blend_error = (w_of_hour * ground_error + (1 - w_of_hour) * anchor_error).where(ground_error.notna(), anchor_error)
+        inputs = {"anchor 59": anchor_error, "ground": ground_input_error, "ground anchor blend": blend_error}
+        runs = {name: validation_predictions(e) for name, e in inputs.items()}
+
+        # Issue 59 variant B (blend toward the forecast issued at t-1), the best issue 59 variant, as a second reference.
+        anchor_input = settled + anchor_error
+        blends59, ks = {}, {}
+        for m in families:
+            previous = runs["anchor 59"][m].reindex(hours).shift(1)
+            k_of_hour = pd.Series(np.nan, index=hours)
+            ks[m] = {}
+            for (fit_name, fit_mask), (score_name, score_mask) in folds:
+                k = blend_weight(settled[fit_mask], anchor_input[fit_mask], previous[fit_mask])
+                k_of_hour[score_mask] = k
+                ks[m][f"fit {fit_name}, score {score_name}"] = round(k, 4)
+            blends59[m] = validation_predictions(pd.Series(blend(anchor_input, previous, k_of_hour.to_numpy()), index=hours) - settled)[m]
+
+        frame = pd.DataFrame({"observed": raw["observed"], "persistence": raw["persistence"]})
+        for m in families:
+            frame[m] = raw[m]
+            frame[f"{m} anchor 59"] = runs["anchor 59"][m]
+            frame[f"{m} anchor 59 blend"] = blends59[m]
+            frame[f"{m} ground"] = runs["ground"][m]
+            frame[f"{m} ground anchor blend"] = runs["ground anchor blend"][m]
+            frame[f"{m} oracle"] = production[m]
+        frame = frame.dropna()
+        assert frame.index.max() < pd.Timestamp(TEST_START)
+
+        y = frame["observed"].to_numpy()
+        block = {
+            "n_hours": len(frame),
+            "rmse_newest_input": {name: round(float(np.sqrt(np.nanmean(e**2))), 3) for name, e in
+                                  {"uncorrected": error, **inputs}.items()},
+            "blend_weight_of_ground": weights,
+            "anchor_59_blend_k": ks,
+            "scores_vs_uncorrected": {}, "scores_vs_anchor_59": {}, "scores_vs_anchor_59_blend": {},
+            "skill_vs_persistence": {}, "oracle_gain_recovered": {}, "meets_policy_bar": {},
+        }
+        for m in families:
+            variants = [m, f"{m} anchor 59", f"{m} anchor 59 blend", f"{m} ground", f"{m} ground anchor blend", f"{m} oracle"]
+            block["scores_vs_uncorrected"][m] = score(frame, ["persistence", *variants], reference=m)
+            block["scores_vs_anchor_59"][m] = score(frame, ["persistence", *variants], reference=f"{m} anchor 59")
+            block["scores_vs_anchor_59_blend"][m] = score(frame, ["persistence", *variants], reference=f"{m} anchor 59 blend")
+            block["skill_vs_persistence"][m] = {}
+            block["oracle_gain_recovered"][m] = {}
+            for regime, mask_fn in REGIMES.items():
+                mask = mask_fn(y)
+                if not mask.any():
+                    continue
+                block["skill_vs_persistence"][m][regime] = {
+                    v: round(skill(y[mask], frame[v].to_numpy()[mask], frame["persistence"].to_numpy()[mask]), 4) for v in variants}
+                mse = {v: float(np.mean((y[mask] - frame[v].to_numpy()[mask]) ** 2)) for v in variants}
+                ceiling = mse[m] - mse[f"{m} oracle"]
+                block["oracle_gain_recovered"][m][regime] = {
+                    v: (round((mse[m] - mse[v]) / ceiling, 3) if abs(ceiling) > 1e-9 else None) for v in variants[1:5]}
+            for ref_name, ref_key in (("uncorrected", "scores_vs_uncorrected"), ("anchor 59", "scores_vs_anchor_59"),
+                                      ("anchor 59 blend", "scores_vs_anchor_59_blend")):
+                ref = m if ref_name == "uncorrected" else f"{m} {ref_name}"
+                for v in (f"{m} ground", f"{m} ground anchor blend"):
+                    d_all = block[ref_key][m]["all"]["differences"][f"{v} minus {ref}"]
+                    d_storm = block[ref_key][m]["storm (Dst <= -50)"]["differences"][f"{v} minus {ref}"]
+                    overall = d_all["mse_change_percent"] <= -2 and d_all["rmse_ci95"][1] < 0
+                    storm = d_storm["mse_change_percent"] <= -3 and d_storm["rmse_ci95"][1] < 0 and d_all["mse_change_percent"] <= 1
+                    block["meets_policy_bar"][f"{v} vs {ref_name}"] = bool(overall or storm)
+        results[copy_name] = block
+
+    report |= {
+        "variants": {
+            "anchor 59": "issue 59 variant A: Dst_in(t) = QL(t) - e_hat(t) (oculstorm.anchor.revision_correction)",
+            "anchor 59 blend": "issue 59 variant B: (1 - k) * anchor 59 + k * F(t | t-1), k cross-fitted on the halves",
+            "ground": "Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1)) with the cleaned station G, settled Dst(t-1) clean as issue 59 assumes; "
+                      "the uncorrected QL(t) where the ground change is missing",
+            "ground anchor blend": "w * ground + (1 - w) * anchor 59, w = var(anchor 59 error) / (var ground + var anchor 59) "
+                                   "(mean square errors) from one half of validation, applied to the other; anchor 59 where "
+                                   "the ground change is missing",
+            "oracle": "the settled Dst(t): the ceiling",
+        },
+        "inputs": {
+            "issue 30 copy": f"oculstorm.augment.newest_hour_error, seed {seed}, mean {NEWEST_ERROR[0]:g} nT, sd {NEWEST_ERROR[1]:g} "
+                             f"nT, coefficient {NEWEST_ERROR[2]:g}",
+            "mismatch coefficient 0.3": "same seed, mean and sd, coefficient 0.3",
+            "mismatch coefficient 0.8": "same seed, mean and sd, coefficient 0.8",
+            "mismatch UT dependent mean": "same seed, sd 4 nT, coefficient 0.6 around a mean of -8 nT at 05 to 06 UT and 0 at "
+                                          "17 to 01 UT, linear in between",
+        },
+        "persistence": "the uncorrected QL(t) of the copy, the live reference",
+        "scoring_regimes": "by the clean target Dst(t+1), as in oculstorm.metrics.REGIMES",
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired on the same copy",
+                      "block_hours": 168, "resamples": 2000, "seed": 0},
+        "promising_bar": "retrain policy per copy, against the uncorrected model, the issue 59 correction (the bar of the issue) "
+                         "and the issue 59 blend: overall MSE at least 2% lower, or storm MSE at least 3% lower with overall at "
+                         "most 1% higher, intervals excluding zero",
+        "results": results,
+    }
+    report["seconds"] = round(time.time() - started)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+
+    for copy_name, block in results.items():
+        print(f"\n== {copy_name}: {block['n_hours']:,} hours  input rmse {block['rmse_newest_input']}  w {block['blend_weight_of_ground']}")
+        for m in families:
+            for regime, result in block["scores_vs_anchor_59"][m].items():
+                if not result["n_hours"]:
+                    continue
+                print(f"  {regime} ({result['n_hours']:,} h): " + "  ".join(f"{k} {r['value']:.4f}" for k, r in result["rmse"].items()))
+                for d, v in result["differences"].items():
+                    print(f"    {d:<44} MSE {v['mse_change_percent']:+7.2f}% {v['mse_change_percent_ci95']}")
+        print(f"  meets bar {block['meets_policy_bar']}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -680,7 +943,9 @@ def main() -> None:
     parser.add_argument("--shrink", action="store_true", help="validation only: cross-fit a shrink factor for the predicted change in quiet conditions at 1 hour")
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
-    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct or --anchor-correct (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json or 59-anchor-correction.json)")
+    parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
+    parser.add_argument("--ground-cache", type=Path, default=ROOT / "data" / "ground_dst", help="cache of the hourly USGS ground means for --ground-anchor; delete it after the run")
+    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json or 119-ground-anchor.json)")
     args = parser.parse_args()
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
@@ -693,6 +958,9 @@ def main() -> None:
         return
     if args.anchor_correct:
         anchor_experiment(args.out or REPORTS / "experiments" / "59-anchor-correction.json")
+        return
+    if args.ground_anchor:
+        ground_anchor_experiment(args.out or REPORTS / "experiments" / "119-ground-anchor.json", args.ground_cache)
         return
     h = args.horizon
 
