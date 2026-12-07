@@ -1,0 +1,525 @@
+{
+  "issue": 127,
+  "title": "Pre-registered station cleaning for the ground rebuild of the newest Dst hour, step 1 on 2010 to 2016",
+  "result": "passed the step 1 gate, step 2 on validation is next",
+  "step": 1,
+  "split": "training years only, scored hours 2010-01-01 .. 2016-12-31 23:00; ground data from 35 days before for the Sq median; no validation or test hour read, no model run",
+  "reproduce": "python -m oculstorm.ground_input_check (needs data/kaggle/omni2_hourly.parquet and the USGS web service)",
+  "recipe": {
+    "module": "oculstorm.ground_dst as in PR 126 (commit 834d883); cleaning, scale and rebuild unchanged, only an optional data_type argument added to the download",
+    "stations cleaned": "per station HON, SJG, GUA: hourly change of H divided by cos(dipole latitude), changes above SPIKE_LIMIT = 50.0 nT dropped, minus the median change at the same UT hour of the previous SQ_DAYS = 27 days, then the mean over the stations that have the hour",
+    "stations as specified": "the same without spike drop and Sq removal (the issue 119 recipe), for reference",
+    "scale": "s fitted through the origin on the settled Dst change of one block of years and applied to the other (2010 to 2012 and 2013 to 2016, both ways)",
+    "rebuild": "Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1)), scored against the settled OMNI Dst(t); regimes by Dst(t)",
+    "data_type": "USGS type=variation: the module default (adjusted, used for 2017 to 2020 in issue 119) returns only null values before 2017, so step 1 as written could not run; variation is the archive closest to adjusted (same minutes without the baseline correction, which cancels in hourly changes except at baseline steps). Chosen after the empty download and before any score was computed; a deviation from the issue text, which did not name a data type",
+    "dipole_pole": [
+      80.5,
+      -72.7
+    ],
+    "minimum_minutes_per_hour": 45
+  },
+  "data_source": "USGS geomagnetism web service, archived 1 minute values of type variation (not the first issued real-time minutes); HON and SJG are also Kyoto Dst stations, so the comparison with settled Dst is optimistic",
+  "gate": {
+    "rule": "(a) cleaned overall RMSE below 3.214 nT (issue 59) and (b) cleaned storm hour (Dst <= -50) RMSE not above that of Dst(t-1) alone on the same hours; fixed in issue 127 before the run",
+    "hours": 61124,
+    "storm_hours": 2166,
+    "cleaned_rmse": 2.323,
+    "a_passed": true,
+    "cleaned_storm_rmse": 5.293,
+    "previous_hour_storm_rmse": 9.076,
+    "b_passed": true,
+    "passed": true
+  },
+  "scales": {
+    "stations cleaned": {
+      "fit 2010-2012, score 2013-2016": 0.7494,
+      "fit 2013-2016, score 2010-2012": 0.7519
+    },
+    "stations as specified": {
+      "fit 2010-2012, score 2013-2016": 0.0006,
+      "fit 2013-2016, score 2010-2012": 0.0082
+    }
+  },
+  "per_station": {
+    "HON": {
+      "dipole_latitude": 21.78,
+      "hourly_means": 60481,
+      "changes": 60432,
+      "changes_after_cleaning": 60384,
+      "corr_with_dst_change_as_specified": 0.026,
+      "corr_with_dst_change_cleaned": 0.6586
+    },
+    "SJG": {
+      "dipole_latitude": 27.54,
+      "hourly_means": 61050,
+      "changes": 61040,
+      "changes_after_cleaning": 61010,
+      "corr_with_dst_change_as_specified": 0.0208,
+      "corr_with_dst_change_cleaned": 0.5898
+    },
+    "GUA": {
+      "dipole_latitude": 6.0,
+      "hourly_means": 60601,
+      "changes": 60578,
+      "changes_after_cleaning": 60518,
+      "corr_with_dst_change_as_specified": 0.0188,
+      "corr_with_dst_change_cleaned": 0.5883
+    }
+  },
+  "hours_by_station_and_month": {
+    "HON": {
+      "2010-01": 744,
+      "2010-02": 672,
+      "2010-03": 744,
+      "2010-04": 696,
+      "2010-05": 742,
+      "2010-06": 719,
+      "2010-07": 742,
+      "2010-08": 744,
+      "2010-09": 704,
+      "2010-10": 693,
+      "2010-11": 678,
+      "2010-12": 729,
+      "2011-01": 595,
+      "2011-02": 630,
+      "2011-03": 688,
+      "2011-04": 720,
+      "2011-05": 744,
+      "2011-06": 701,
+      "2011-07": 744,
+      "2011-08": 744,
+      "2011-09": 720,
+      "2011-10": 744,
+      "2011-11": 640,
+      "2011-12": 744,
+      "2012-01": 727,
+      "2012-02": 696,
+      "2012-03": 728,
+      "2012-04": 720,
+      "2012-05": 726,
+      "2012-06": 705,
+      "2012-07": 708,
+      "2012-08": 738,
+      "2012-09": 719,
+      "2012-10": 744,
+      "2012-11": 720,
+      "2012-12": 744,
+      "2013-01": 744,
+      "2013-02": 651,
+      "2013-03": 744,
+      "2013-04": 720,
+      "2013-05": 744,
+      "2013-06": 720,
+      "2013-07": 744,
+      "2013-08": 744,
+      "2013-09": 720,
+      "2013-10": 744,
+      "2013-11": 707,
+      "2013-12": 744,
+      "2014-01": 744,
+      "2014-02": 671,
+      "2014-03": 744,
+      "2014-04": 720,
+      "2014-05": 744,
+      "2014-06": 720,
+      "2014-07": 744,
+      "2014-08": 736,
+      "2014-09": 720,
+      "2014-10": 744,
+      "2014-11": 720,
+      "2014-12": 744,
+      "2015-01": 742,
+      "2015-02": 658,
+      "2015-03": 744,
+      "2015-04": 720,
+      "2015-05": 744,
+      "2015-06": 720,
+      "2015-07": 744,
+      "2015-08": 740,
+      "2015-09": 720,
+      "2015-10": 744,
+      "2015-11": 720,
+      "2015-12": 744,
+      "2016-01": 744,
+      "2016-02": 696,
+      "2016-03": 744,
+      "2016-04": 720,
+      "2016-05": 672,
+      "2016-06": 576,
+      "2016-07": 744,
+      "2016-08": 744,
+      "2016-09": 720,
+      "2016-10": 744,
+      "2016-11": 720,
+      "2016-12": 744
+    },
+    "SJG": {
+      "2010-01": 744,
+      "2010-02": 672,
+      "2010-03": 744,
+      "2010-04": 696,
+      "2010-05": 744,
+      "2010-06": 720,
+      "2010-07": 744,
+      "2010-08": 744,
+      "2010-09": 705,
+      "2010-10": 744,
+      "2010-11": 720,
+      "2010-12": 744,
+      "2011-01": 744,
+      "2011-02": 672,
+      "2011-03": 744,
+      "2011-04": 720,
+      "2011-05": 744,
+      "2011-06": 720,
+      "2011-07": 744,
+      "2011-08": 744,
+      "2011-09": 720,
+      "2011-10": 744,
+      "2011-11": 720,
+      "2011-12": 744,
+      "2012-01": 744,
+      "2012-02": 696,
+      "2012-03": 744,
+      "2012-04": 720,
+      "2012-05": 744,
+      "2012-06": 720,
+      "2012-07": 744,
+      "2012-08": 744,
+      "2012-09": 720,
+      "2012-10": 744,
+      "2012-11": 720,
+      "2012-12": 744,
+      "2013-01": 744,
+      "2013-02": 672,
+      "2013-03": 744,
+      "2013-04": 720,
+      "2013-05": 744,
+      "2013-06": 720,
+      "2013-07": 744,
+      "2013-08": 716,
+      "2013-09": 720,
+      "2013-10": 744,
+      "2013-11": 720,
+      "2013-12": 744,
+      "2014-01": 744,
+      "2014-02": 672,
+      "2014-03": 744,
+      "2014-04": 720,
+      "2014-05": 743,
+      "2014-06": 720,
+      "2014-07": 744,
+      "2014-08": 744,
+      "2014-09": 720,
+      "2014-10": 744,
+      "2014-11": 720,
+      "2014-12": 744,
+      "2015-01": 744,
+      "2015-02": 672,
+      "2015-03": 744,
+      "2015-04": 720,
+      "2015-05": 744,
+      "2015-06": 717,
+      "2015-07": 744,
+      "2015-08": 744,
+      "2015-09": 720,
+      "2015-10": 744,
+      "2015-11": 720,
+      "2015-12": 744,
+      "2016-01": 744,
+      "2016-02": 696,
+      "2016-03": 744,
+      "2016-04": 693,
+      "2016-05": 668,
+      "2016-06": 576,
+      "2016-07": 744,
+      "2016-08": 744,
+      "2016-09": 720,
+      "2016-10": 744,
+      "2016-11": 720,
+      "2016-12": 744
+    },
+    "GUA": {
+      "2010-01": 744,
+      "2010-02": 672,
+      "2010-03": 744,
+      "2010-04": 654,
+      "2010-05": 737,
+      "2010-06": 720,
+      "2010-07": 744,
+      "2010-08": 744,
+      "2010-09": 720,
+      "2010-10": 744,
+      "2010-11": 587,
+      "2010-12": 720,
+      "2011-01": 729,
+      "2011-02": 672,
+      "2011-03": 744,
+      "2011-04": 720,
+      "2011-05": 744,
+      "2011-06": 720,
+      "2011-07": 744,
+      "2011-08": 744,
+      "2011-09": 720,
+      "2011-10": 744,
+      "2011-11": 720,
+      "2011-12": 744,
+      "2012-01": 744,
+      "2012-02": 696,
+      "2012-03": 744,
+      "2012-04": 720,
+      "2012-05": 744,
+      "2012-06": 720,
+      "2012-07": 744,
+      "2012-08": 744,
+      "2012-09": 720,
+      "2012-10": 744,
+      "2012-11": 720,
+      "2012-12": 744,
+      "2013-01": 744,
+      "2013-02": 663,
+      "2013-03": 744,
+      "2013-04": 720,
+      "2013-05": 744,
+      "2013-06": 720,
+      "2013-07": 744,
+      "2013-08": 744,
+      "2013-09": 720,
+      "2013-10": 743,
+      "2013-11": 720,
+      "2013-12": 643,
+      "2014-01": 744,
+      "2014-02": 670,
+      "2014-03": 744,
+      "2014-04": 720,
+      "2014-05": 744,
+      "2014-06": 720,
+      "2014-07": 744,
+      "2014-08": 744,
+      "2014-09": 720,
+      "2014-10": 744,
+      "2014-11": 720,
+      "2014-12": 744,
+      "2015-01": 744,
+      "2015-02": 672,
+      "2015-03": 744,
+      "2015-04": 720,
+      "2015-05": 744,
+      "2015-06": 720,
+      "2015-07": 744,
+      "2015-08": 743,
+      "2015-09": 720,
+      "2015-10": 744,
+      "2015-11": 720,
+      "2015-12": 744,
+      "2016-01": 744,
+      "2016-02": 696,
+      "2016-03": 744,
+      "2016-04": 528,
+      "2016-05": 672,
+      "2016-06": 576,
+      "2016-07": 744,
+      "2016-08": 744,
+      "2016-09": 720,
+      "2016-10": 744,
+      "2016-11": 720,
+      "2016-12": 744
+    }
+  },
+  "empty_months_after_one_refetch": {
+    "HON": [],
+    "SJG": [],
+    "GUA": []
+  },
+  "coverage": {
+    "hours": 61368,
+    "stations cleaned": 61124,
+    "stations as specified": 61124,
+    "no ground change (Dst(t-1))": 61367
+  },
+  "input_error_vs_settled_dst": {
+    "stations cleaned": {
+      "all": {
+        "n_hours": 61124,
+        "rmse": 2.323,
+        "bias": -0.089,
+        "lag1_autocorrelation": 0.284
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 58958,
+        "rmse": 2.136,
+        "bias": -0.109,
+        "lag1_autocorrelation": 0.294
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 2166,
+        "rmse": 5.293,
+        "bias": 0.474,
+        "lag1_autocorrelation": 0.192
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 181,
+        "rmse": 9.519,
+        "bias": 1.113,
+        "lag1_autocorrelation": 0.016
+      }
+    },
+    "stations as specified": {
+      "all": {
+        "n_hours": 61124,
+        "rmse": 3.944,
+        "bias": 0.0,
+        "lag1_autocorrelation": 0.316
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 58958,
+        "rmse": 3.623,
+        "bias": -0.045,
+        "lag1_autocorrelation": 0.28
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 2166,
+        "rmse": 9.045,
+        "bias": 1.235,
+        "lag1_autocorrelation": 0.405
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 181,
+        "rmse": 13.46,
+        "bias": 2.236,
+        "lag1_autocorrelation": 0.297
+      }
+    },
+    "no ground change (Dst(t-1))": {
+      "all": {
+        "n_hours": 61367,
+        "rmse": 3.897,
+        "bias": 0.0,
+        "lag1_autocorrelation": 0.332
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 59186,
+        "rmse": 3.566,
+        "bias": -0.045,
+        "lag1_autocorrelation": 0.299
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 2181,
+        "rmse": 9.061,
+        "bias": 1.225,
+        "lag1_autocorrelation": 0.404
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 181,
+        "rmse": 13.503,
+        "bias": 2.243,
+        "lag1_autocorrelation": 0.297
+      }
+    },
+    "no ground change (Dst(t-1)), on the cleaned hours": {
+      "all": {
+        "n_hours": 61124,
+        "rmse": 3.898,
+        "bias": 0.001,
+        "lag1_autocorrelation": 0.332
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 58958,
+        "rmse": 3.567,
+        "bias": -0.044,
+        "lag1_autocorrelation": 0.3
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 2166,
+        "rmse": 9.076,
+        "bias": 1.24,
+        "lag1_autocorrelation": 0.405
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 181,
+        "rmse": 13.503,
+        "bias": 2.243,
+        "lag1_autocorrelation": 0.297
+      }
+    },
+    "stations as specified, on the cleaned hours": {
+      "all": {
+        "n_hours": 61124,
+        "rmse": 3.944,
+        "bias": 0.0,
+        "lag1_autocorrelation": 0.316
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 58958,
+        "rmse": 3.623,
+        "bias": -0.045,
+        "lag1_autocorrelation": 0.28
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 2166,
+        "rmse": 9.045,
+        "bias": 1.235,
+        "lag1_autocorrelation": 0.405
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 181,
+        "rmse": 13.46,
+        "bias": 2.236,
+        "lag1_autocorrelation": 0.297
+      }
+    },
+    "stations cleaned, scored on 2010-2012": {
+      "all": {
+        "n_hours": 26278,
+        "rmse": 2.193,
+        "bias": -0.085,
+        "lag1_autocorrelation": 0.285
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 25488,
+        "rmse": 2.037,
+        "bias": -0.098,
+        "lag1_autocorrelation": 0.293
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 790,
+        "rmse": 5.103,
+        "bias": 0.327,
+        "lag1_autocorrelation": 0.274
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 74,
+        "rmse": 8.655,
+        "bias": 1.226,
+        "lag1_autocorrelation": 0.151
+      }
+    },
+    "stations cleaned, scored on 2013-2016": {
+      "all": {
+        "n_hours": 34846,
+        "rmse": 2.416,
+        "bias": -0.091,
+        "lag1_autocorrelation": 0.283
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 33470,
+        "rmse": 2.209,
+        "bias": -0.118,
+        "lag1_autocorrelation": 0.294
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 1376,
+        "rmse": 5.399,
+        "bias": 0.558,
+        "lag1_autocorrelation": 0.145
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 107,
+        "rmse": 10.073,
+        "bias": 1.035,
+        "lag1_autocorrelation": -0.059
+      }
+    }
+  },
+  "seconds": 2080
+}
