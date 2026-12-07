@@ -30,7 +30,8 @@ quick-look errors; persistence stays the uncorrected quick-look value.
 
 With --ground-anchor (experiment, validation only, issue 119) the newest Dst hour of the same
 copies is instead rebuilt as the settled previous hour plus the hourly change of the USGS ground
-magnetometers (oculstorm.ground_dst), downloaded for the validation years into --ground-cache.
+magnetometers (oculstorm.ground_dst), downloaded for the validation years into --ground-cache (by
+default a scratch directory under data/raw/ that is deleted at the end).
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -742,8 +743,10 @@ def ground_inputs(hours: pd.DatetimeIndex, settled: pd.Series, cache: Path) -> d
     return {"rebuilt": rebuilt, "scales": scales, "alignment": alignment, "per_station": per_station, "checks": checks}
 
 
-def ground_anchor_experiment(out_path: Path, cache: Path) -> None:
+def ground_anchor_experiment(out_path: Path, cache: Path | None) -> None:
     """Validation only: rebuild the newest Dst hour from the settled previous hour plus a ground change (issue 119)."""
+    import shutil
+    import tempfile
     from oculstorm.anchor import blend, blend_weight, revision_correction
     from oculstorm.augment import NEWEST_ERROR, newest_hour_error
     from oculstorm.data import TEST_START, VAL_START, load_hourly
@@ -754,7 +757,17 @@ def ground_anchor_experiment(out_path: Path, cache: Path) -> None:
     seed = 12345  # the issue 30 validation copy
     hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
     settled = load_hourly()["dst"].reindex(hours).astype(float)
-    ground = ground_inputs(hours, settled, cache)
+    scratch = cache is None
+    if scratch:
+        (ROOT / "data" / "raw").mkdir(parents=True, exist_ok=True)
+        cache = Path(tempfile.mkdtemp(prefix="ground_dst_", dir=ROOT / "data" / "raw"))
+    cached_at_start = len(list(cache.glob("*"))) if cache.exists() else 0
+    try:
+        ground = ground_inputs(hours, settled, cache)
+    finally:
+        if scratch:
+            shutil.rmtree(cache, ignore_errors=True)
+    download_seconds = round(time.time() - started)
     rebuilt = ground["rebuilt"]["stations cleaned"]
     station_rmse = ground["checks"]["stations cleaned"]["all"]["rmse"]
     print(f"alignment {ground['alignment']}\nscales {ground['scales']}\nper station {ground['per_station']}")
@@ -794,6 +807,8 @@ def ground_anchor_experiment(out_path: Path, cache: Path) -> None:
     gate = station_rmse < 3.214 * 0.8
     report["input_gate"] = {"rule": "go on only if the cleaned station rebuild RMSE is clearly below 3.214 nT (taken as at least 20% lower)",
                             "station_rmse": station_rmse, "passed": bool(gate)}
+    report["run"] = {"ground_cache": "scratch, deleted after the run" if scratch else "given by --ground-cache",
+                     "cache_files_at_start": cached_at_start, "download_and_input_seconds": download_seconds}
     if not gate:
         report["seconds"] = round(time.time() - started)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -944,7 +959,7 @@ def main() -> None:
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
-    parser.add_argument("--ground-cache", type=Path, default=ROOT / "data" / "ground_dst", help="cache of the hourly USGS ground means for --ground-anchor; delete it after the run")
+    parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor in DIR (default: a scratch directory under data/raw/, deleted after the run)")
     parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json or 119-ground-anchor.json)")
     args = parser.parse_args()
     if args.ensemble:
