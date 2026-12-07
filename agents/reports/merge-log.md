@@ -135,3 +135,7 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-06T17:22Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject for this head |
 | 2026-12-06T17:22Z | #121 | agents/experimenter-2026-12-06-3 | 834476f | merged | all gates ok; tests 247 passed with data; live forecast finite; live run 47678336841 success |
 | 2026-12-06T17:22Z | #122 | agents/experimenter-2026-12-06-4 | e98c042 | merged | all gates ok; tests 255 passed with data; live forecast finite; live run 47678588206 success |
+| 2026-12-07T11:10Z | #117 | agents/experimenter-2026-12-06-2 | 14876db | skipped | still conflicts with main in scripts/train_xgb.py; conflict comment already on the PR for this head |
+| 2026-12-07T11:10Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject for this head |
+| 2026-12-07T11:10Z | #125 | agents/experimenter-2026-12-07 | ce4cc74 | merged | all gates ok; tests 269 passed with data; live forecast finite; live run 47807005184 success |
+| 2026-12-07T11:10Z | #126 | agents/experimenter-2026-12-07-2 | 7a13e04 | skipped | conflicts with main after #125 (scripts/compare_models.py); commented |
