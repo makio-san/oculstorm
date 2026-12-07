@@ -1,805 +1,540 @@
 {
-  "issue": 120,
-  "title": "End of hour SYM-H level and slope as inputs for the 1 hour forecast",
-  "result": "promising",
-  "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; test years not downloaded, predicted or scored",
-  "horizon_hours": 1,
-  "configuration": {
-    "option": "build_features(symh=frame), --symh-trend in scripts/train_xgb.py (tag _symh, needs --validation-only); default None, off",
-    "source": "OMNI high resolution 5 minute files omni_5min1995.asc .. omni_5min2020.asc, SYM/H field (hroformat.txt), fetched year by year into data/symh and deleted; only hourly features kept",
-    "features": {
-      "symh_end": "mean of the 5 minute records starting at minute 45, 50, 55 of hour t minus the mean of the 12 records of hour t (nT); needs 2 of 3 and 6 of 12 valid records",
-      "symh_slope30": "least squares slope of the 6 records starting at minute 30 .. 55 of hour t, x at record centres (nT per hour); needs 4 of 6"
-    },
-    "causality": "row t uses only 5 minute records that start inside hour t; tests/test_symh.py changes every record after the end of hour t and checks the features of row t and earlier are unchanged",
-    "xgboost_features": "production 89 plus symh_end and symh_slope30 at lag 0 (91)",
-    "models": "production hyperparameters (PARAMS in scripts/train_xgb.py), storm weight 1, early stopping on validation as in production, seeds 0 1 2 for baseline and candidate; production is models/xgb_dst_1h.ubj",
-    "gru": "not run in this experiment; the GRU needs the two features as sequence channels in oculstorm/sequences.py (follow up)"
+ "issue": 120,
+ "title": "End of hour SYM-H level and slope as inputs for the 1 hour forecast",
+ "result": "promising",
+ "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; test years not downloaded, predicted or scored",
+ "horizon_hours": 1,
+ "reproduce": "OMP_NUM_THREADS=3 python scripts/compare_models.py --symh-trend (needs data/kaggle/omni2_hourly.parquet)",
+ "configuration": {
+  "option": "build_features(symh=frame), --symh-trend in scripts/train_xgb.py (tag _symh, needs --validation-only); default None, off",
+  "source": "OMNI high resolution 5 minute files omni_5min1995.asc .. omni_5min2020.asc, SYM/H field (hroformat.txt), fetched year by year into data/symh and deleted; only hourly features kept",
+  "features": {
+   "symh_end": "mean of the 5 minute records starting at minute 45, 50, 55 of hour t minus the mean of the 12 records of hour t (nT); needs 2 of 3 and 6 of 12 valid records",
+   "symh_slope30": "least squares slope of the 6 records starting at minute 30 .. 55 of hour t, x at record centres (nT per hour); needs 4 of 6"
   },
-  "alignment_check": {
-    "method": "correlation of the hourly SYM-H mean at t (records starting in hour t) with OMNI dst at t+lag, 1995 .. 2020, levels and first differences",
-    "levels": {
-      "-2": 0.8674,
-      "-1": 0.9079,
-      "0": 0.9362,
-      "+1": 0.9162,
-      "+2": 0.8783
-    },
-    "first_differences": {
-      "-2": -0.0621,
-      "-1": 0.2212,
-      "0": 0.8733,
-      "+1": 0.3224,
-      "+2": -0.0251
-    },
-    "first_differences_by_period_lag_-1_0_+1": {
-      "1995..2004": [
-        0.226,
-        0.888,
-        0.328
-      ],
-      "2005..2016": [
-        0.217,
-        0.868,
-        0.32
-      ],
-      "2017..2020": [
-        0.21,
-        0.811,
-        0.3
-      ]
-    },
-    "conclusion": "OMNI hour t and the minutes of hour t are the same interval (sharp peak at lag 0 in every period); no one hour offset that would hand the model the target"
+  "causality": "row t uses only 5 minute records that start inside hour t; tests/test_symh.py changes every record after the end of hour t and checks the features of row t and earlier are unchanged",
+  "xgboost_features": "production 89 plus symh_end and symh_slope30 at lag 0 (91)",
+  "models": "production hyperparameters (PARAMS in scripts/train_xgb.py), storm weight 1, early stopping on validation as in production, seeds 0, 1, 2 for baseline and candidate; production is models/xgb_dst_1h.ubj",
+  "gru": "not run in this experiment; the GRU needs the two features as sequence channels in oculstorm/sequences.py (follow up)"
+ },
+ "alignment_check": {
+  "method": "correlation of the hourly SYM-H mean at t (records starting in hour t) with OMNI dst at t+lag, 1995 .. 2020, levels and first differences (oculstorm.symh.alignment)",
+  "levels": {
+   "-2": 0.8674,
+   "-1": 0.9079,
+   "0": 0.9362,
+   "+1": 0.9162,
+   "+2": 0.8783
   },
-  "bootstrap": {
-    "method": "oculstorm.metrics.block_bootstrap_rmse, paired",
-    "block_hours": 168,
-    "resamples": 2000,
-    "seed": 0,
-    "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent; resamples with no hour of the regime are dropped (valid_resamples)"
+  "first_differences": {
+   "-2": -0.0621,
+   "-1": 0.2212,
+   "0": 0.8733,
+   "+1": 0.3224,
+   "+2": -0.0251
   },
-  "baseline_check": "the seed 0 baseline retrained here gives the same validation predictions as models/xgb_dst_1h.ubj (RMSE 2.6565, best iteration 2151)",
-  "runs": {
-    "baseline_s0": {
-      "trees": 2151,
-      "seconds": 71
-    },
-    "baseline_s1": {
-      "trees": 1838,
-      "seconds": 66
-    },
-    "baseline_s2": {
-      "trees": 1980,
-      "seconds": 80
-    },
-    "symh_s0": {
-      "trees": 2610,
-      "seconds": 92,
-      "gain_share_symh": {
-        "symh_end": 0.3191,
-        "symh_slope30": 0.0949
-      },
-      "gain_rank_symh": {
-        "symh_end": 1,
-        "symh_slope30": 2
-      }
-    },
-    "symh_s1": {
-      "trees": 1933,
-      "seconds": 75,
-      "gain_share_symh": {
-        "symh_end": 0.3338,
-        "symh_slope30": 0.0926
-      },
-      "gain_rank_symh": {
-        "symh_end": 1,
-        "symh_slope30": 2
-      }
-    },
-    "symh_s2": {
-      "trees": 2235,
-      "seconds": 92,
-      "gain_share_symh": {
-        "symh_end": 0.2819,
-        "symh_slope30": 0.1254
-      },
-      "gain_rank_symh": {
-        "symh_end": 1,
-        "symh_slope30": 2
-      }
-    }
-  },
-  "comparisons": {
-    "symh_s0_vs_baseline_s0": {
-      "all": {
-        "n_hours": 35064,
-        "rmse_persistence": 3.3704,
-        "rmse_baseline": 2.6565,
-        "rmse_candidate": 2.4326,
-        "skill_baseline": 0.3788,
-        "skill_candidate": 0.4791,
-        "mse_change_pct": -16.14,
-        "mse_change_pct_ci95": [
-          -17.61,
-          -14.62
-        ],
-        "rmse_difference": -0.2239,
-        "rmse_difference_ci95": [
-          -0.2474,
-          -0.2002
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "quiet (Dst > -50)": {
-        "n_hours": 34702,
-        "rmse_persistence": 3.2359,
-        "rmse_baseline": 2.5678,
-        "rmse_candidate": 2.3453,
-        "skill_baseline": 0.3703,
-        "skill_candidate": 0.4747,
-        "mse_change_pct": -16.58,
-        "mse_change_pct_ci95": [
-          -17.83,
-          -15.15
-        ],
-        "rmse_difference": -0.2225,
-        "rmse_difference_ci95": [
-          -0.2439,
-          -0.2005
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "storm (Dst <= -50)": {
-        "n_hours": 362,
-        "rmse_persistence": 9.8253,
-        "rmse_baseline": 7.1727,
-        "rmse_candidate": 6.7754,
-        "skill_baseline": 0.4671,
-        "skill_candidate": 0.5245,
-        "mse_change_pct": -10.77,
-        "mse_change_pct_ci95": [
-          -22.52,
-          -1.46
-        ],
-        "rmse_difference": -0.3974,
-        "rmse_difference_ci95": [
-          -0.8507,
-          -0.0518
-        ],
-        "share_candidate_better": 0.989,
-        "valid_resamples": 2000
-      },
-      "intense (Dst <= -100)": {
-        "n_hours": 35,
-        "rmse_persistence": 15.9553,
-        "rmse_baseline": 11.6867,
-        "rmse_candidate": 10.6276,
-        "skill_baseline": 0.4635,
-        "skill_candidate": 0.5563,
-        "mse_change_pct": -17.3,
-        "mse_change_pct_ci95": [
-          -47.73,
-          10.31
-        ],
-        "rmse_difference": -1.0592,
-        "rmse_difference_ci95": [
-          -3.8614,
-          0.5249
-        ],
-        "share_candidate_better": 0.816,
-        "valid_resamples": 1924
-      }
-    },
-    "symh_s1_vs_baseline_s1": {
-      "all": {
-        "n_hours": 35064,
-        "rmse_persistence": 3.3704,
-        "rmse_baseline": 2.6613,
-        "rmse_candidate": 2.4332,
-        "skill_baseline": 0.3765,
-        "skill_candidate": 0.4788,
-        "mse_change_pct": -16.41,
-        "mse_change_pct_ci95": [
-          -17.88,
-          -14.83
-        ],
-        "rmse_difference": -0.2281,
-        "rmse_difference_ci95": [
-          -0.2523,
-          -0.2029
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "quiet (Dst > -50)": {
-        "n_hours": 34702,
-        "rmse_persistence": 3.2359,
-        "rmse_baseline": 2.5699,
-        "rmse_candidate": 2.3456,
-        "skill_baseline": 0.3693,
-        "skill_candidate": 0.4746,
-        "mse_change_pct": -16.69,
-        "mse_change_pct_ci95": [
-          -17.99,
-          -15.22
-        ],
-        "rmse_difference": -0.2243,
-        "rmse_difference_ci95": [
-          -0.2461,
-          -0.2007
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "storm (Dst <= -50)": {
-        "n_hours": 362,
-        "rmse_persistence": 9.8253,
-        "rmse_baseline": 7.2734,
-        "rmse_candidate": 6.7833,
-        "skill_baseline": 0.452,
-        "skill_candidate": 0.5234,
-        "mse_change_pct": -13.02,
-        "mse_change_pct_ci95": [
-          -25.41,
-          -2.07
-        ],
-        "rmse_difference": -0.4901,
-        "rmse_difference_ci95": [
-          -1.0034,
-          -0.0738
-        ],
-        "share_candidate_better": 0.991,
-        "valid_resamples": 2000
-      },
-      "intense (Dst <= -100)": {
-        "n_hours": 35,
-        "rmse_persistence": 15.9553,
-        "rmse_baseline": 11.9009,
-        "rmse_candidate": 10.914,
-        "skill_baseline": 0.4436,
-        "skill_candidate": 0.5321,
-        "mse_change_pct": -15.9,
-        "mse_change_pct_ci95": [
-          -44.47,
-          14.53
-        ],
-        "rmse_difference": -0.9869,
-        "rmse_difference_ci95": [
-          -3.6547,
-          0.7877
-        ],
-        "share_candidate_better": 0.801,
-        "valid_resamples": 1924
-      }
-    },
-    "symh_s2_vs_baseline_s2": {
-      "all": {
-        "n_hours": 35064,
-        "rmse_persistence": 3.3704,
-        "rmse_baseline": 2.656,
-        "rmse_candidate": 2.4338,
-        "skill_baseline": 0.379,
-        "skill_candidate": 0.4786,
-        "mse_change_pct": -16.03,
-        "mse_change_pct_ci95": [
-          -17.56,
-          -14.44
-        ],
-        "rmse_difference": -0.2222,
-        "rmse_difference_ci95": [
-          -0.2466,
-          -0.1981
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "quiet (Dst > -50)": {
-        "n_hours": 34702,
-        "rmse_persistence": 3.2359,
-        "rmse_baseline": 2.5668,
-        "rmse_candidate": 2.3471,
-        "skill_baseline": 0.3708,
-        "skill_candidate": 0.4739,
-        "mse_change_pct": -16.39,
-        "mse_change_pct_ci95": [
-          -17.66,
-          -14.95
-        ],
-        "rmse_difference": -0.2197,
-        "rmse_difference_ci95": [
-          -0.2398,
-          -0.1977
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "storm (Dst <= -50)": {
-        "n_hours": 362,
-        "rmse_persistence": 9.8253,
-        "rmse_baseline": 7.1906,
-        "rmse_candidate": 6.7573,
-        "skill_baseline": 0.4644,
-        "skill_candidate": 0.527,
-        "mse_change_pct": -11.69,
-        "mse_change_pct_ci95": [
-          -23.95,
-          -0.91
-        ],
-        "rmse_difference": -0.4332,
-        "rmse_difference_ci95": [
-          -0.9299,
-          -0.0291
-        ],
-        "share_candidate_better": 0.983,
-        "valid_resamples": 2000
-      },
-      "intense (Dst <= -100)": {
-        "n_hours": 35,
-        "rmse_persistence": 15.9553,
-        "rmse_baseline": 11.6388,
-        "rmse_candidate": 10.7224,
-        "skill_baseline": 0.4679,
-        "skill_candidate": 0.5484,
-        "mse_change_pct": -15.13,
-        "mse_change_pct_ci95": [
-          -43.64,
-          16.91
-        ],
-        "rmse_difference": -0.9164,
-        "rmse_difference_ci95": [
-          -3.5187,
-          0.885
-        ],
-        "share_candidate_better": 0.786,
-        "valid_resamples": 1924
-      }
-    },
-    "symh_seed_mean_vs_baseline_seed_mean": {
-      "all": {
-        "n_hours": 35064,
-        "rmse_persistence": 3.3704,
-        "rmse_baseline": 2.6535,
-        "rmse_candidate": 2.4289,
-        "skill_baseline": 0.3802,
-        "skill_candidate": 0.4807,
-        "mse_change_pct": -16.21,
-        "mse_change_pct_ci95": [
-          -17.68,
-          -14.68
-        ],
-        "rmse_difference": -0.2246,
-        "rmse_difference_ci95": [
-          -0.2483,
-          -0.2009
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "quiet (Dst > -50)": {
-        "n_hours": 34702,
-        "rmse_persistence": 3.2359,
-        "rmse_baseline": 2.5645,
-        "rmse_candidate": 2.3421,
-        "skill_baseline": 0.3719,
-        "skill_candidate": 0.4761,
-        "mse_change_pct": -16.59,
-        "mse_change_pct_ci95": [
-          -17.85,
-          -15.16
-        ],
-        "rmse_difference": -0.2224,
-        "rmse_difference_ci95": [
-          -0.2432,
-          -0.2001
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "storm (Dst <= -50)": {
-        "n_hours": 362,
-        "rmse_persistence": 9.8253,
-        "rmse_baseline": 7.1824,
-        "rmse_candidate": 6.7522,
-        "skill_baseline": 0.4656,
-        "skill_candidate": 0.5277,
-        "mse_change_pct": -11.62,
-        "mse_change_pct_ci95": [
-          -23.72,
-          -1.52
-        ],
-        "rmse_difference": -0.4302,
-        "rmse_difference_ci95": [
-          -0.9085,
-          -0.0546
-        ],
-        "share_candidate_better": 0.987,
-        "valid_resamples": 2000
-      },
-      "intense (Dst <= -100)": {
-        "n_hours": 35,
-        "rmse_persistence": 15.9553,
-        "rmse_baseline": 11.6674,
-        "rmse_candidate": 10.7243,
-        "skill_baseline": 0.4653,
-        "skill_candidate": 0.5482,
-        "mse_change_pct": -15.51,
-        "mse_change_pct_ci95": [
-          -45.24,
-          15.3
-        ],
-        "rmse_difference": -0.9431,
-        "rmse_difference_ci95": [
-          -3.6665,
-          0.8128
-        ],
-        "share_candidate_better": 0.796,
-        "valid_resamples": 1924
-      }
-    },
-    "symh_s0_vs_production": {
-      "all": {
-        "n_hours": 35064,
-        "rmse_persistence": 3.3704,
-        "rmse_baseline": 2.6565,
-        "rmse_candidate": 2.4326,
-        "skill_baseline": 0.3788,
-        "skill_candidate": 0.4791,
-        "mse_change_pct": -16.14,
-        "mse_change_pct_ci95": [
-          -17.61,
-          -14.62
-        ],
-        "rmse_difference": -0.2239,
-        "rmse_difference_ci95": [
-          -0.2474,
-          -0.2002
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "quiet (Dst > -50)": {
-        "n_hours": 34702,
-        "rmse_persistence": 3.2359,
-        "rmse_baseline": 2.5678,
-        "rmse_candidate": 2.3453,
-        "skill_baseline": 0.3703,
-        "skill_candidate": 0.4747,
-        "mse_change_pct": -16.58,
-        "mse_change_pct_ci95": [
-          -17.83,
-          -15.15
-        ],
-        "rmse_difference": -0.2225,
-        "rmse_difference_ci95": [
-          -0.2439,
-          -0.2005
-        ],
-        "share_candidate_better": 1.0,
-        "valid_resamples": 2000
-      },
-      "storm (Dst <= -50)": {
-        "n_hours": 362,
-        "rmse_persistence": 9.8253,
-        "rmse_baseline": 7.1727,
-        "rmse_candidate": 6.7754,
-        "skill_baseline": 0.4671,
-        "skill_candidate": 0.5245,
-        "mse_change_pct": -10.77,
-        "mse_change_pct_ci95": [
-          -22.52,
-          -1.46
-        ],
-        "rmse_difference": -0.3974,
-        "rmse_difference_ci95": [
-          -0.8507,
-          -0.0518
-        ],
-        "share_candidate_better": 0.989,
-        "valid_resamples": 2000
-      },
-      "intense (Dst <= -100)": {
-        "n_hours": 35,
-        "rmse_persistence": 15.9553,
-        "rmse_baseline": 11.6867,
-        "rmse_candidate": 10.6276,
-        "skill_baseline": 0.4635,
-        "skill_candidate": 0.5563,
-        "mse_change_pct": -17.3,
-        "mse_change_pct_ci95": [
-          -47.73,
-          10.31
-        ],
-        "rmse_difference": -1.0592,
-        "rmse_difference_ci95": [
-          -3.8614,
-          0.5249
-        ],
-        "share_candidate_better": 0.816,
-        "valid_resamples": 1924
-      }
-    }
-  },
-  "transfer_check_usgs_ux3": {
-    "source": "USGS geomagnetism web service, id USGS, element UX3, 1 minute, 2019-09-01 .. 2020-10-31 (validation years); 5 minute means need 3 of 5 minutes, then the same end_of_hour_features",
-    "models": "the three SYM-H candidate seeds, unchanged; seed mean compared with the baseline seed mean",
-    "coverage_note": "UX3 has no data in 2020-07 and almost none in 2020-08 and has spikes up to 12795 nT (2020-02, 2020-09, 2020-10); the SYM-H model never saw a missing value, so hours without both UX3 features use the baseline model",
-    "raw": {
-      "despiked": false,
-      "window": "2019-09-01 .. 2020-10-31 (validation hours, target time)",
-      "features": {
-        "ux3_missing_share": 0.2696,
-        "hours": 10248,
-        "hours_with_both_features": 7471,
-        "corr_with_symh": {
-          "symh_end": 0.0309,
-          "symh_slope30": 0.0503,
-          "symh_mean60": 0.3043
-        },
-        "std_ratio_ux3_over_symh": {
-          "symh_end": 18.256,
-          "symh_slope30": 12.086
-        },
-        "fallback_rule": "hours without both UX3 features use the baseline seed mean (the SYM-H model never saw a missing value)",
-        "hours_scored_with_ux3": 7471
-      },
-      "regimes": {
-        "all_window_with_fallback": {
-          "all": {
-            "n_hours": 10248,
-            "rmse_persistence": 2.8733,
-            "rmse_baseline": 2.2712,
-            "rmse_symh": 2.0551,
-            "rmse_ux3": 2.2047,
-            "mse_change_pct_symh": -18.12,
-            "mse_change_pct_symh_ci95": [
-              -20.22,
-              -15.96
-            ],
-            "mse_change_pct_ux3": -5.77,
-            "mse_change_pct_ux3_ci95": [
-              -10.15,
-              -1.19
-            ],
-            "share_of_gain_kept": 0.318
-          },
-          "quiet (Dst > -50)": {
-            "n_hours": 10213,
-            "rmse_persistence": 2.8515,
-            "rmse_baseline": 2.2648,
-            "rmse_symh": 2.0479,
-            "rmse_ux3": 2.1993,
-            "mse_change_pct_symh": -18.24,
-            "mse_change_pct_symh_ci95": [
-              -20.36,
-              -15.95
-            ],
-            "mse_change_pct_ux3": -5.7,
-            "mse_change_pct_ux3_ci95": [
-              -10.04,
-              -1.13
-            ],
-            "share_of_gain_kept": 0.313
-          },
-          "storm (Dst <= -50)": {
-            "n_hours": 35,
-            "rmse_persistence": 6.6762,
-            "rmse_baseline": 3.6841,
-            "rmse_symh": 3.5855,
-            "rmse_ux3": 3.4393,
-            "mse_change_pct_symh": -5.28,
-            "mse_change_pct_symh_ci95": [
-              -36.62,
-              20.77
-            ],
-            "mse_change_pct_ux3": -12.85,
-            "mse_change_pct_ux3_ci95": [
-              -42.18,
-              -0.68
-            ],
-            "share_of_gain_kept": 2.432
-          }
-        },
-        "ux3_available_only": {
-          "all": {
-            "n_hours": 7471,
-            "rmse_persistence": 2.7943,
-            "rmse_baseline": 2.2153,
-            "rmse_symh": 1.9903,
-            "rmse_ux3": 2.1212,
-            "mse_change_pct_symh": -19.29,
-            "mse_change_pct_symh_ci95": [
-              -21.65,
-              -16.63
-            ],
-            "mse_change_pct_ux3": -8.31,
-            "mse_change_pct_ux3_ci95": [
-              -13.98,
-              -1.73
-            ],
-            "share_of_gain_kept": 0.431
-          },
-          "quiet (Dst > -50)": {
-            "n_hours": 7446,
-            "rmse_persistence": 2.7736,
-            "rmse_baseline": 2.2106,
-            "rmse_symh": 1.9843,
-            "rmse_ux3": 2.1179,
-            "mse_change_pct_symh": -19.42,
-            "mse_change_pct_symh_ci95": [
-              -21.88,
-              -16.75
-            ],
-            "mse_change_pct_ux3": -8.21,
-            "mse_change_pct_ux3_ci95": [
-              -13.83,
-              -1.69
-            ],
-            "share_of_gain_kept": 0.423
-          },
-          "storm (Dst <= -50)": {
-            "n_hours": 25,
-            "rmse_persistence": 6.4931,
-            "rmse_baseline": 3.3445,
-            "rmse_symh": 3.3191,
-            "rmse_ux3": 2.9571,
-            "mse_change_pct_symh": -1.52,
-            "mse_change_pct_symh_ci95": [
-              -40.16,
-              25.18
-            ],
-            "mse_change_pct_ux3": -21.83,
-            "mse_change_pct_ux3_ci95": [
-              -54.44,
-              -3.41
-            ],
-            "share_of_gain_kept": 14.398
-          }
-        }
-      }
-    },
-    "despiked": {
-      "despiked": true,
-      "window": "2019-09-01 .. 2020-10-31 (validation hours, target time)",
-      "features": {
-        "ux3_missing_share": 0.2708,
-        "hours": 10248,
-        "hours_with_both_features": 7456,
-        "corr_with_symh": {
-          "symh_end": 0.6356,
-          "symh_slope30": 0.3675,
-          "symh_mean60": 0.7944
-        },
-        "std_ratio_ux3_over_symh": {
-          "symh_end": 1.067,
-          "symh_slope30": 1.781
-        },
-        "fallback_rule": "hours without both UX3 features use the baseline seed mean (the SYM-H model never saw a missing value)",
-        "hours_scored_with_ux3": 7456
-      },
-      "regimes": {
-        "all_window_with_fallback": {
-          "all": {
-            "n_hours": 10248,
-            "rmse_persistence": 2.8733,
-            "rmse_baseline": 2.2712,
-            "rmse_symh": 2.0551,
-            "rmse_ux3": 2.167,
-            "mse_change_pct_symh": -18.12,
-            "mse_change_pct_symh_ci95": [
-              -20.22,
-              -15.96
-            ],
-            "mse_change_pct_ux3": -8.97,
-            "mse_change_pct_ux3_ci95": [
-              -11.61,
-              -6.77
-            ],
-            "share_of_gain_kept": 0.495
-          },
-          "quiet (Dst > -50)": {
-            "n_hours": 10213,
-            "rmse_persistence": 2.8515,
-            "rmse_baseline": 2.2648,
-            "rmse_symh": 2.0479,
-            "rmse_ux3": 2.1613,
-            "mse_change_pct_symh": -18.24,
-            "mse_change_pct_symh_ci95": [
-              -20.36,
-              -15.95
-            ],
-            "mse_change_pct_ux3": -8.93,
-            "mse_change_pct_ux3_ci95": [
-              -11.55,
-              -6.68
-            ],
-            "share_of_gain_kept": 0.49
-          },
-          "storm (Dst <= -50)": {
-            "n_hours": 35,
-            "rmse_persistence": 6.6762,
-            "rmse_baseline": 3.6841,
-            "rmse_symh": 3.5855,
-            "rmse_ux3": 3.4391,
-            "mse_change_pct_symh": -5.28,
-            "mse_change_pct_symh_ci95": [
-              -36.62,
-              20.77
-            ],
-            "mse_change_pct_ux3": -12.86,
-            "mse_change_pct_ux3_ci95": [
-              -42.18,
-              -0.68
-            ],
-            "share_of_gain_kept": 2.434
-          }
-        },
-        "ux3_available_only": {
-          "all": {
-            "n_hours": 7456,
-            "rmse_persistence": 2.7953,
-            "rmse_baseline": 2.2145,
-            "rmse_symh": 1.9889,
-            "rmse_ux3": 2.066,
-            "mse_change_pct_symh": -19.34,
-            "mse_change_pct_symh_ci95": [
-              -21.7,
-              -16.73
-            ],
-            "mse_change_pct_ux3": -12.96,
-            "mse_change_pct_ux3_ci95": [
-              -15.68,
-              -10.22
-            ],
-            "share_of_gain_kept": 0.67
-          },
-          "quiet (Dst > -50)": {
-            "n_hours": 7431,
-            "rmse_persistence": 2.7746,
-            "rmse_baseline": 2.2098,
-            "rmse_symh": 1.9829,
-            "rmse_ux3": 2.0624,
-            "mse_change_pct_symh": -19.48,
-            "mse_change_pct_symh_ci95": [
-              -21.93,
-              -16.78
-            ],
-            "mse_change_pct_ux3": -12.89,
-            "mse_change_pct_ux3_ci95": [
-              -15.61,
-              -10.11
-            ],
-            "share_of_gain_kept": 0.662
-          },
-          "storm (Dst <= -50)": {
-            "n_hours": 25,
-            "rmse_persistence": 6.4931,
-            "rmse_baseline": 3.3445,
-            "rmse_symh": 3.3191,
-            "rmse_ux3": 2.9568,
-            "mse_change_pct_symh": -1.52,
-            "mse_change_pct_symh_ci95": [
-              -40.16,
-              25.18
-            ],
-            "mse_change_pct_ux3": -21.84,
-            "mse_change_pct_ux3_ci95": [
-              -54.44,
-              -3.42
-            ],
-            "share_of_gain_kept": 14.408
-          }
-        }
-      }
-    },
-    "despike_rule": "causal: a minute is dropped when |UX3| > 300 nT or it is more than 15 nT from the median of the previous 15 minutes",
-    "conclusion": "raw UX3 keeps about a third of the SYM-H gain over the window (MSE -5.8% against -18.1%); with the causal despike it keeps half (MSE -9.0%, 95% interval -11.6 to -6.8) and two thirds on hours with UX3 data (-13.0% against -19.3%). The live source loses part of the gain, not most of it, but it needs despiking and a fallback for gaps"
-  },
-  "verdict": "XGBoost seed mean: overall validation MSE -16.2% (95% interval -17.7 to -14.7), quiet -16.6%, storm -11.6% (-23.7 to -1.5), intense -15.5% (interval spans zero, 35 hours); every seed alone clears the 2% bar against production with intervals excluding zero. symh_end is the top feature by gain on every seed (28 to 33% of the total gain). The USGS UX3 transfer check keeps 50% of the gain after a causal despike. result:promising for XGBoost on validation; live use needs a real-time source (USGS UX3 or similar) and an owner decision, and the GRU is not measured.",
-  "run_time_seconds": {
-    "symh_download_and_features": null,
-    "xgb_fits": 476,
-    "note": "6 fits with OMP_NUM_THREADS=3 on a shared machine; the transfer check refits the 3 candidate seeds (deterministic, same predictions); the 26 year SYM-H download took several minutes of wall clock and was not timed reliably"
+  "first_differences_by_period_lag_-1_0_+1": {
+   "1995..2004": [
+    0.226,
+    0.888,
+    0.328
+   ],
+   "2005..2016": [
+    0.217,
+    0.868,
+    0.32
+   ],
+   "2017..2020": [
+    0.21,
+    0.811,
+    0.3
+   ]
   }
+ },
+ "bootstrap": {
+  "method": "oculstorm.metrics.paired_comparison (block_bootstrap_rmse, paired)",
+  "block_hours": 168,
+  "resamples": 2000,
+  "seed": 0,
+  "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent; resamples with no hour of the regime are dropped (valid_resamples)"
+ },
+ "baseline_check": {
+  "max_abs_difference_baseline_s0_vs_production_nT": 0.0,
+  "trees_baseline_s0": 2151
+ },
+ "runs": {
+  "baseline_s0": {
+   "trees": 2151,
+   "seconds": 70
+  },
+  "baseline_s1": {
+   "trees": 1838,
+   "seconds": 63
+  },
+  "baseline_s2": {
+   "trees": 1980,
+   "seconds": 69
+  },
+  "symh_s0": {
+   "trees": 2610,
+   "seconds": 94,
+   "gain_share_symh": {
+    "symh_end": 0.3191,
+    "symh_slope30": 0.0949
+   },
+   "gain_rank_symh": {
+    "symh_end": 1,
+    "symh_slope30": 2
+   }
+  },
+  "symh_s1": {
+   "trees": 1933,
+   "seconds": 72,
+   "gain_share_symh": {
+    "symh_end": 0.3338,
+    "symh_slope30": 0.0926
+   },
+   "gain_rank_symh": {
+    "symh_end": 1,
+    "symh_slope30": 2
+   }
+  },
+  "symh_s2": {
+   "trees": 2235,
+   "seconds": 89,
+   "gain_share_symh": {
+    "symh_end": 0.2819,
+    "symh_slope30": 0.1254
+   },
+   "gain_rank_symh": {
+    "symh_end": 1,
+    "symh_slope30": 2
+   }
+  }
+ },
+ "comparisons": {
+  "symh_s0_vs_baseline_s0": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.4326,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.4791,
+    "mse_change_pct": -16.14,
+    "mse_change_pct_ci95": [
+     -17.61,
+     -14.62
+    ],
+    "rmse_difference": -0.2239,
+    "rmse_difference_ci95": [
+     -0.2474,
+     -0.2002
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.3453,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.4747,
+    "mse_change_pct": -16.58,
+    "mse_change_pct_ci95": [
+     -17.83,
+     -15.15
+    ],
+    "rmse_difference": -0.2225,
+    "rmse_difference_ci95": [
+     -0.2439,
+     -0.2005
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 6.7754,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.5245,
+    "mse_change_pct": -10.77,
+    "mse_change_pct_ci95": [
+     -22.52,
+     -1.46
+    ],
+    "rmse_difference": -0.3974,
+    "rmse_difference_ci95": [
+     -0.8507,
+     -0.0518
+    ],
+    "share_candidate_better": 0.989,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 10.6276,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.5563,
+    "mse_change_pct": -17.3,
+    "mse_change_pct_ci95": [
+     -47.73,
+     10.31
+    ],
+    "rmse_difference": -1.0592,
+    "rmse_difference_ci95": [
+     -3.8614,
+     0.5249
+    ],
+    "share_candidate_better": 0.816,
+    "valid_resamples": 1924
+   }
+  },
+  "symh_s1_vs_baseline_s1": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6613,
+    "rmse_candidate": 2.4332,
+    "skill_baseline": 0.3765,
+    "skill_candidate": 0.4788,
+    "mse_change_pct": -16.41,
+    "mse_change_pct_ci95": [
+     -17.88,
+     -14.83
+    ],
+    "rmse_difference": -0.2281,
+    "rmse_difference_ci95": [
+     -0.2523,
+     -0.2029
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5699,
+    "rmse_candidate": 2.3456,
+    "skill_baseline": 0.3693,
+    "skill_candidate": 0.4746,
+    "mse_change_pct": -16.69,
+    "mse_change_pct_ci95": [
+     -17.99,
+     -15.22
+    ],
+    "rmse_difference": -0.2243,
+    "rmse_difference_ci95": [
+     -0.2461,
+     -0.2007
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.2734,
+    "rmse_candidate": 6.7833,
+    "skill_baseline": 0.452,
+    "skill_candidate": 0.5234,
+    "mse_change_pct": -13.02,
+    "mse_change_pct_ci95": [
+     -25.41,
+     -2.07
+    ],
+    "rmse_difference": -0.4901,
+    "rmse_difference_ci95": [
+     -1.0034,
+     -0.0738
+    ],
+    "share_candidate_better": 0.991,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.9009,
+    "rmse_candidate": 10.914,
+    "skill_baseline": 0.4436,
+    "skill_candidate": 0.5321,
+    "mse_change_pct": -15.9,
+    "mse_change_pct_ci95": [
+     -44.47,
+     14.53
+    ],
+    "rmse_difference": -0.9869,
+    "rmse_difference_ci95": [
+     -3.6547,
+     0.7877
+    ],
+    "share_candidate_better": 0.801,
+    "valid_resamples": 1924
+   }
+  },
+  "symh_s2_vs_baseline_s2": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.656,
+    "rmse_candidate": 2.4338,
+    "skill_baseline": 0.379,
+    "skill_candidate": 0.4786,
+    "mse_change_pct": -16.03,
+    "mse_change_pct_ci95": [
+     -17.56,
+     -14.44
+    ],
+    "rmse_difference": -0.2222,
+    "rmse_difference_ci95": [
+     -0.2466,
+     -0.1981
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5668,
+    "rmse_candidate": 2.3471,
+    "skill_baseline": 0.3708,
+    "skill_candidate": 0.4739,
+    "mse_change_pct": -16.39,
+    "mse_change_pct_ci95": [
+     -17.66,
+     -14.95
+    ],
+    "rmse_difference": -0.2197,
+    "rmse_difference_ci95": [
+     -0.2398,
+     -0.1977
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1906,
+    "rmse_candidate": 6.7573,
+    "skill_baseline": 0.4644,
+    "skill_candidate": 0.527,
+    "mse_change_pct": -11.69,
+    "mse_change_pct_ci95": [
+     -23.95,
+     -0.91
+    ],
+    "rmse_difference": -0.4332,
+    "rmse_difference_ci95": [
+     -0.9299,
+     -0.0291
+    ],
+    "share_candidate_better": 0.983,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6388,
+    "rmse_candidate": 10.7224,
+    "skill_baseline": 0.4679,
+    "skill_candidate": 0.5484,
+    "mse_change_pct": -15.13,
+    "mse_change_pct_ci95": [
+     -43.64,
+     16.91
+    ],
+    "rmse_difference": -0.9164,
+    "rmse_difference_ci95": [
+     -3.5187,
+     0.885
+    ],
+    "share_candidate_better": 0.786,
+    "valid_resamples": 1924
+   }
+  },
+  "symh_seed_mean_vs_baseline_seed_mean": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6535,
+    "rmse_candidate": 2.4289,
+    "skill_baseline": 0.3802,
+    "skill_candidate": 0.4807,
+    "mse_change_pct": -16.21,
+    "mse_change_pct_ci95": [
+     -17.68,
+     -14.68
+    ],
+    "rmse_difference": -0.2246,
+    "rmse_difference_ci95": [
+     -0.2483,
+     -0.2009
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5645,
+    "rmse_candidate": 2.3421,
+    "skill_baseline": 0.3719,
+    "skill_candidate": 0.4761,
+    "mse_change_pct": -16.59,
+    "mse_change_pct_ci95": [
+     -17.85,
+     -15.16
+    ],
+    "rmse_difference": -0.2224,
+    "rmse_difference_ci95": [
+     -0.2432,
+     -0.2001
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1824,
+    "rmse_candidate": 6.7522,
+    "skill_baseline": 0.4656,
+    "skill_candidate": 0.5277,
+    "mse_change_pct": -11.62,
+    "mse_change_pct_ci95": [
+     -23.72,
+     -1.52
+    ],
+    "rmse_difference": -0.4302,
+    "rmse_difference_ci95": [
+     -0.9085,
+     -0.0546
+    ],
+    "share_candidate_better": 0.987,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6674,
+    "rmse_candidate": 10.7243,
+    "skill_baseline": 0.4653,
+    "skill_candidate": 0.5482,
+    "mse_change_pct": -15.51,
+    "mse_change_pct_ci95": [
+     -45.24,
+     15.3
+    ],
+    "rmse_difference": -0.9431,
+    "rmse_difference_ci95": [
+     -3.6665,
+     0.8128
+    ],
+    "share_candidate_better": 0.796,
+    "valid_resamples": 1924
+   }
+  },
+  "symh_s0_vs_production": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.4326,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.4791,
+    "mse_change_pct": -16.14,
+    "mse_change_pct_ci95": [
+     -17.61,
+     -14.62
+    ],
+    "rmse_difference": -0.2239,
+    "rmse_difference_ci95": [
+     -0.2474,
+     -0.2002
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.3453,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.4747,
+    "mse_change_pct": -16.58,
+    "mse_change_pct_ci95": [
+     -17.83,
+     -15.15
+    ],
+    "rmse_difference": -0.2225,
+    "rmse_difference_ci95": [
+     -0.2439,
+     -0.2005
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 6.7754,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.5245,
+    "mse_change_pct": -10.77,
+    "mse_change_pct_ci95": [
+     -22.52,
+     -1.46
+    ],
+    "rmse_difference": -0.3974,
+    "rmse_difference_ci95": [
+     -0.8507,
+     -0.0518
+    ],
+    "share_candidate_better": 0.989,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 10.6276,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.5563,
+    "mse_change_pct": -17.3,
+    "mse_change_pct_ci95": [
+     -47.73,
+     10.31
+    ],
+    "rmse_difference": -1.0592,
+    "rmse_difference_ci95": [
+     -3.8614,
+     0.5249
+    ],
+    "share_candidate_better": 0.816,
+    "valid_resamples": 1924
+   }
+  }
+ },
+ "meets_retrain_policy_bar": {
+  "symh_s0_vs_baseline_s0": true,
+  "symh_s1_vs_baseline_s1": true,
+  "symh_s2_vs_baseline_s2": true,
+  "symh_seed_mean_vs_baseline_seed_mean": true,
+  "symh_s0_vs_production": true
+ },
+ "verdict": "XGBoost seed mean: overall validation MSE -16.21% (95% interval -17.68 to -14.68), storm -11.62% (-23.72 to -1.52). Live use needs a real-time SYM-H like source that production does not have: owner decision before any retrain.",
+ "run_time_seconds": {
+  "symh_download_and_features": 102,
+  "xgb_fits": 457,
+  "total": 560
+ }
 }
