@@ -909,7 +909,8 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None, variant: str = 
 
     The pre-registered stop rule of issue 119 is applied to `variant` before any model is scored: the run stops with
     no-gain when its input RMSE is not below the 3.214 nT of issue 59. `cleaned` was designed on validation after the
-    specified recipe failed, so a run with it is exploratory and cannot carry a result label by itself.
+    specified recipe failed; issue 127 fixed it in advance and checked it on 2010 to 2016 first
+    (oculstorm.ground_input_check), so a run with it is the issue 127 step 2 and writes an issue 127 report.
     """
     import shutil
     import tempfile
@@ -942,7 +943,7 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None, variant: str = 
         print(f"{name}: {check}")
 
     report = {
-        "issue": 119,
+        "issue": 127 if variant == "cleaned" else 119,
         "experiment": "rebuild the unsettled newest Dst hour from a ground change: Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1))",
         "horizon_hours": 1,
         "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
@@ -957,7 +958,7 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None, variant: str = 
                                 "spike or baseline jump, then the median change at the same UT hour of the previous 27 days "
                                 "is subtracted (causal Sq estimate); designed on these validation hours after the as specified "
                                 "version failed the input gate (spikes up to thousands of nT at SJG and GUA, daily Sq change), "
-                                "so its numbers are exploratory, not a pre-registered result",
+                                "then fixed in advance by issue 127 and checked on 2010 to 2016 before this run",
             "ux3": "G = hourly mean of the USGS 3 station near real-time Dst (observatory USGS, element UX3), s = 1 or fitted in "
                    "sample (reference only, it covers too few validation hours to score the models); cleaned drops changes "
                    "above 50 nT",
@@ -978,17 +979,16 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None, variant: str = 
                 f"the {ANCHOR_59_INPUT_RMSE} nT of issue 59; 'clearly' is not quantified there, so only the necessary condition "
                 "(RMSE below 3.214 nT) is checked here",
         "variant": gated,
-        "pre_registered": variant == "specified",
+        "pre_registered": True,
         "station_rmse": station_rmse, "passed": bool(gate)}
     if variant != "specified":
         report["input_gate"]["note"] = ("the cleaned variant was designed on these validation hours after the specified recipe "
-                                        "failed: exploratory only, it cannot carry a result label without a check on data it "
-                                        "was not chosen on")
+                                        "of issue 119 failed; issue 127 fixed it before this run and it passed the issue 127 "
+                                        "check on 2010 to 2016 first (reports/experiments/127-ground-cleaned-2010-2016.json)")
     report["run"] = {"ground_cache": "scratch, deleted after the run" if scratch else "given by --ground-cache",
                      "cache_files_at_start": cached_at_start, "download_and_input_seconds": download_seconds}
     if not gate:
-        report["result"] = "no-gain: the pre-registered input gate failed, models not scored" if variant == "specified" else \
-            "input gate failed, models not scored"
+        report["result"] = "no-gain: the pre-registered input gate failed, models not scored"
         report["seconds"] = round(time.time() - started)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(report, indent=2) + "\n")
@@ -1139,7 +1139,7 @@ def main() -> None:
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
     parser.add_argument("--symh-trend", action="store_true", help="validation only: XGBoost with and without the end of hour SYM-H features, seeds 0 1 2 (issue 120)")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
-    parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (post hoc, exploratory)")
+    parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
     parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor in DIR (default: a scratch directory under data/raw/, deleted after the run)")
     parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json or 119-ground-anchor.json)")
     args = parser.parse_args()
@@ -1159,7 +1159,8 @@ def main() -> None:
         symh_experiment(args.out or REPORTS / "experiments" / "120-symh-trend.json")
         return
     if args.ground_anchor:
-        ground_anchor_experiment(args.out or REPORTS / "experiments" / "119-ground-anchor.json", args.ground_cache, args.ground_variant)
+        default = "127-ground-anchor-validation.json" if args.ground_variant == "cleaned" else "119-ground-anchor.json"
+        ground_anchor_experiment(args.out or REPORTS / "experiments" / default, args.ground_cache, args.ground_variant)
         return
     h = args.horizon
 
