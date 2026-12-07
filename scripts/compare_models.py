@@ -5,7 +5,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --shrink [--out PATH]
        python scripts/compare_models.py --bias-correct [--out PATH]
        python scripts/compare_models.py --anchor-correct [--out PATH]
-       python scripts/compare_models.py --ground-anchor [--ground-cache DIR] [--out PATH]
+       python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -31,7 +31,8 @@ quick-look errors; persistence stays the uncorrected quick-look value.
 With --ground-anchor (experiment, validation only, issue 119) the newest Dst hour of the same
 copies is instead rebuilt as the settled previous hour plus the hourly change of the USGS ground
 magnetometers (oculstorm.ground_dst), downloaded for the validation years into --ground-cache (by
-default a scratch directory under data/raw/ that is deleted at the end).
+default a scratch directory under data/raw/ that is deleted at the end). The input gate of the issue
+is applied to the chosen ground variant before any model is scored.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -743,8 +744,17 @@ def ground_inputs(hours: pd.DatetimeIndex, settled: pd.Series, cache: Path) -> d
     return {"rebuilt": rebuilt, "scales": scales, "alignment": alignment, "per_station": per_station, "checks": checks}
 
 
-def ground_anchor_experiment(out_path: Path, cache: Path | None) -> None:
-    """Validation only: rebuild the newest Dst hour from the settled previous hour plus a ground change (issue 119)."""
+ANCHOR_59_INPUT_RMSE = 3.214  # nT, newest input RMSE of the issue 59 correction on the issue 30 copy (59-anchor-correction.json)
+GROUND_VARIANTS = {"specified": "stations as specified", "cleaned": "stations cleaned"}
+
+
+def ground_anchor_experiment(out_path: Path, cache: Path | None, variant: str = "specified") -> None:
+    """Validation only: rebuild the newest Dst hour from the settled previous hour plus a ground change (issue 119).
+
+    The pre-registered stop rule of issue 119 is applied to `variant` before any model is scored: the run stops with
+    no-gain when its input RMSE is not below the 3.214 nT of issue 59. `cleaned` was designed on validation after the
+    specified recipe failed, so a run with it is exploratory and cannot carry a result label by itself.
+    """
     import shutil
     import tempfile
     from oculstorm.anchor import blend, blend_weight, revision_correction
@@ -768,8 +778,9 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None) -> None:
         if scratch:
             shutil.rmtree(cache, ignore_errors=True)
     download_seconds = round(time.time() - started)
-    rebuilt = ground["rebuilt"]["stations cleaned"]
-    station_rmse = ground["checks"]["stations cleaned"]["all"]["rmse"]
+    gated = GROUND_VARIANTS[variant]
+    rebuilt = ground["rebuilt"][gated]
+    station_rmse = ground["checks"][gated]["all"]["rmse"]
     print(f"alignment {ground['alignment']}\nscales {ground['scales']}\nper station {ground['per_station']}")
     for name, check in ground["checks"].items():
         print(f"{name}: {check}")
@@ -788,8 +799,9 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None) -> None:
                                      "on the settled Dst change of one half of validation, applied to the other half (both ways)",
             "stations cleaned": "as specified, but per station first a change above 50 nT (after the cosine) is dropped as a "
                                 "spike or baseline jump, then the median change at the same UT hour of the previous 27 days "
-                                "is subtracted (causal Sq estimate); the as specified version fails the input gate because "
-                                "of spikes up to thousands of nT at SJG and GUA and the daily Sq change",
+                                "is subtracted (causal Sq estimate); designed on these validation hours after the as specified "
+                                "version failed the input gate (spikes up to thousands of nT at SJG and GUA, daily Sq change), "
+                                "so its numbers are exploratory, not a pre-registered result",
             "ux3": "G = hourly mean of the USGS 3 station near real-time Dst (observatory USGS, element UX3), s = 1 or fitted in "
                    "sample (reference only, it covers too few validation hours to score the models); cleaned drops changes "
                    "above 50 nT",
@@ -804,16 +816,27 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None) -> None:
         "input_error_note": "error of the rebuilt Dst_in(t) against the settled OMNI Dst(t), regimes by Dst(t); the issue 59 "
                             "corrected input has RMSE 3.214 nT on the issue 30 copy (reports/experiments/59-anchor-correction.json)",
     }
-    gate = station_rmse < 3.214 * 0.8
-    report["input_gate"] = {"rule": "go on only if the cleaned station rebuild RMSE is clearly below 3.214 nT (taken as at least 20% lower)",
-                            "station_rmse": station_rmse, "passed": bool(gate)}
+    gate = station_rmse < ANCHOR_59_INPUT_RMSE
+    report["input_gate"] = {
+        "rule": "issue 119, fixed before the run: stop and close as no-gain if the station variant RMSE is not clearly below "
+                f"the {ANCHOR_59_INPUT_RMSE} nT of issue 59; 'clearly' is not quantified there, so only the necessary condition "
+                "(RMSE below 3.214 nT) is checked here",
+        "variant": gated,
+        "pre_registered": variant == "specified",
+        "station_rmse": station_rmse, "passed": bool(gate)}
+    if variant != "specified":
+        report["input_gate"]["note"] = ("the cleaned variant was designed on these validation hours after the specified recipe "
+                                        "failed: exploratory only, it cannot carry a result label without a check on data it "
+                                        "was not chosen on")
     report["run"] = {"ground_cache": "scratch, deleted after the run" if scratch else "given by --ground-cache",
                      "cache_files_at_start": cached_at_start, "download_and_input_seconds": download_seconds}
     if not gate:
+        report["result"] = "no-gain: the pre-registered input gate failed, models not scored" if variant == "specified" else \
+            "input gate failed, models not scored"
         report["seconds"] = round(time.time() - started)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(report, indent=2) + "\n")
-        print("input gate failed, models not scored")
+        print(f"input gate failed ({gated} {station_rmse} nT), models not scored")
         return
 
     copies = {
@@ -910,7 +933,7 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None) -> None:
         "variants": {
             "anchor 59": "issue 59 variant A: Dst_in(t) = QL(t) - e_hat(t) (oculstorm.anchor.revision_correction)",
             "anchor 59 blend": "issue 59 variant B: (1 - k) * anchor 59 + k * F(t | t-1), k cross-fitted on the halves",
-            "ground": "Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1)) with the cleaned station G, settled Dst(t-1) clean as issue 59 assumes; "
+            "ground": f"Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1)) with G of '{gated}', settled Dst(t-1) clean as issue 59 assumes; "
                       "the uncorrected QL(t) where the ground change is missing",
             "ground anchor blend": "w * ground + (1 - w) * anchor 59, w = var(anchor 59 error) / (var ground + var anchor 59) "
                                    "(mean square errors) from one half of validation, applied to the other; anchor 59 where "
@@ -959,6 +982,7 @@ def main() -> None:
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
+    parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (post hoc, exploratory)")
     parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor in DIR (default: a scratch directory under data/raw/, deleted after the run)")
     parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json or 119-ground-anchor.json)")
     args = parser.parse_args()
@@ -975,7 +999,7 @@ def main() -> None:
         anchor_experiment(args.out or REPORTS / "experiments" / "59-anchor-correction.json")
         return
     if args.ground_anchor:
-        ground_anchor_experiment(args.out or REPORTS / "experiments" / "119-ground-anchor.json", args.ground_cache)
+        ground_anchor_experiment(args.out or REPORTS / "experiments" / "119-ground-anchor.json", args.ground_cache, args.ground_variant)
         return
     h = args.horizon
 
