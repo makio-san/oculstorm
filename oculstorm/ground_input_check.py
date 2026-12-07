@@ -33,6 +33,8 @@ START, END = "2010-01-01", "2017-01-01"  # scored hours [START, END), training y
 WARMUP_DAYS = 35  # downloaded before START so the first scored hours have their Sq days and previous hour
 FOLDS = {"2010-2012": ("2010-01-01", "2013-01-01"), "2013-2016": ("2013-01-01", "2017-01-01")}
 ANCHOR_59_INPUT_RMSE = 3.214  # nT, reports/experiments/59-anchor-correction.json, issue 30 copy
+DATA_TYPE = "variation"  # the service default (adjusted) has no values before 2017; variation is the closest archive
+MIN_STATION_COVERAGE = 0.5  # a station with fewer hourly means over the scored hours stops the run
 CLEANED, SPECIFIED, PREVIOUS = "stations cleaned", "stations as specified", "no ground change (Dst(t-1))"
 
 
@@ -99,11 +101,11 @@ def gate(errors: dict[str, pd.Series], settled: pd.Series) -> dict:
 def station_hours(cache: Path, start: str, end: str) -> dict[str, pd.Series]:
     """Hourly H of every station, downloaded in parallel; a month that comes back empty is fetched once more."""
     def one(name: str) -> pd.Series:
-        series = ground_dst.hourly_series(name, "H", start, end, cache)
+        series = ground_dst.hourly_series(name, "H", start, end, cache, data_type=DATA_TYPE)
         for month, count in series.groupby(series.index.to_period("M")).count().items():
             if count == 0:
-                (cache / f"{name}_H_{month.start_time:%Y-%m}.csv").unlink(missing_ok=True)
-        return ground_dst.hourly_series(name, "H", start, end, cache)
+                (cache / f"{name}_H_{DATA_TYPE}_{month.start_time:%Y-%m}.csv").unlink(missing_ok=True)
+        return ground_dst.hourly_series(name, "H", start, end, cache, data_type=DATA_TYPE)
 
     with ThreadPoolExecutor(len(ground_dst.STATIONS)) as pool:
         return dict(zip(ground_dst.STATIONS, pool.map(one, ground_dst.STATIONS)))
@@ -117,6 +119,10 @@ def run(settled_all: pd.Series, cache: Path) -> dict:
     settled = settled_all.reindex(hours).astype(float)
     latitudes = {name: ground_dst.dipole_latitude(*ground_dst.STATIONS[name]) for name in ground_dst.STATIONS}
     hourly = station_hours(cache, first, END)
+    for name, series in hourly.items():
+        coverage = float(series.reindex(hours).notna().mean())
+        if coverage < MIN_STATION_COVERAGE:
+            raise RuntimeError(f"{name}: hourly means on only {coverage:.1%} of the scored hours; check the USGS data type")
     changes = {name: ground_dst.hourly_change(series) for name, series in hourly.items()}
     cleaned = {name: c.reindex(hours) for name, c in cleaned_changes(changes, latitudes).items()}
     specified = {name: c.reindex(hours) for name, c in changes.items()}
@@ -181,7 +187,7 @@ def main() -> None:
                  "for the Sq median; no validation or test hour read, no model run",
         "reproduce": "python -m oculstorm.ground_input_check (needs data/kaggle/omni2_hourly.parquet and the USGS web service)",
         "recipe": {
-            "module": "oculstorm.ground_dst as in PR 126 (commit 834d883), unchanged",
+            "module": "oculstorm.ground_dst as in PR 126 (commit 834d883); cleaning, scale and rebuild unchanged, only an optional data_type argument added to the download",
             "stations cleaned": f"per station HON, SJG, GUA: hourly change of H divided by cos(dipole latitude), changes above "
                                 f"SPIKE_LIMIT = {ground_dst.SPIKE_LIMIT} nT dropped, minus the median change at the same UT hour of "
                                 f"the previous SQ_DAYS = {ground_dst.SQ_DAYS} days, then the mean over the stations that have the hour",
@@ -189,10 +195,15 @@ def main() -> None:
             "scale": "s fitted through the origin on the settled Dst change of one block of years and applied to the other "
                      "(2010 to 2012 and 2013 to 2016, both ways)",
             "rebuild": "Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1)), scored against the settled OMNI Dst(t); regimes by Dst(t)",
+            "data_type": f"USGS type={DATA_TYPE}: the module default (adjusted, used for 2017 to 2020 in issue 119) returns "
+                         "only null values before 2017, so step 1 as written could not run; variation is the archive closest "
+                         "to adjusted (same minutes without the baseline correction, which cancels in hourly changes except "
+                         "at baseline steps). Chosen after the empty download and before any score was computed; a deviation "
+                         "from the issue text, which did not name a data type",
             "dipole_pole": list(ground_dst.DIPOLE_POLE),
             "minimum_minutes_per_hour": ground_dst.MIN_MINUTES,
         },
-        "data_source": "USGS geomagnetism web service, archived 1 minute values (not the first issued real-time minutes); "
+        "data_source": f"USGS geomagnetism web service, archived 1 minute values of type {DATA_TYPE} (not the first issued real-time minutes); "
                        "HON and SJG are also Kyoto Dst stations, so the comparison with settled Dst is optimistic",
         **result,
         "seconds": round(time.time() - started),
