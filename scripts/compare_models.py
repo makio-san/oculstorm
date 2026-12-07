@@ -873,7 +873,8 @@ def ground_inputs(hours: pd.DatetimeIndex, settled: pd.Series, cache: Path) -> d
     per_station = {name: {"dipole_latitude": round(latitudes[name], 2), "hours": int(changes[name].notna().sum()),
                           "corr lag 0 as specified": round(float(changes[name].corr(target_change)), 4),
                           "corr lag 0 cleaned": round(float(cleaned[name].corr(target_change)), 4),
-                          "hours dropped as spikes": int((changes[name].notna() & clean_change(changes[name] / cosine[name]).isna()).sum())}
+                          "hours dropped as spikes": int((changes[name].notna() & clean_change(changes[name] / cosine[name]).isna()).sum()),
+                          "changes by month": {str(m): int(c) for m, c in changes[name].groupby(hours.to_period("M")).count().items()}}
                    for name in STATIONS}
 
     def error_stats(error: pd.Series) -> dict:
