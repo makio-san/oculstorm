@@ -113,9 +113,12 @@ def inverse_variance_weight(error_a, error_b) -> float:
 
 
 def _parse(payload: dict, element: str) -> pd.Series:
-    times = pd.to_datetime(payload["times"], utc=True).tz_localize(None)
+    """Values by minute. Some spans carry sample times a fraction of a minute after the minute (for example
+    00:00:35.909); each is labelled with the minute it falls in, so it stays inside its own hour."""
+    times = pd.to_datetime(payload["times"], utc=True).tz_localize(None).floor("min")
     values = next(v["values"] for v in payload["values"] if v["id"] == element)
-    return pd.Series([np.nan if v is None else float(v) for v in values], index=times, dtype=float)
+    series = pd.Series([np.nan if v is None else float(v) for v in values], index=times, dtype=float)
+    return series[~series.index.duplicated()]
 
 
 def fetch_minutes(observatory: str, element: str, start: pd.Timestamp, end: pd.Timestamp, retries: int = 3,

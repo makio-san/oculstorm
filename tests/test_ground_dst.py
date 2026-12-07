@@ -131,3 +131,12 @@ def test_fetch_minutes_parses_nulls_and_treats_404_as_missing(monkeypatch):
     monkeypatch.setattr(ground_dst.urllib.request, "urlopen", missing)
     out = ground_dst.fetch_minutes("HON", "H", start, end)
     assert len(out) == 4 and out.isna().all()
+
+
+def test_parse_labels_offset_sample_times_with_their_minute():
+    payload = {"times": ["2018-03-01T00:00:35.909Z", "2018-03-01T00:01:35.909Z", "2018-03-01T00:59:35.909Z"],
+               "values": [{"id": "H", "values": [1.0, None, 3.0]}]}
+    series = ground_dst._parse(payload, "H")
+    index = pd.date_range("2018-03-01", periods=60, freq="min")
+    on_grid = series.reindex(index)
+    assert on_grid.iloc[0] == 1.0 and np.isnan(on_grid.iloc[1]) and on_grid.iloc[59] == 3.0
