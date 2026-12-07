@@ -4,7 +4,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from oculstorm.metrics import block_bootstrap_rmse, evaluate, rmse, storm_weights
+from oculstorm.metrics import block_bootstrap_rmse, evaluate, paired_comparison, rmse, storm_weights
 
 
 def test_storm_weights_ramp_from_one_to_peak():
@@ -42,3 +42,28 @@ def test_evaluate_scores_an_empty_regime_as_nan_without_a_warning():
     assert (storm["n_hours"] == 0).all() and storm[["rmse", "mae", "skill_vs_persistence"]].isna().all().all()
     full = scores[(scores["regime"] == "all") & (scores["model"] == "model")].iloc[0]
     assert full["n_hours"] == 3 and np.isclose(full["rmse"], rmse(y.to_numpy(), preds["model"]))
+
+
+def test_paired_comparison_scores_every_regime_and_brackets_the_gain():
+    rng = np.random.default_rng(2)
+    y = np.concatenate([rng.normal(-10, 10, 4800), rng.normal(-120, 20, 200)])
+    reference = y + rng.normal(scale=4.0, size=len(y))
+    baseline = y + rng.normal(scale=2.0, size=len(y))
+    candidate = y + rng.normal(scale=1.0, size=len(y))
+    out = paired_comparison(y, reference, baseline, candidate, n_boot=300, block=50)
+    assert set(out) == {"all", "quiet (Dst > -50)", "storm (Dst <= -50)", "intense (Dst <= -100)"}
+    overall = out["all"]
+    assert overall["n_hours"] == len(y)
+    assert overall["rmse_baseline"] == round(rmse(y, baseline), 4)
+    assert overall["mse_change_pct"] == round(100 * (rmse(y, candidate) ** 2 / rmse(y, baseline) ** 2 - 1), 2)
+    low, high = overall["mse_change_pct_ci95"]
+    assert low <= overall["mse_change_pct"] <= high < 0
+    assert overall["share_candidate_better"] == 1.0 and overall["valid_resamples"] == 300
+    assert overall["skill_candidate"] > overall["skill_baseline"] > 0
+
+
+def test_paired_comparison_reports_an_empty_regime_as_zero_hours():
+    y = np.full(500, -10.0)
+    out = paired_comparison(y, y + 1, y + 0.5, y + 0.2, n_boot=50, block=20)
+    assert out["storm (Dst <= -50)"] == {"n_hours": 0}
+    assert out["all"]["n_hours"] == 500
