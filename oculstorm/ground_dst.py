@@ -118,15 +118,17 @@ def _parse(payload: dict, element: str) -> pd.Series:
     return pd.Series([np.nan if v is None else float(v) for v in values], index=times, dtype=float)
 
 
-def fetch_minutes(observatory: str, element: str, start: pd.Timestamp, end: pd.Timestamp, retries: int = 3) -> pd.Series:
+def fetch_minutes(observatory: str, element: str, start: pd.Timestamp, end: pd.Timestamp, retries: int = 3,
+                  data_type: str | None = None) -> pd.Series:
     """1 minute values of [start, end) from the USGS web service (NaN where missing).
 
-    The service answers 404 for some spans it has no data for; those minutes stay NaN.
+    The service answers 404 for some spans it has no data for; those minutes stay NaN. `data_type` None asks for the
+    service default (adjusted, which is empty before 2017); "variation" or "definitive" ask for that archive.
     """
     index = pd.date_range(start, end, freq="min", inclusive="left")
     last = end - pd.Timedelta(minutes=1)
     url = (f"{SERVICE}?id={observatory}&elements={element}&starttime={start:%Y-%m-%dT%H:%M:00Z}"
-           f"&endtime={last:%Y-%m-%dT%H:%M:00Z}&sampling_period=60&format=json")
+           f"&endtime={last:%Y-%m-%dT%H:%M:00Z}&sampling_period=60&format=json" + (f"&type={data_type}" if data_type else ""))
     request = urllib.request.Request(url, headers={"User-Agent": "oculstorm-experiment"})
     for attempt in range(retries):
         try:
@@ -144,22 +146,23 @@ def fetch_minutes(observatory: str, element: str, start: pd.Timestamp, end: pd.T
     raise RuntimeError("unreachable")
 
 
-def fetch_month(observatory: str, element: str, month: pd.Timestamp, days: int = 8) -> pd.Series:
+def fetch_month(observatory: str, element: str, month: pd.Timestamp, days: int = 8, data_type: str | None = None) -> pd.Series:
     """1 minute values of one calendar month, requested in spans of `days` days."""
     end = month + pd.offsets.MonthBegin(1)
     edges = list(pd.date_range(month, end, freq=f"{days}D")) + [end]
     edges = sorted(set(edges))
-    return pd.concat([fetch_minutes(observatory, element, a, b) for a, b in zip(edges[:-1], edges[1:])])
+    return pd.concat([fetch_minutes(observatory, element, a, b, data_type=data_type) for a, b in zip(edges[:-1], edges[1:])])
 
 
-def hourly_series(observatory: str, element: str, start: str, end: str, cache: Path) -> pd.Series:
+def hourly_series(observatory: str, element: str, start: str, end: str, cache: Path, data_type: str | None = None) -> pd.Series:
     """Hourly means of [start, end) for one observatory and element, cached per month in `cache`."""
     cache.mkdir(parents=True, exist_ok=True)
     parts = []
     for month in pd.date_range(pd.Timestamp(start).replace(day=1), end, freq="MS", inclusive="left"):
-        path = cache / f"{observatory}_{element}_{month:%Y-%m}.csv"
+        kind = f"_{data_type}" if data_type else ""
+        path = cache / f"{observatory}_{element}{kind}_{month:%Y-%m}.csv"
         if not path.exists():
-            hourly = hourly_mean(fetch_month(observatory, element, month))
+            hourly = hourly_mean(fetch_month(observatory, element, month, data_type=data_type))
             hourly.rename("value").to_csv(path, index_label="time")
         parts.append(pd.read_csv(path, index_col="time", parse_dates=True)["value"])
     series = pd.concat(parts).sort_index()
