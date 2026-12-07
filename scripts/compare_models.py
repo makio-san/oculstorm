@@ -5,6 +5,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --shrink [--out PATH]
        python scripts/compare_models.py --bias-correct [--out PATH]
        python scripts/compare_models.py --anchor-correct [--out PATH]
+       python scripts/compare_models.py --symh-trend [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -26,6 +27,13 @@ With --anchor-correct (experiment, validation only, issue 59) the newest Dst hou
 production models is corrected by the error predicted from the known revision of the previous
 hour (oculstorm.anchor), on clean validation and on copies whose newest hour carries simulated
 quick-look errors; persistence stays the uncorrected quick-look value.
+
+With --symh-trend (experiment, validation only, issue 120) it downloads the 5 minute SYM-H of
+1995 to 2020 once (oculstorm.symh, deleted afterwards), checks its hour convention against OMNI
+dst, fits the production XGBoost configuration with and without the end of hour SYM-H features
+for the seeds 0, 1 and 2 (validation predictions only, the test years are never predicted), and
+compares each seed, the seed means and the candidate seed 0 against models/xgb_dst_1h.ubj with
+the paired block bootstrap of oculstorm.metrics.paired_comparison.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -672,6 +680,157 @@ def anchor_experiment(out_path: Path) -> None:
         print(f"  meets bar {block['meets_policy_bar']}")
 
 
+SYMH_SEEDS = (0, 1, 2)
+SYMH_PERIODS = {"1995..2004": ("1995", "2004"), "2005..2016": ("2005", "2016"), "2017..2020": ("2017", "2020")}
+
+
+def symh_alignment(frame: pd.DataFrame, dst: pd.Series) -> dict:
+    """Correlation of the hourly SYM-H mean at t with OMNI dst at t+lag, levels and first differences."""
+    from oculstorm.symh import alignment
+
+    hourly = frame.reindex(dst.index)
+    lags = (-2, -1, 0, 1, 2)
+
+    def named(values: dict) -> dict:
+        return {f"{lag:+d}" if lag else "0": round(v, 4) for lag, v in values.items()}
+
+    by_period = {}
+    for name, (first, last) in SYMH_PERIODS.items():
+        part = hourly.loc[first:last]
+        values = alignment(part.diff(), dst.loc[first:last].diff())
+        by_period[name] = [round(values[lag], 3) for lag in (-1, 0, 1)]
+    return {
+        "method": "correlation of the hourly SYM-H mean at t (records starting in hour t) with OMNI dst at t+lag, "
+                  "1995 .. 2020, levels and first differences (oculstorm.symh.alignment)",
+        "levels": named(alignment(hourly, dst, lags)),
+        "first_differences": named(alignment(hourly.diff(), dst.diff(), lags)),
+        "first_differences_by_period_lag_-1_0_+1": by_period,
+    }
+
+
+def symh_experiment(out_path: Path, seeds=SYMH_SEEDS) -> None:
+    """Issue 120 on validation: XGBoost with and without the end of hour SYM-H features."""
+    import importlib.util
+
+    import xgboost as xgb
+
+    from oculstorm import symh
+    from oculstorm.data import TEST_START, load_hourly, split
+    from oculstorm.features import build_features
+    from oculstorm.metrics import paired_comparison, persistence
+
+    spec = importlib.util.spec_from_file_location("train_xgb", ROOT / "scripts" / "train_xgb.py")
+    train_xgb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(train_xgb)
+
+    started = time.time()
+    df = load_hourly()
+    try:
+        frame = symh.hourly_features()
+    finally:
+        symh.clean()
+    assert frame.index.max() < pd.Timestamp(TEST_START)
+    download_seconds = round(time.time() - started)
+    check = symh_alignment(frame, df.loc[df.index < TEST_START, "dst"])
+    print("alignment, first differences at lag -2 .. +2:", check["first_differences"])
+
+    X_base, y = build_features(df)
+    X_symh, _ = build_features(df, symh=frame)
+    X_va, y_va = split(X_base)[1], split(y)[1]
+    assert X_va.index.equals(split(X_symh)[1].index)
+    truth, reference = y_va.to_numpy(), persistence(X_va)
+
+    preds, runs = {}, {}
+    fit_started = time.time()
+    for kind, X in (("baseline", X_base), ("symh", X_symh)):
+        for s in seeds:
+            t0 = time.time()
+            model, val_pred, _ = train_xgb.fit(X, y, params=train_xgb.PARAMS | {"random_state": s}, test=False)
+            name = f"{kind}_s{s}"
+            preds[name] = val_pred
+            runs[name] = {"trees": train_xgb.n_trees(model), "seconds": round(time.time() - t0)}
+            if kind == "symh":
+                gain = pd.Series(model.get_booster().get_score(importance_type="total_gain"))
+                share = (gain / gain.sum()).sort_values(ascending=False)
+                runs[name]["gain_share_symh"] = {c: round(float(share[c]), 4) for c in symh.FEATURES}
+                runs[name]["gain_rank_symh"] = {c: int(share.index.get_loc(c)) + 1 for c in symh.FEATURES}
+            print(name, runs[name])
+    fit_seconds = round(time.time() - fit_started)
+
+    booster = xgb.XGBRegressor()
+    booster.load_model(ROOT / "models" / "xgb_dst_1h.ubj")
+    names = booster.get_booster().feature_names
+    production = X_va["dst_lag0"].to_numpy() + booster.predict(X_va[names])
+    same = float(np.max(np.abs(production - preds[f"baseline_s{seeds[0]}"])))
+
+    def compare(baseline: np.ndarray, candidate: np.ndarray) -> dict:
+        return paired_comparison(truth, reference, baseline, candidate)
+
+    comparisons = {f"symh_s{s}_vs_baseline_s{s}": compare(preds[f"baseline_s{s}"], preds[f"symh_s{s}"]) for s in seeds}
+    mean_base = np.mean([preds[f"baseline_s{s}"] for s in seeds], axis=0)
+    mean_symh = np.mean([preds[f"symh_s{s}"] for s in seeds], axis=0)
+    comparisons["symh_seed_mean_vs_baseline_seed_mean"] = compare(mean_base, mean_symh)
+    comparisons[f"symh_s{seeds[0]}_vs_production"] = compare(production, preds[f"symh_s{seeds[0]}"])
+
+    def passes(c: dict) -> bool:
+        """Retrain policy bar: overall MSE 2% lower, or storm 3% lower with overall at most 1% higher, interval excluding zero."""
+        overall, storm = c["all"], c["storm (Dst <= -50)"]
+        if overall["mse_change_pct"] <= -2 and overall["mse_change_pct_ci95"][1] < 0:
+            return True
+        return storm["mse_change_pct"] <= -3 and storm["mse_change_pct_ci95"][1] < 0 and overall["mse_change_pct"] <= 1
+
+    bar = {name: passes(c) for name, c in comparisons.items()}
+    mean = comparisons["symh_seed_mean_vs_baseline_seed_mean"]
+    out = {
+        "issue": 120,
+        "title": "End of hour SYM-H level and slope as inputs for the 1 hour forecast",
+        "result": "promising" if all(bar.values()) else "no-gain",
+        "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; test years not downloaded, predicted or scored",
+        "horizon_hours": 1,
+        "reproduce": "OMP_NUM_THREADS=3 python scripts/compare_models.py --symh-trend (needs data/kaggle/omni2_hourly.parquet)",
+        "configuration": {
+            "option": "build_features(symh=frame), --symh-trend in scripts/train_xgb.py (tag _symh, needs --validation-only); default None, off",
+            "source": "OMNI high resolution 5 minute files omni_5min1995.asc .. omni_5min2020.asc, SYM/H field (hroformat.txt), "
+                      "fetched year by year into data/symh and deleted; only hourly features kept",
+            "features": {
+                "symh_end": "mean of the 5 minute records starting at minute 45, 50, 55 of hour t minus the mean of the 12 records "
+                            "of hour t (nT); needs 2 of 3 and 6 of 12 valid records",
+                "symh_slope30": "least squares slope of the 6 records starting at minute 30 .. 55 of hour t, x at record centres "
+                                "(nT per hour); needs 4 of 6",
+            },
+            "causality": "row t uses only 5 minute records that start inside hour t; tests/test_symh.py changes every record after "
+                         "the end of hour t and checks the features of row t and earlier are unchanged",
+            "xgboost_features": f"production {X_base.shape[1]} plus symh_end and symh_slope30 at lag 0 ({X_symh.shape[1]})",
+            "models": "production hyperparameters (PARAMS in scripts/train_xgb.py), storm weight 1, early stopping on validation "
+                      f"as in production, seeds {', '.join(map(str, seeds))} for baseline and candidate; production is models/xgb_dst_1h.ubj",
+            "gru": "not run in this experiment; the GRU needs the two features as sequence channels in oculstorm/sequences.py (follow up)",
+        },
+        "alignment_check": check,
+        "bootstrap": {
+            "method": "oculstorm.metrics.paired_comparison (block_bootstrap_rmse, paired)",
+            "block_hours": 168, "resamples": 2000, "seed": 0,
+            "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent; resamples with no hour of the "
+                         "regime are dropped (valid_resamples)",
+        },
+        "baseline_check": {"max_abs_difference_baseline_s0_vs_production_nT": round(same, 6),
+                           "trees_baseline_s0": runs[f"baseline_s{seeds[0]}"]["trees"]},
+        "runs": runs,
+        "comparisons": comparisons,
+        "meets_retrain_policy_bar": bar,
+        "verdict": (f"XGBoost seed mean: overall validation MSE {mean['all']['mse_change_pct']:+.2f}% "
+                    f"(95% interval {mean['all']['mse_change_pct_ci95'][0]} to {mean['all']['mse_change_pct_ci95'][1]}), "
+                    f"storm {mean['storm (Dst <= -50)']['mse_change_pct']:+.2f}% "
+                    f"({mean['storm (Dst <= -50)']['mse_change_pct_ci95'][0]} to {mean['storm (Dst <= -50)']['mse_change_pct_ci95'][1]}). "
+                    "Live use needs a real-time SYM-H like source that production does not have: owner decision before any retrain."),
+        "run_time_seconds": {"symh_download_and_features": download_seconds, "xgb_fits": fit_seconds,
+                             "total": round(time.time() - started)},
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(out, indent=1) + "\n")
+    print(json.dumps({k: v["all"] for k, v in comparisons.items()}, indent=1))
+    print(f"wrote {out_path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -680,7 +839,8 @@ def main() -> None:
     parser.add_argument("--shrink", action="store_true", help="validation only: cross-fit a shrink factor for the predicted change in quiet conditions at 1 hour")
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
-    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct or --anchor-correct (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json or 59-anchor-correction.json)")
+    parser.add_argument("--symh-trend", action="store_true", help="validation only: XGBoost with and without the end of hour SYM-H features, seeds 0 1 2 (issue 120)")
+    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct or --symh-trend (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json or 120-symh-trend.json)")
     args = parser.parse_args()
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
@@ -693,6 +853,9 @@ def main() -> None:
         return
     if args.anchor_correct:
         anchor_experiment(args.out or REPORTS / "experiments" / "59-anchor-correction.json")
+        return
+    if args.symh_trend:
+        symh_experiment(args.out or REPORTS / "experiments" / "120-symh-trend.json")
         return
     h = args.horizon
 
