@@ -23,9 +23,9 @@
     "rule": "(a) cleaned overall RMSE below 3.214 nT (issue 59) and (b) cleaned storm hour (Dst <= -50) RMSE not above that of Dst(t-1) alone on the same hours; fixed in issue 127 before the run",
     "hours": 61124,
     "storm_hours": 2166,
-    "cleaned_rmse": 2.323,
+    "cleaned_rmse": 2.321,
     "a_passed": true,
-    "cleaned_storm_rmse": 5.293,
+    "cleaned_storm_rmse": 5.289,
     "previous_hour_storm_rmse": 9.076,
     "b_passed": true,
     "passed": true
@@ -33,7 +33,7 @@
   "scales": {
     "stations cleaned": {
       "fit 2010-2012, score 2013-2016": 0.7494,
-      "fit 2013-2016, score 2010-2012": 0.7519
+      "fit 2013-2016, score 2010-2012": 0.7532
     },
     "stations as specified": {
       "fit 2010-2012, score 2013-2016": 0.0006,
@@ -59,11 +59,11 @@
     },
     "GUA": {
       "dipole_latitude": 6.0,
-      "hourly_means": 60601,
-      "changes": 60578,
-      "changes_after_cleaning": 60518,
-      "corr_with_dst_change_as_specified": 0.0188,
-      "corr_with_dst_change_cleaned": 0.5883
+      "hourly_means": 60793,
+      "changes": 60771,
+      "changes_after_cleaning": 60711,
+      "corr_with_dst_change_as_specified": 0.0189,
+      "corr_with_dst_change_cleaned": 0.5881
     }
   },
   "hours_by_station_and_month": {
@@ -315,7 +315,7 @@
       "2016-01": 744,
       "2016-02": 696,
       "2016-03": 744,
-      "2016-04": 528,
+      "2016-04": 720,
       "2016-05": 672,
       "2016-06": 576,
       "2016-07": 744,
@@ -341,26 +341,26 @@
     "stations cleaned": {
       "all": {
         "n_hours": 61124,
-        "rmse": 2.323,
-        "bias": -0.089,
+        "rmse": 2.321,
+        "bias": -0.088,
         "lag1_autocorrelation": 0.284
       },
       "quiet (Dst > -50)": {
         "n_hours": 58958,
-        "rmse": 2.136,
+        "rmse": 2.135,
         "bias": -0.109,
         "lag1_autocorrelation": 0.294
       },
       "storm (Dst <= -50)": {
         "n_hours": 2166,
-        "rmse": 5.293,
-        "bias": 0.474,
+        "rmse": 5.289,
+        "bias": 0.479,
         "lag1_autocorrelation": 0.192
       },
       "intense (Dst <= -100)": {
         "n_hours": 181,
-        "rmse": 9.519,
-        "bias": 1.113,
+        "rmse": 9.521,
+        "bias": 1.112,
         "lag1_autocorrelation": 0.016
       }
     },
@@ -373,7 +373,7 @@
       },
       "quiet (Dst > -50)": {
         "n_hours": 58958,
-        "rmse": 3.623,
+        "rmse": 3.622,
         "bias": -0.045,
         "lag1_autocorrelation": 0.28
       },
@@ -451,7 +451,7 @@
       },
       "quiet (Dst > -50)": {
         "n_hours": 58958,
-        "rmse": 3.623,
+        "rmse": 3.622,
         "bias": -0.045,
         "lag1_autocorrelation": 0.28
       },
@@ -483,34 +483,34 @@
       },
       "storm (Dst <= -50)": {
         "n_hours": 790,
-        "rmse": 5.103,
-        "bias": 0.327,
-        "lag1_autocorrelation": 0.274
+        "rmse": 5.102,
+        "bias": 0.326,
+        "lag1_autocorrelation": 0.273
       },
       "intense (Dst <= -100)": {
         "n_hours": 74,
-        "rmse": 8.655,
-        "bias": 1.226,
+        "rmse": 8.66,
+        "bias": 1.225,
         "lag1_autocorrelation": 0.151
       }
     },
     "stations cleaned, scored on 2013-2016": {
       "all": {
         "n_hours": 34846,
-        "rmse": 2.416,
+        "rmse": 2.413,
         "bias": -0.091,
-        "lag1_autocorrelation": 0.283
+        "lag1_autocorrelation": 0.284
       },
       "quiet (Dst > -50)": {
         "n_hours": 33470,
-        "rmse": 2.209,
+        "rmse": 2.206,
         "bias": -0.118,
-        "lag1_autocorrelation": 0.294
+        "lag1_autocorrelation": 0.295
       },
       "storm (Dst <= -50)": {
         "n_hours": 1376,
-        "rmse": 5.399,
-        "bias": 0.558,
+        "rmse": 5.393,
+        "bias": 0.566,
         "lag1_autocorrelation": 0.145
       },
       "intense (Dst <= -100)": {
@@ -521,5 +521,5 @@
       }
     }
   },
-  "seconds": 2080
+  "seconds": 162
 }
