@@ -1,0 +1,1297 @@
+{
+  "issue": 131,
+  "experiment": "live log replay of the issue 59 newest hour correction, variant A: F_corr(T) = F(T) - b * e_hat(T - 1)",
+  "horizon_hours": 1,
+  "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained; the live log holds their real-time forecasts",
+  "passthrough": {
+    "method": "validation 2017 to 2020 only (table cut before the test years): the newest Dst hour of every row moved by +5 and -5 nT as newest_hour_features does (and the last hour of the GRU window), b = (F(+5) - F(-5)) / 10; the replay uses the median b over all validation hours, one number per family, fixed before the log is read",
+    "gate": "quiet median of b in [0.8, 1.2] for both families",
+    "regimes": "by the clean target Dst(t+1), as in oculstorm.metrics.REGIMES",
+    "n_hours": 35063,
+    "families": {
+      "gru": {
+        "b": 1.1993,
+        "by_regime": {
+          "all": {
+            "n_hours": 35063,
+            "mean": 1.1814,
+            "p10": 1.0808,
+            "median": 1.1993,
+            "p90": 1.2483
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "mean": 1.1832,
+            "p10": 1.0865,
+            "median": 1.2,
+            "p90": 1.2485
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "mean": 1.0071,
+            "p10": 0.949,
+            "median": 1.0038,
+            "p90": 1.0742
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "mean": 0.9543,
+            "p10": 0.9004,
+            "median": 0.9595,
+            "p90": 0.9995
+          }
+        },
+        "quiet_median_in_gate": true
+      },
+      "xgboost": {
+        "b": 1.2134,
+        "by_regime": {
+          "all": {
+            "n_hours": 35063,
+            "mean": 1.1964,
+            "p10": 1.0678,
+            "median": 1.2134,
+            "p90": 1.2949
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "mean": 1.1986,
+            "p10": 1.074,
+            "median": 1.2143,
+            "p90": 1.2954
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "mean": 0.9826,
+            "p10": 0.8095,
+            "median": 0.9726,
+            "p90": 1.1758
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "mean": 0.9072,
+            "p10": 0.737,
+            "median": 0.9003,
+            "p90": 1.137
+          }
+        },
+        "quiet_median_in_gate": false
+      }
+    },
+    "gate_passed": false
+  },
+  "live_log": {
+    "ref": "origin/live-archive",
+    "commit": "66fdd10c384d57f0fd4588946d739d45e88953a2",
+    "file": "forecasts.csv",
+    "rows": 503,
+    "since": "2026-11-14T12:00",
+    "until": "2026-12-08T07:00"
+  },
+  "replay": {
+    "revisions": "r(s) = persistence of row s + 1 (the quick-look newest hour at issue) minus observed of row s; row T uses r(T - 2) and earlier through e_hat(T - 1), so rows T - 1 and earlier only",
+    "corrected": "observed of row s as the log held it in the first commit that added a target at or after s + 2 (the live run could have seen it): strictly causal, the decision variant",
+    "corrected latest observed": "observed of row s as the log holds it now, as the issue wrote it; later revisions of that hour leak in, reported for comparison only",
+    "settled_values_known_at_use": 501,
+    "estimate": "oculstorm.anchor.revision_correction with its merged defaults: window 168 h, e_hat = 0 with fewer than 24 past revisions; nothing fitted on the log",
+    "b": {
+      "gru": 1.1993,
+      "xgb": 1.2134
+    },
+    "revisions_realised": {
+      "hours": 486,
+      "mean": -3.549,
+      "sd": 3.444,
+      "rmse": 4.943,
+      "lag1": 0.614
+    },
+    "e_hat_realised": {
+      "mean": -3.213,
+      "sd": 2.184,
+      "zero_rows": 39
+    }
+  },
+  "scoring": "rows with observed, persistence, gru and xgb, as agents/bin/live_score.py; last N days are target hours at or after the newest target minus N days, as live_score.py --days N; skill is 1 - (RMSE / RMSE persistence)^2 against the logged persistence",
+  "oracle": "F(T) minus the full newest hour error, persistence(T) - observed(T - 1) as logged now (b = 1, not a method): the ceiling; scored on the rows where observed(T - 1) is in the log",
+  "bootstrap": {
+    "method": "oculstorm.metrics.block_bootstrap_rmse, paired, blocks of 24 consecutive scored rows",
+    "block_rows": 24,
+    "resamples": 2000,
+    "seed": 0
+  },
+  "decision_rule": "issue 131: no-gain unless the corrected GRU MSE over the whole log is lower than raw with a 95% interval excluding zero; promising if it is also at least 2% lower (retrain policy bar)",
+  "scores": {
+    "whole log": {
+      "since": "2026-11-14T12:00",
+      "until": "2026-12-08T06:00",
+      "gru": {
+        "hours": 502,
+        "rmse": {
+          "persistence": 6.137,
+          "gru": 6.23,
+          "gru corrected": 4.212,
+          "gru corrected latest observed": 4.393
+        },
+        "skill": {
+          "gru": -0.0306,
+          "gru corrected": 0.5289,
+          "gru corrected latest observed": 0.4877
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.117,
+            0.038
+          ],
+          "gru corrected": [
+            0.434,
+            0.631
+          ],
+          "gru corrected latest observed": [
+            0.365,
+            0.618
+          ]
+        },
+        "versus_raw": {
+          "gru corrected": {
+            "mse_change_percent": -54.29,
+            "mse_change_percent_ci95": [
+              -65.23,
+              -43.74
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "gru corrected latest observed": {
+            "mse_change_percent": -50.29,
+            "mse_change_percent_ci95": [
+              -63.84,
+              -36.71
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "gru oracle": {
+        "hours": 486,
+        "rmse": {
+          "persistence": 6.167,
+          "gru": 6.267,
+          "gru oracle": 2.755
+        },
+        "skill": {
+          "gru": -0.0327,
+          "gru oracle": 0.8005
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.117,
+            0.038
+          ],
+          "gru oracle": [
+            0.746,
+            0.839
+          ]
+        },
+        "versus_raw": {
+          "gru oracle": {
+            "mse_change_percent": -80.68,
+            "mse_change_percent_ci95": [
+              -84.27,
+              -75.94
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb": {
+        "hours": 502,
+        "rmse": {
+          "persistence": 6.137,
+          "xgb": 6.404,
+          "xgb corrected": 4.217,
+          "xgb corrected latest observed": 4.384
+        },
+        "skill": {
+          "xgb": -0.0887,
+          "xgb corrected": 0.528,
+          "xgb corrected latest observed": 0.4896
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.191,
+            -0.005
+          ],
+          "xgb corrected": [
+            0.432,
+            0.626
+          ],
+          "xgb corrected latest observed": [
+            0.371,
+            0.608
+          ]
+        },
+        "versus_raw": {
+          "xgb corrected": {
+            "mse_change_percent": -56.64,
+            "mse_change_percent_ci95": [
+              -67.17,
+              -45.95
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "xgb corrected latest observed": {
+            "mse_change_percent": -53.12,
+            "mse_change_percent_ci95": [
+              -65.86,
+              -39.64
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb oracle": {
+        "hours": 486,
+        "rmse": {
+          "persistence": 6.167,
+          "xgb": 6.443,
+          "xgb oracle": 2.849
+        },
+        "skill": {
+          "xgb": -0.0917,
+          "xgb oracle": 0.7866
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.193,
+            -0.006
+          ],
+          "xgb oracle": [
+            0.725,
+            0.832
+          ]
+        },
+        "versus_raw": {
+          "xgb oracle": {
+            "mse_change_percent": -80.45,
+            "mse_change_percent_ci95": [
+              -84.08,
+              -75.77
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "storm_hours": 0
+    },
+    "last 14 days": {
+      "since": "2026-11-24T07:00",
+      "until": "2026-12-08T06:00",
+      "gru": {
+        "hours": 335,
+        "rmse": {
+          "persistence": 6.356,
+          "gru": 6.457,
+          "gru corrected": 4.077,
+          "gru corrected latest observed": 4.217
+        },
+        "skill": {
+          "gru": -0.0321,
+          "gru corrected": 0.5886,
+          "gru corrected latest observed": 0.5598
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.121,
+            0.033
+          ],
+          "gru corrected": [
+            0.484,
+            0.693
+          ],
+          "gru corrected latest observed": [
+            0.425,
+            0.685
+          ]
+        },
+        "versus_raw": {
+          "gru corrected": {
+            "mse_change_percent": -60.14,
+            "mse_change_percent_ci95": [
+              -70.25,
+              -50.51
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "gru corrected latest observed": {
+            "mse_change_percent": -57.35,
+            "mse_change_percent_ci95": [
+              -69.52,
+              -44.81
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "gru oracle": {
+        "hours": 334,
+        "rmse": {
+          "persistence": 6.357,
+          "gru": 6.456,
+          "gru oracle": 2.782
+        },
+        "skill": {
+          "gru": -0.0314,
+          "gru oracle": 0.8084
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.12,
+            0.034
+          ],
+          "gru oracle": [
+            0.748,
+            0.85
+          ]
+        },
+        "versus_raw": {
+          "gru oracle": {
+            "mse_change_percent": -81.43,
+            "mse_change_percent_ci95": [
+              -85.54,
+              -76.0
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb": {
+        "hours": 335,
+        "rmse": {
+          "persistence": 6.356,
+          "xgb": 6.679,
+          "xgb corrected": 4.036,
+          "xgb corrected latest observed": 4.16
+        },
+        "skill": {
+          "xgb": -0.1041,
+          "xgb corrected": 0.5968,
+          "xgb corrected latest observed": 0.5715
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.205,
+            -0.023
+          ],
+          "xgb corrected": [
+            0.504,
+            0.687
+          ],
+          "xgb corrected latest observed": [
+            0.461,
+            0.677
+          ]
+        },
+        "versus_raw": {
+          "xgb corrected": {
+            "mse_change_percent": -63.48,
+            "mse_change_percent_ci95": [
+              -72.19,
+              -54.92
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "xgb corrected latest observed": {
+            "mse_change_percent": -61.19,
+            "mse_change_percent_ci95": [
+              -71.26,
+              -50.29
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb oracle": {
+        "hours": 334,
+        "rmse": {
+          "persistence": 6.357,
+          "xgb": 6.678,
+          "xgb oracle": 2.862
+        },
+        "skill": {
+          "xgb": -0.1036,
+          "xgb oracle": 0.7973
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.204,
+            -0.022
+          ],
+          "xgb oracle": [
+            0.731,
+            0.847
+          ]
+        },
+        "versus_raw": {
+          "xgb oracle": {
+            "mse_change_percent": -81.63,
+            "mse_change_percent_ci95": [
+              -85.71,
+              -76.57
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "storm_hours": 0
+    },
+    "last 7 days": {
+      "since": "2026-12-01T07:00",
+      "until": "2026-12-08T06:00",
+      "gru": {
+        "hours": 168,
+        "rmse": {
+          "persistence": 5.941,
+          "gru": 5.948,
+          "gru corrected": 3.612,
+          "gru corrected latest observed": 3.618
+        },
+        "skill": {
+          "gru": -0.0022,
+          "gru corrected": 0.6305,
+          "gru corrected latest observed": 0.6292
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.135,
+            0.127
+          ],
+          "gru corrected": [
+            0.542,
+            0.696
+          ],
+          "gru corrected latest observed": [
+            0.541,
+            0.695
+          ]
+        },
+        "versus_raw": {
+          "gru corrected": {
+            "mse_change_percent": -63.13,
+            "mse_change_percent_ci95": [
+              -69.98,
+              -52.51
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "gru corrected latest observed": {
+            "mse_change_percent": -63.0,
+            "mse_change_percent_ci95": [
+              -69.96,
+              -52.16
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "gru oracle": {
+        "hours": 168,
+        "rmse": {
+          "persistence": 5.941,
+          "gru": 5.948,
+          "gru oracle": 2.986
+        },
+        "skill": {
+          "gru": -0.0022,
+          "gru oracle": 0.7473
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.135,
+            0.127
+          ],
+          "gru oracle": [
+            0.657,
+            0.81
+          ]
+        },
+        "versus_raw": {
+          "gru oracle": {
+            "mse_change_percent": -74.79,
+            "mse_change_percent_ci95": [
+              -79.69,
+              -68.04
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb": {
+        "hours": 168,
+        "rmse": {
+          "persistence": 5.941,
+          "xgb": 6.202,
+          "xgb corrected": 3.648,
+          "xgb corrected latest observed": 3.645
+        },
+        "skill": {
+          "xgb": -0.0897,
+          "xgb corrected": 0.623,
+          "xgb corrected latest observed": 0.6235
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.204,
+            0.031
+          ],
+          "xgb corrected": [
+            0.545,
+            0.678
+          ],
+          "xgb corrected latest observed": [
+            0.546,
+            0.677
+          ]
+        },
+        "versus_raw": {
+          "xgb corrected": {
+            "mse_change_percent": -65.4,
+            "mse_change_percent_ci95": [
+              -70.2,
+              -57.25
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "xgb corrected latest observed": {
+            "mse_change_percent": -65.45,
+            "mse_change_percent_ci95": [
+              -70.21,
+              -57.33
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb oracle": {
+        "hours": 168,
+        "rmse": {
+          "persistence": 5.941,
+          "xgb": 6.202,
+          "xgb oracle": 3.073
+        },
+        "skill": {
+          "xgb": -0.0897,
+          "xgb oracle": 0.7324
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.204,
+            0.031
+          ],
+          "xgb oracle": [
+            0.644,
+            0.8
+          ]
+        },
+        "versus_raw": {
+          "xgb oracle": {
+            "mse_change_percent": -75.45,
+            "mse_change_percent_ci95": [
+              -80.3,
+              -69.13
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "storm_hours": 0
+    },
+    "whole log, 00-05 UT": {
+      "since": "2026-11-15T02:00",
+      "until": "2026-12-08T05:00",
+      "gru": {
+        "hours": 129,
+        "rmse": {
+          "persistence": 5.957,
+          "gru": 5.735,
+          "gru corrected": 4.747,
+          "gru corrected latest observed": 4.907
+        },
+        "skill": {
+          "gru": 0.0732,
+          "gru corrected": 0.365,
+          "gru corrected latest observed": 0.3215
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.071,
+            0.159
+          ],
+          "gru corrected": [
+            0.165,
+            0.57
+          ],
+          "gru corrected latest observed": [
+            0.092,
+            0.546
+          ]
+        },
+        "versus_raw": {
+          "gru corrected": {
+            "mse_change_percent": -31.48,
+            "mse_change_percent_ci95": [
+              -56.92,
+              -7.29
+            ],
+            "significant": true,
+            "share_better": 0.995
+          },
+          "gru corrected latest observed": {
+            "mse_change_percent": -26.8,
+            "mse_change_percent_ci95": [
+              -53.83,
+              3.47
+            ],
+            "significant": false,
+            "share_better": 0.969
+          }
+        }
+      },
+      "gru oracle": {
+        "hours": 126,
+        "rmse": {
+          "persistence": 5.999,
+          "gru": 5.796,
+          "gru oracle": 2.831
+        },
+        "skill": {
+          "gru": 0.0667,
+          "gru oracle": 0.7774
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.078,
+            0.148
+          ],
+          "gru oracle": [
+            0.643,
+            0.845
+          ]
+        },
+        "versus_raw": {
+          "gru oracle": {
+            "mse_change_percent": -76.15,
+            "mse_change_percent_ci95": [
+              -84.08,
+              -63.97
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb": {
+        "hours": 129,
+        "rmse": {
+          "persistence": 5.957,
+          "xgb": 5.903,
+          "xgb corrected": 4.827,
+          "xgb corrected latest observed": 4.988
+        },
+        "skill": {
+          "xgb": 0.0183,
+          "xgb corrected": 0.3434,
+          "xgb corrected latest observed": 0.2988
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.131,
+            0.132
+          ],
+          "xgb corrected": [
+            0.147,
+            0.566
+          ],
+          "xgb corrected latest observed": [
+            0.065,
+            0.542
+          ]
+        },
+        "versus_raw": {
+          "xgb corrected": {
+            "mse_change_percent": -33.12,
+            "mse_change_percent_ci95": [
+              -59.2,
+              -5.78
+            ],
+            "significant": true,
+            "share_better": 0.989
+          },
+          "xgb corrected latest observed": {
+            "mse_change_percent": -28.57,
+            "mse_change_percent_ci95": [
+              -56.71,
+              5.13
+            ],
+            "significant": false,
+            "share_better": 0.966
+          }
+        }
+      },
+      "xgb oracle": {
+        "hours": 126,
+        "rmse": {
+          "persistence": 5.999,
+          "xgb": 5.967,
+          "xgb oracle": 2.83
+        },
+        "skill": {
+          "xgb": 0.0106,
+          "xgb oracle": 0.7776
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.135,
+            0.112
+          ],
+          "xgb oracle": [
+            0.637,
+            0.852
+          ]
+        },
+        "versus_raw": {
+          "xgb oracle": {
+            "mse_change_percent": -77.52,
+            "mse_change_percent_ci95": [
+              -85.77,
+              -64.94
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "storm_hours": 0
+    },
+    "whole log, 06-11 UT": {
+      "since": "2026-11-15T10:00",
+      "until": "2026-12-08T06:00",
+      "gru": {
+        "hours": 122,
+        "rmse": {
+          "persistence": 7.624,
+          "gru": 8.066,
+          "gru corrected": 4.224,
+          "gru corrected latest observed": 4.435
+        },
+        "skill": {
+          "gru": -0.1195,
+          "gru corrected": 0.693,
+          "gru corrected latest observed": 0.6617
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.231,
+            -0.027
+          ],
+          "gru corrected": [
+            0.612,
+            0.788
+          ],
+          "gru corrected latest observed": [
+            0.585,
+            0.779
+          ]
+        },
+        "versus_raw": {
+          "gru corrected": {
+            "mse_change_percent": -72.58,
+            "mse_change_percent_ci95": [
+              -80.66,
+              -67.36
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "gru corrected latest observed": {
+            "mse_change_percent": -69.78,
+            "mse_change_percent_ci95": [
+              -79.85,
+              -64.11
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "gru oracle": {
+        "hours": 119,
+        "rmse": {
+          "persistence": 7.633,
+          "gru": 8.069,
+          "gru oracle": 2.798
+        },
+        "skill": {
+          "gru": -0.1174,
+          "gru oracle": 0.8656
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.244,
+            -0.013
+          ],
+          "gru oracle": [
+            0.804,
+            0.887
+          ]
+        },
+        "versus_raw": {
+          "gru oracle": {
+            "mse_change_percent": -87.97,
+            "mse_change_percent_ci95": [
+              -90.53,
+              -82.17
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb": {
+        "hours": 122,
+        "rmse": {
+          "persistence": 7.624,
+          "xgb": 8.221,
+          "xgb corrected": 4.284,
+          "xgb corrected latest observed": 4.456
+        },
+        "skill": {
+          "xgb": -0.1627,
+          "xgb corrected": 0.6842,
+          "xgb corrected latest observed": 0.6584
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.3,
+            -0.084
+          ],
+          "xgb corrected": [
+            0.61,
+            0.767
+          ],
+          "xgb corrected latest observed": [
+            0.593,
+            0.756
+          ]
+        },
+        "versus_raw": {
+          "xgb corrected": {
+            "mse_change_percent": -72.84,
+            "mse_change_percent_ci95": [
+              -80.31,
+              -67.97
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "xgb corrected latest observed": {
+            "mse_change_percent": -70.62,
+            "mse_change_percent_ci95": [
+              -79.55,
+              -65.46
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb oracle": {
+        "hours": 119,
+        "rmse": {
+          "persistence": 7.633,
+          "xgb": 8.232,
+          "xgb oracle": 2.923
+        },
+        "skill": {
+          "xgb": -0.1629,
+          "xgb oracle": 0.8534
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.31,
+            -0.072
+          ],
+          "xgb oracle": [
+            0.785,
+            0.877
+          ]
+        },
+        "versus_raw": {
+          "xgb oracle": {
+            "mse_change_percent": -87.39,
+            "mse_change_percent_ci95": [
+              -90.27,
+              -80.99
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "storm_hours": 0
+    },
+    "whole log, 12-17 UT": {
+      "since": "2026-11-14T12:00",
+      "until": "2026-12-07T17:00",
+      "gru": {
+        "hours": 124,
+        "rmse": {
+          "persistence": 5.639,
+          "gru": 5.834,
+          "gru corrected": 4.263,
+          "gru corrected latest observed": 4.603
+        },
+        "skill": {
+          "gru": -0.0704,
+          "gru corrected": 0.4285,
+          "gru corrected latest observed": 0.3338
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.322,
+            0.032
+          ],
+          "gru corrected": [
+            0.285,
+            0.672
+          ],
+          "gru corrected latest observed": [
+            0.147,
+            0.639
+          ]
+        },
+        "versus_raw": {
+          "gru corrected": {
+            "mse_change_percent": -46.61,
+            "mse_change_percent_ci95": [
+              -73.43,
+              -33.18
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "gru corrected latest observed": {
+            "mse_change_percent": -37.76,
+            "mse_change_percent_ci95": [
+              -71.15,
+              -17.28
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "gru oracle": {
+        "hours": 120,
+        "rmse": {
+          "persistence": 5.618,
+          "gru": 5.834,
+          "gru oracle": 2.642
+        },
+        "skill": {
+          "gru": -0.0783,
+          "gru oracle": 0.7788
+        },
+        "skill_ci95": {
+          "gru": [
+            -0.347,
+            0.034
+          ],
+          "gru oracle": [
+            0.64,
+            0.868
+          ]
+        },
+        "versus_raw": {
+          "gru oracle": {
+            "mse_change_percent": -79.49,
+            "mse_change_percent_ci95": [
+              -87.47,
+              -70.62
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb": {
+        "hours": 124,
+        "rmse": {
+          "persistence": 5.639,
+          "xgb": 5.948,
+          "xgb corrected": 4.142,
+          "xgb corrected latest observed": 4.47
+        },
+        "skill": {
+          "xgb": -0.1124,
+          "xgb corrected": 0.4604,
+          "xgb corrected latest observed": 0.3717
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.444,
+            0.049
+          ],
+          "xgb corrected": [
+            0.323,
+            0.675
+          ],
+          "xgb corrected latest observed": [
+            0.22,
+            0.631
+          ]
+        },
+        "versus_raw": {
+          "xgb corrected": {
+            "mse_change_percent": -51.49,
+            "mse_change_percent_ci95": [
+              -75.61,
+              -39.3
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "xgb corrected latest observed": {
+            "mse_change_percent": -43.52,
+            "mse_change_percent_ci95": [
+              -73.28,
+              -24.01
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb oracle": {
+        "hours": 120,
+        "rmse": {
+          "persistence": 5.618,
+          "xgb": 5.941,
+          "xgb oracle": 2.672
+        },
+        "skill": {
+          "xgb": -0.1182,
+          "xgb oracle": 0.7738
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.467,
+            0.064
+          ],
+          "xgb oracle": [
+            0.648,
+            0.857
+          ]
+        },
+        "versus_raw": {
+          "xgb oracle": {
+            "mse_change_percent": -79.77,
+            "mse_change_percent_ci95": [
+              -86.23,
+              -73.72
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "storm_hours": 0
+    },
+    "whole log, 18-23 UT": {
+      "since": "2026-11-14T19:00",
+      "until": "2026-12-07T23:00",
+      "gru": {
+        "hours": 127,
+        "rmse": {
+          "persistence": 5.094,
+          "gru": 4.928,
+          "gru corrected": 3.515,
+          "gru corrected latest observed": 3.5
+        },
+        "skill": {
+          "gru": 0.0642,
+          "gru corrected": 0.5238,
+          "gru corrected latest observed": 0.5281
+        },
+        "skill_ci95": {
+          "gru": [
+            0.007,
+            0.116
+          ],
+          "gru corrected": [
+            0.358,
+            0.683
+          ],
+          "gru corrected latest observed": [
+            0.368,
+            0.683
+          ]
+        },
+        "versus_raw": {
+          "gru corrected": {
+            "mse_change_percent": -49.11,
+            "mse_change_percent_ci95": [
+              -66.47,
+              -32.67
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "gru corrected latest observed": {
+            "mse_change_percent": -49.57,
+            "mse_change_percent_ci95": [
+              -66.77,
+              -32.55
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "gru oracle": {
+        "hours": 121,
+        "rmse": {
+          "persistence": 5.163,
+          "gru": 4.998,
+          "gru oracle": 2.741
+        },
+        "skill": {
+          "gru": 0.0629,
+          "gru oracle": 0.7182
+        },
+        "skill_ci95": {
+          "gru": [
+            0.018,
+            0.123
+          ],
+          "gru oracle": [
+            0.662,
+            0.764
+          ]
+        },
+        "versus_raw": {
+          "gru oracle": {
+            "mse_change_percent": -69.93,
+            "mse_change_percent_ci95": [
+              -75.14,
+              -63.27
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb": {
+        "hours": 127,
+        "rmse": {
+          "persistence": 5.094,
+          "xgb": 5.22,
+          "xgb corrected": 3.496,
+          "xgb corrected latest observed": 3.483
+        },
+        "skill": {
+          "xgb": -0.0501,
+          "xgb corrected": 0.529,
+          "xgb corrected latest observed": 0.5326
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.137,
+            0.004
+          ],
+          "xgb corrected": [
+            0.362,
+            0.683
+          ],
+          "xgb corrected latest observed": [
+            0.367,
+            0.685
+          ]
+        },
+        "versus_raw": {
+          "xgb corrected": {
+            "mse_change_percent": -55.15,
+            "mse_change_percent_ci95": [
+              -70.48,
+              -40.17
+            ],
+            "significant": true,
+            "share_better": 1.0
+          },
+          "xgb corrected latest observed": {
+            "mse_change_percent": -55.49,
+            "mse_change_percent_ci95": [
+              -70.62,
+              -40.61
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "xgb oracle": {
+        "hours": 121,
+        "rmse": {
+          "persistence": 5.163,
+          "xgb": 5.294,
+          "xgb oracle": 2.962
+        },
+        "skill": {
+          "xgb": -0.0512,
+          "xgb oracle": 0.6709
+        },
+        "skill_ci95": {
+          "xgb": [
+            -0.12,
+            0.011
+          ],
+          "xgb oracle": [
+            0.589,
+            0.744
+          ]
+        },
+        "versus_raw": {
+          "xgb oracle": {
+            "mse_change_percent": -68.7,
+            "mse_change_percent_ci95": [
+              -75.24,
+              -61.84
+            ],
+            "significant": true,
+            "share_better": 1.0
+          }
+        }
+      },
+      "storm_hours": 0
+    }
+  },
+  "replayed_past_failed_gate": true,
+  "result": "promising",
+  "seconds": 17
+}
