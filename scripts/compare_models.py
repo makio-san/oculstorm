@@ -5,6 +5,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --shrink [--out PATH]
        python scripts/compare_models.py --bias-correct [--out PATH]
        python scripts/compare_models.py --anchor-correct [--out PATH]
+       python scripts/compare_models.py --live-replay-anchor [--out PATH]
        python scripts/compare_models.py --symh-trend [--out PATH]
        python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
@@ -28,6 +29,11 @@ With --anchor-correct (experiment, validation only, issue 59) the newest Dst hou
 production models is corrected by the error predicted from the known revision of the previous
 hour (oculstorm.anchor), on clean validation and on copies whose newest hour carries simulated
 quick-look errors; persistence stays the uncorrected quick-look value.
+
+With --live-replay-anchor (experiment, issue 131) it measures on validation 2017 to 2020 only how
+much the same production forecasts move per nT of the newest Dst hour (the pass-through b), then
+replays the issue 59 correction on the archived live log (origin/live-archive forecasts.csv) as
+F(T) - b * e_hat(T - 1) and scores it like agents/bin/live_score.py. The live forecast is not changed.
 
 With --symh-trend (experiment, validation only, issue 120) it downloads the 5 minute SYM-H of
 1995 to 2020 once (oculstorm.symh, deleted afterwards), checks its hour convention against OMNI
@@ -686,6 +692,232 @@ def anchor_experiment(out_path: Path) -> None:
         print(f"  meets bar {block['meets_policy_bar']}")
 
 
+PASSTHROUGH_STEP = 5.0  # nT added to and taken from the newest Dst hour to measure the pass-through b (issue 131)
+PASSTHROUGH_GATE = (0.8, 1.2)  # the quiet median of b must lie here before the live log is replayed
+LIVE_LOG_REF = "origin/live-archive"
+UT_BLOCKS = {"00-05 UT": (0, 5), "06-11 UT": (6, 11), "12-17 UT": (12, 17), "18-23 UT": (18, 23)}
+
+
+def anchor_passthrough() -> dict:
+    """Validation only: b = (F(+5) - F(-5)) / 10 per hour for the production GRU mean and XGBoost.
+
+    The newest Dst hour of every validation row is moved by +5 and -5 nT exactly as
+    newest_hour_features does; b is the forecast change per nT of that hour. Returns, per family,
+    the median b over all validation hours (the coefficient used for the replay) and the mean,
+    10th, 50th and 90th percentile of b per regime of the clean target.
+    """
+    from oculstorm.data import TEST_START, VAL_START
+
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    up = validation_predictions(pd.Series(PASSTHROUGH_STEP, index=hours))
+    down = validation_predictions(pd.Series(-PASSTHROUGH_STEP, index=hours))
+    both = up.index.intersection(down.index)
+    up, down = up.loc[both], down.loc[both]
+    assert both.max() < pd.Timestamp(TEST_START)
+    y = up["observed"].to_numpy()
+    out = {"n_hours": len(both), "families": {}}
+    for m in ("gru", "xgboost"):
+        b = (up[m].to_numpy() - down[m].to_numpy()) / (2 * PASSTHROUGH_STEP)
+        regimes = {}
+        for regime, mask_fn in REGIMES.items():
+            mask = mask_fn(y)
+            if mask.any():
+                p10, p50, p90 = np.percentile(b[mask], [10, 50, 90])
+                regimes[regime] = {"n_hours": int(mask.sum()), "mean": round(float(b[mask].mean()), 4),
+                                   "p10": round(float(p10), 4), "median": round(float(p50), 4), "p90": round(float(p90), 4)}
+        quiet = float(np.median(b[REGIMES["quiet (Dst > -50)"](y)]))
+        out["families"][m] = {"b": round(float(np.median(b)), 4), "by_regime": regimes,
+                              "quiet_median_in_gate": bool(PASSTHROUGH_GATE[0] <= quiet <= PASSTHROUGH_GATE[1])}
+    return out
+
+
+def load_live_log(ref: str = LIVE_LOG_REF) -> tuple[pd.DataFrame, str]:
+    """forecasts.csv of the live archive branch at its current commit, and that commit's SHA."""
+    import io
+    import subprocess
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True, text=True).stdout
+
+    sha = git("rev-parse", ref).strip()
+    log = pd.read_csv(io.StringIO(git("show", f"{sha}:forecasts.csv")), parse_dates=["target"], index_col="target",
+                      dtype={"issued": str})
+    return log, sha
+
+
+def observed_at_first_use(sha: str, path: str = "forecasts.csv", repo: Path = ROOT) -> pd.Series:
+    """observed of every hour s as the live log held it when row s + 2 or the first later row was issued.
+
+    Walks the commits of the log up to `sha`; the first commit that adds a target at or after s + 2
+    fixes the value of hour s, so a revision is only built from what the live run could have seen.
+    """
+    import io
+    import subprocess
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+    commits = git("rev-list", "--reverse", sha, "--", path).split()
+    known: dict = {}
+    newest = None
+    for commit in commits:
+        try:
+            snap = pd.read_csv(io.StringIO(git("show", f"{commit}:{path}")), parse_dates=["target"], index_col="target")
+        except (subprocess.CalledProcessError, pd.errors.EmptyDataError):
+            continue
+        if snap.empty or (newest is not None and snap.index.max() <= newest):
+            continue
+        newest = snap.index.max()
+        seen = snap["observed"].dropna()
+        for hour, value in seen[seen.index <= newest - pd.Timedelta(hours=2)].items():
+            known.setdefault(hour, float(value))
+    return pd.Series(known, dtype=float).sort_index()
+
+
+def replay_scores(frame: pd.DataFrame, raw: str, variants: list[str], block: int = 24, n_boot: int = 2000) -> dict:
+    """RMSE and skill against the logged persistence, and the paired block bootstrap MSE change of each variant against `raw`.
+
+    `frame` holds only scored rows (observed, persistence and every column present), in time order.
+    Blocks are `block` consecutive scored rows.
+    """
+    from oculstorm.metrics import skill
+
+    y = frame["observed"].to_numpy(dtype=float)
+    cols = ["persistence", raw, *variants]
+    boot = block_bootstrap_rmse(y, {c: frame[c] for c in cols}, np.ones(len(y), dtype=bool), n_boot=n_boot, block=block)
+    j = {c: i for i, c in enumerate(cols)}
+    value = {c: rmse(y, frame[c].to_numpy(dtype=float)) for c in cols}
+    out = {"hours": len(frame), "rmse": {c: round(value[c], 3) for c in cols},
+           "skill": {c: round(skill(y, frame[c].to_numpy(dtype=float), frame["persistence"].to_numpy(dtype=float)), 4) for c in cols[1:]},
+           "skill_ci95": {c: interval(1 - boot[:, j[c]] ** 2 / boot[:, j["persistence"]] ** 2) for c in cols[1:]},
+           "versus_raw": {}}
+    for v in variants:
+        ratio = 100 * (boot[:, j[v]] ** 2 / boot[:, j[raw]] ** 2 - 1)
+        low, high = (round(float(x), 2) for x in np.nanpercentile(ratio, [2.5, 97.5]))
+        out["versus_raw"][v] = {"mse_change_percent": round(100 * (value[v] ** 2 / value[raw] ** 2 - 1), 2),
+                                "mse_change_percent_ci95": [low, high], "significant": bool(low > 0 or high < 0),
+                                "share_better": round(float(np.nanmean(boot[:, j[v]] < boot[:, j[raw]])), 3)}
+    return out
+
+
+def live_replay_experiment(out_path: Path, past_gate: bool = False) -> None:
+    """Issue 131: replay the issue 59 newest hour correction (variant A) on the archived live log.
+
+    Step 1 measures the pass-through b of the production models on validation 2017 to 2020 only.
+    Step 2, only if the quiet median of b passes the gate for both families, corrects the logged
+    forecasts as F(T) - b * e_hat(T - 1) (oculstorm.anchor.replay, merged defaults, nothing fitted on
+    the log) and scores raw and corrected GRU and XGBoost against the logged observed and
+    persistence on the rows agents/bin/live_score.py scores. The live forecast is not changed.
+    With `past_gate` the replay runs even if the gate fails, and the report says so.
+    """
+    from oculstorm.anchor import MIN_HOURS, WINDOW, log_revisions, replay
+
+    started = time.time()
+    families = {"gru": "gru", "xgb": "xgboost"}  # log column: validation column
+    passthrough = anchor_passthrough()
+    report = {
+        "issue": 131,
+        "experiment": "live log replay of the issue 59 newest hour correction, variant A: F_corr(T) = F(T) - b * e_hat(T - 1)",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained; the live log "
+                  "holds their real-time forecasts",
+        "passthrough": {
+            "method": f"validation 2017 to 2020 only (table cut before the test years): the newest Dst hour of every row moved by "
+                      f"+{PASSTHROUGH_STEP:g} and -{PASSTHROUGH_STEP:g} nT as newest_hour_features does (and the last hour of the "
+                      f"GRU window), b = (F(+{PASSTHROUGH_STEP:g}) - F(-{PASSTHROUGH_STEP:g})) / {2 * PASSTHROUGH_STEP:g}; the "
+                      "replay uses the median b over all validation hours, one number per family, fixed before the log is read",
+            "gate": f"quiet median of b in [{PASSTHROUGH_GATE[0]}, {PASSTHROUGH_GATE[1]}] for both families",
+            "regimes": "by the clean target Dst(t+1), as in oculstorm.metrics.REGIMES",
+            **passthrough,
+        },
+    }
+    gate = all(f["quiet_median_in_gate"] for f in passthrough["families"].values())
+    report["passthrough"]["gate_passed"] = gate
+    if not gate and not past_gate:
+        report["result"] = "stopped at the pass-through gate; the live log was not replayed"
+    else:
+        log, sha = load_live_log()
+        b = {col: passthrough["families"][fam]["b"] for col, fam in families.items()}
+        known = observed_at_first_use(sha)
+        corrected = replay(log, b, settled=known)  # strictly causal: observed as the live run saw it
+        latest = replay(log, b)  # as the issue wrote it: observed as the log holds it now
+        revisions = log_revisions(log, known)
+        hour = pd.Timedelta(hours=1)
+        frame = log[["observed", "persistence", "gru", "xgb"]].astype(float).copy()
+        newest_error = log_revisions(log).reindex(log.index - hour).to_numpy()  # against observed as logged now
+        frame["e_hat"] = corrected["e_hat"]
+        for col in families:
+            frame[f"{col} corrected"] = corrected[col]
+            frame[f"{col} corrected latest observed"] = latest[col]
+            frame[f"{col} oracle"] = frame[col] - newest_error  # shift by the full newest hour error: the ceiling
+        until = log.index.max()
+        windows = {"whole log": log.index >= log.index.min(),
+                   "last 14 days": log.index >= until - pd.Timedelta(days=14),
+                   "last 7 days": log.index >= until - pd.Timedelta(days=7)}
+        windows |= {f"whole log, {name}": (log.index.hour >= lo) & (log.index.hour <= hi) for name, (lo, hi) in UT_BLOCKS.items()}
+        scores = {}
+        for name, mask in windows.items():
+            rows = frame[mask].dropna(subset=["observed", "persistence", "gru", "xgb"])
+            block = {"since": rows.index.min().strftime("%Y-%m-%dT%H:%M"), "until": rows.index.max().strftime("%Y-%m-%dT%H:%M")}
+            for col in families:
+                with_oracle = rows.dropna(subset=[f"{col} oracle"])
+                block[col] = replay_scores(rows, col, [f"{col} corrected", f"{col} corrected latest observed"])
+                block[f"{col} oracle"] = replay_scores(with_oracle, col, [f"{col} oracle"])
+            block["storm_hours"] = int((rows["observed"] <= -50).sum())
+            scores[name] = block
+        valid = revisions.dropna()
+        lag1 = float(valid.autocorr(1)) if len(valid) > 2 else None
+        gru_all = scores["whole log"]["gru"]["versus_raw"]["gru corrected"]
+        report |= {
+            "live_log": {"ref": LIVE_LOG_REF, "commit": sha, "file": "forecasts.csv", "rows": len(log),
+                         "since": log.index.min().strftime("%Y-%m-%dT%H:%M"), "until": until.strftime("%Y-%m-%dT%H:%M")},
+            "replay": {
+                "revisions": "r(s) = persistence of row s + 1 (the quick-look newest hour at issue) minus observed of row s; "
+                             "row T uses r(T - 2) and earlier through e_hat(T - 1), so rows T - 1 and earlier only",
+                "corrected": "observed of row s as the log held it in the first commit that added a target at or after s + 2 "
+                             "(the live run could have seen it): strictly causal, the decision variant",
+                "corrected latest observed": "observed of row s as the log holds it now, as the issue wrote it; later revisions "
+                                             "of that hour leak in, reported for comparison only",
+                "settled_values_known_at_use": int(known.notna().sum()),
+                "estimate": f"oculstorm.anchor.revision_correction with its merged defaults: window {WINDOW} h, e_hat = 0 with "
+                            f"fewer than {MIN_HOURS} past revisions; nothing fitted on the log",
+                "b": b,
+                "revisions_realised": {"hours": int(len(valid)), "mean": round(float(valid.mean()), 3),
+                                       "sd": round(float(valid.std()), 3), "rmse": round(float(np.sqrt(np.mean(valid ** 2))), 3),
+                                       "lag1": None if lag1 is None else round(lag1, 3)},
+                "e_hat_realised": {"mean": round(float(frame["e_hat"].mean()), 3), "sd": round(float(frame["e_hat"].std()), 3),
+                                   "zero_rows": int((frame["e_hat"] == 0).sum())},
+            },
+            "scoring": "rows with observed, persistence, gru and xgb, as agents/bin/live_score.py; last N days are target hours "
+                       "at or after the newest target minus N days, as live_score.py --days N; skill is "
+                       "1 - (RMSE / RMSE persistence)^2 against the logged persistence",
+            "oracle": "F(T) minus the full newest hour error, persistence(T) - observed(T - 1) as logged now (b = 1, not a "
+                      "method): the ceiling; scored on the rows where observed(T - 1) is in the log",
+            "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired, blocks of 24 consecutive scored rows",
+                          "block_rows": 24, "resamples": 2000, "seed": 0},
+            "decision_rule": "issue 131: no-gain unless the corrected GRU MSE over the whole log is lower than raw with a 95% "
+                             "interval excluding zero; promising if it is also at least 2% lower (retrain policy bar)",
+            "scores": scores,
+            "replayed_past_failed_gate": not gate,
+            "result": ("promising" if gru_all["mse_change_percent"] <= -2 and gru_all["mse_change_percent_ci95"][1] < 0
+                       else "no-gain" if gru_all["mse_change_percent"] < 0 or not gru_all["significant"] else "worse"),
+        }
+    report["seconds"] = round(time.time() - started)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+
+    for fam, block in passthrough["families"].items():
+        print(f"b {fam}: {block['b']}  gate {block['quiet_median_in_gate']}  {block['by_regime']}")
+    for name, block in report.get("scores", {}).items():
+        print(f"\n== {name} {block['since']} .. {block['until']}")
+        for col in families:
+            s, o = block[col], block[f"{col} oracle"]
+            d = s["versus_raw"][f"{col} corrected"]
+            print(f"  {col}: {s['hours']} h RMSE {s['rmse']} skill {s['skill']}  MSE {d['mse_change_percent']:+.2f}% "
+                  f"{d['mse_change_percent_ci95']}  oracle RMSE {o['rmse'][f'{col} oracle']}")
+    print(f"\nresult: {report['result']}")
+
+
 SYMH_SEEDS = (0, 1, 2)
 SYMH_PERIODS = {"1995..2004": ("1995", "2004"), "2005..2016": ("2005", "2016"), "2017..2020": ("2017", "2020")}
 
@@ -1138,6 +1370,8 @@ def main() -> None:
     parser.add_argument("--shrink", action="store_true", help="validation only: cross-fit a shrink factor for the predicted change in quiet conditions at 1 hour")
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
+    parser.add_argument("--live-replay-anchor", action="store_true", help="validation pass-through of the newest Dst hour, then replay the issue 59 correction on the archived live log (issue 131)")
+    parser.add_argument("--past-gate", action="store_true", help="with --live-replay-anchor: replay the live log even if the pass-through gate fails (reported)")
     parser.add_argument("--symh-trend", action="store_true", help="validation only: XGBoost with and without the end of hour SYM-H features, seeds 0 1 2 (issue 120)")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
@@ -1155,6 +1389,9 @@ def main() -> None:
         return
     if args.anchor_correct:
         anchor_experiment(args.out or REPORTS / "experiments" / "59-anchor-correction.json")
+        return
+    if args.live_replay_anchor:
+        live_replay_experiment(args.out or REPORTS / "experiments" / "131-live-replay-anchor.json", args.past_gate)
         return
     if args.symh_trend:
         symh_experiment(args.out or REPORTS / "experiments" / "120-symh-trend.json")
