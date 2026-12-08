@@ -31,8 +31,9 @@ hour (oculstorm.anchor), on clean validation and on copies whose newest hour car
 quick-look errors; persistence stays the uncorrected quick-look value.
 
 With --live-replay-anchor (experiment, issue 131) it measures on validation 2017 to 2020 only how
-much the same production forecasts move per nT of the newest Dst hour (the pass-through b), then
-replays the issue 59 correction on the archived live log (origin/live-archive forecasts.csv) as
+much the same production forecasts move per nT of the newest Dst hour (the pass-through b). Only if
+the pre-registered gate passes (quiet median of b in [0.8, 1.2] for both families) it replays the
+issue 59 correction on the archived live log (origin/live-archive forecasts.csv) as
 F(T) - b * e_hat(T - 1) and scores it like agents/bin/live_score.py. The live forecast is not changed.
 
 With --symh-trend (experiment, validation only, issue 120) it downloads the 5 minute SYM-H of
@@ -726,7 +727,7 @@ def anchor_passthrough() -> dict:
                 regimes[regime] = {"n_hours": int(mask.sum()), "mean": round(float(b[mask].mean()), 4),
                                    "p10": round(float(p10), 4), "median": round(float(p50), 4), "p90": round(float(p90), 4)}
         quiet = float(np.median(b[REGIMES["quiet (Dst > -50)"](y)]))
-        out["families"][m] = {"b": round(float(np.median(b)), 4), "by_regime": regimes,
+        out["families"][m] = {"b": round(float(np.median(b)), 4), "by_regime": regimes, "quiet_median": quiet,
                               "quiet_median_in_gate": bool(PASSTHROUGH_GATE[0] <= quiet <= PASSTHROUGH_GATE[1])}
     return out
 
@@ -800,7 +801,7 @@ def replay_scores(frame: pd.DataFrame, raw: str, variants: list[str], block: int
     return out
 
 
-def live_replay_experiment(out_path: Path, past_gate: bool = False) -> None:
+def live_replay_experiment(out_path: Path) -> None:
     """Issue 131: replay the issue 59 newest hour correction (variant A) on the archived live log.
 
     Step 1 measures the pass-through b of the production models on validation 2017 to 2020 only.
@@ -808,7 +809,8 @@ def live_replay_experiment(out_path: Path, past_gate: bool = False) -> None:
     forecasts as F(T) - b * e_hat(T - 1) (oculstorm.anchor.replay, merged defaults, nothing fitted on
     the log) and scores raw and corrected GRU and XGBoost against the logged observed and
     persistence on the rows agents/bin/live_score.py scores. The live forecast is not changed.
-    With `past_gate` the replay runs even if the gate fails, and the report says so.
+    If the gate fails the run stops after step 1, as the issue pre-registered. The replay is live log
+    evidence, not a validation result, so it carries no retrain policy label.
     """
     from oculstorm.anchor import MIN_HOURS, WINDOW, log_revisions, replay
 
@@ -833,8 +835,10 @@ def live_replay_experiment(out_path: Path, past_gate: bool = False) -> None:
     }
     gate = all(f["quiet_median_in_gate"] for f in passthrough["families"].values())
     report["passthrough"]["gate_passed"] = gate
-    if not gate and not past_gate:
-        report["result"] = "stopped at the pass-through gate; the live log was not replayed"
+    if not gate:
+        missed = [f for f, v in passthrough["families"].items() if not v["quiet_median_in_gate"]]
+        report["result"] = (f"stopped at the pass-through gate (quiet median of b outside {list(PASSTHROUGH_GATE)} for "
+                            f"{', '.join(missed)}); the live log was not replayed")
     else:
         log, sha = load_live_log()
         b = {col: passthrough["families"][fam]["b"] for col, fam in families.items()}
@@ -895,12 +899,10 @@ def live_replay_experiment(out_path: Path, past_gate: bool = False) -> None:
                       "method): the ceiling; scored on the rows where observed(T - 1) is in the log",
             "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired, blocks of 24 consecutive scored rows",
                           "block_rows": 24, "resamples": 2000, "seed": 0},
-            "decision_rule": "issue 131: no-gain unless the corrected GRU MSE over the whole log is lower than raw with a 95% "
-                             "interval excluding zero; promising if it is also at least 2% lower (retrain policy bar)",
             "scores": scores,
-            "replayed_past_failed_gate": not gate,
-            "result": ("promising" if gru_all["mse_change_percent"] <= -2 and gru_all["mse_change_percent_ci95"][1] < 0
-                       else "no-gain" if gru_all["mse_change_percent"] < 0 or not gru_all["significant"] else "worse"),
+            "result": ("live log evidence only, not a validation result and no retrain policy label: corrected GRU MSE over "
+                       f"the whole log {gru_all['mse_change_percent']:+.2f}% against raw, 95% interval "
+                       f"{gru_all['mse_change_percent_ci95']}"),
         }
     report["seconds"] = round(time.time() - started)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1371,7 +1373,6 @@ def main() -> None:
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
     parser.add_argument("--live-replay-anchor", action="store_true", help="validation pass-through of the newest Dst hour, then replay the issue 59 correction on the archived live log (issue 131)")
-    parser.add_argument("--past-gate", action="store_true", help="with --live-replay-anchor: replay the live log even if the pass-through gate fails (reported)")
     parser.add_argument("--symh-trend", action="store_true", help="validation only: XGBoost with and without the end of hour SYM-H features, seeds 0 1 2 (issue 120)")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
@@ -1391,7 +1392,7 @@ def main() -> None:
         anchor_experiment(args.out or REPORTS / "experiments" / "59-anchor-correction.json")
         return
     if args.live_replay_anchor:
-        live_replay_experiment(args.out or REPORTS / "experiments" / "131-live-replay-anchor.json", args.past_gate)
+        live_replay_experiment(args.out or REPORTS / "experiments" / "131-live-replay-anchor.json")
         return
     if args.symh_trend:
         symh_experiment(args.out or REPORTS / "experiments" / "120-symh-trend.json")
