@@ -87,20 +87,22 @@ def block_bootstrap_rmse(y, predictions: dict, mask, n_boot: int = 2000, block: 
     return out
 
 
-def paired_comparison(y, reference, baseline, candidate, n_boot: int = 2000, block: int = 168, seed: int = 0) -> dict:
+def paired_comparison(y, reference, baseline, candidate, n_boot: int = 2000, block: int = 168, seed: int = 0, rows=None) -> dict:
     """Candidate against baseline forecasts per regime, with paired block bootstrap intervals.
 
     `reference` is persistence. For every regime of REGIMES this returns the RMSE of the three
     forecasts, their skill against the reference, the MSE change of the candidate in percent
     and the RMSE difference (candidate minus baseline), each with a 95% interval from the same
     `n_boot` block resamples of block_bootstrap_rmse. Resamples without an hour of the regime
-    are dropped (valid_resamples).
+    are dropped (valid_resamples). `rows`, a boolean mask, limits every regime to those hours
+    (for example one monitor distance bucket); the blocks are still drawn on the full time axis.
     """
     y = np.asarray(y, dtype=float)
+    rows = np.ones(len(y), dtype=bool) if rows is None else np.asarray(rows, dtype=bool)
     reference, baseline, candidate = (np.asarray(p, dtype=float) for p in (reference, baseline, candidate))
     out = {}
     for regime, mask_fn in REGIMES.items():
-        mask = np.asarray(mask_fn(y), dtype=bool)
+        mask = np.asarray(mask_fn(y), dtype=bool) & rows
         if not mask.any():
             out[regime] = {"n_hours": 0}
             continue
