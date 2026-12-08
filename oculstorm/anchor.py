@@ -52,3 +52,37 @@ def blend(corrected, forecast, k: float) -> np.ndarray:
     """(1 - k) * corrected + k * forecast; where the forecast is missing the corrected value is kept."""
     a, f = np.asarray(corrected, dtype=float), np.asarray(forecast, dtype=float)
     return np.where(np.isfinite(f), (1 - k) * a + k * f, a)
+
+
+def log_revisions(log: pd.DataFrame, settled: pd.Series | None = None) -> pd.Series:
+    """Revision r(s) of every newest hour s of the live forecast log (issue 131), on a full hourly grid.
+
+    The row of target hour T was issued with the quick-look value of hour s = T - 1 as its newest
+    Dst hour (`persistence`), and `observed` of row s is the value that hour later settled to, so
+    r(s) = persistence(s + 1) - observed(s). `settled` (indexed by hour) replaces `observed`, for
+    example with the values the log held when they were first used. Hours without a value are missing.
+    """
+    hour = pd.Timedelta(hours=1)
+    newest = pd.Series(log["persistence"].to_numpy(dtype=float), index=log.index - hour)
+    settled = (log["observed"] if settled is None else settled).astype(float)
+    grid = pd.date_range(min(newest.index.min(), settled.index.min()), settled.index.max(), freq="h")
+    return (newest.reindex(grid) - settled.reindex(grid)).rename("revision")
+
+
+def replay(log: pd.DataFrame, b: dict, window: int = WINDOW, min_hours: int = MIN_HOURS,
+           settled: pd.Series | None = None) -> pd.DataFrame:
+    """Logged forecasts corrected as if the newest hour had been corrected live (issue 131, variant A).
+
+    `b` maps a forecast column of the log to its pass-through (forecast change per nT of the newest
+    hour, measured on validation). Row T gets F(T) - b * e_hat(T - 1), where e_hat(T - 1) is the
+    revision_correction of its newest hour, built from r(T - 2) and earlier, that is from rows T - 1
+    and earlier only. `settled` is passed to log_revisions. Returns e_hat and one corrected column
+    per key of `b`, indexed like `log`.
+    """
+    hour = pd.Timedelta(hours=1)
+    e_hat = revision_correction(log_revisions(log, settled), window, min_hours)["e_hat"]
+    e_row = e_hat.reindex(log.index - hour).fillna(0.0).to_numpy()
+    out = pd.DataFrame({"e_hat": e_row}, index=log.index)
+    for column, coef in b.items():
+        out[column] = log[column].to_numpy(dtype=float) - float(coef) * e_row
+    return out
