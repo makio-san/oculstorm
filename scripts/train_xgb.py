@@ -7,7 +7,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
        [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
-       [--train-inputs {omni,ace_rt,omni+ace_rt}] [--symh-trend]
+       [--train-inputs {omni,ace_rt,omni+ace_rt}] [--symh-trend] [--monitor-position]
        [--validation-only] [--backtest-shift S] [--fixed-trees N]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
@@ -49,6 +49,10 @@ Early stopping, validation and test keep OMNI inputs. The default omni changes n
 the end of hour SYM-H level relative to the hourly mean and the slope of the last 30 minutes of
 hour t, from the 5 minute OMNI files of 1995 to 2020 (oculstorm.symh, downloaded into data/symh
 and deleted afterwards), and the tag _symh.
+--monitor-position (issue 135, off by default, needs --validation-only) adds sc_x and sc_rperp,
+the upstream and off Sun-Earth line distance (GSE, Earth radii) of the L1 monitor behind the OMNI
+solar wind of hour t, from the same 5 minute files (oculstorm.monitor_position, downloaded into
+data/monitor_position and deleted afterwards), and the tag _pos.
 --validation-only fits, prints the validation scores and writes nothing; the test years are
 not predicted;
 --backtest-shift S and --fixed-trees N are the refit backtest of issue 44 and imply --validation-only:
@@ -319,6 +323,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="solar wind of the train years: omni (default), ace_rt (real-time ACE 2001 to 2016, issue 50) or omni+ace_rt")
     parser.add_argument("--symh-trend", action="store_true",
                         help="add the end of hour SYM-H level and 30 minute slope of hour t (issue 120, needs --validation-only); off by default")
+    parser.add_argument("--monitor-position", action="store_true",
+                        help="add the upstream and off Sun-Earth line distance of the L1 monitor of hour t (issue 135, needs --validation-only); off by default")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
     parser.add_argument("--backtest-shift", type=int, default=0, metavar="S",
                         help="fit on the train years up to S years before validation and early stop on those S years (0 = off); implies --validation-only")
@@ -357,6 +363,10 @@ def main() -> None:
         parser.error("--symh-trend needs --validation-only; SYM-H is only fetched for the train and validation years")
     if args.symh_trend and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
         parser.error("--symh-trend cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
+    if args.monitor_position and not args.validation_only:
+        parser.error("--monitor-position needs --validation-only; the monitor positions are only fetched for the train and validation years")
+    if args.monitor_position and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.train_inputs != "omni"):
+        parser.error("--monitor-position cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --train-inputs")
     if args.quantiles and (not args.validation_only or args.objective != "squarederror"):
         parser.error("--quantiles needs --validation-only and cannot be combined with --objective")
     skip, flagged = args.dst_skip, args.dst_newest_flag
@@ -382,6 +392,7 @@ def main() -> None:
     variant += {None: "", "add": "_tr", "replace": "_trr"}[timing]
     variant += TRAIN_INPUTS[args.train_inputs]
     variant += "_symh" if args.symh_trend else ""
+    variant += "_pos" if args.monitor_position else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
                     boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature)
     tag = suffix(h) + weight_tag(peak) + variant
@@ -393,6 +404,13 @@ def main() -> None:
             features["symh"] = symh.hourly_features()
         finally:
             symh.clean()
+    if args.monitor_position:
+        from oculstorm import monitor_position
+
+        try:
+            features["monitor_position"] = monitor_position.hourly_features()
+        finally:
+            monitor_position.clean()
     X, y = build_features(df, **features)
     X = X[block_columns(X.columns, args.driver_block)]
     (_, X_va, X_te), (_, y_va, y_te) = split(X), split(y)

@@ -1,10 +1,17 @@
 """L1 monitor position of issue 135: only records of hour t reach row t, and the option is off by default."""
+import importlib.util
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from oculstorm import monitor_position as mp
 from oculstorm.features import build_features
+
+SPEC = importlib.util.spec_from_file_location("train_xgb", Path(__file__).resolve().parent.parent / "scripts" / "train_xgb.py")
+train_xgb = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(train_xgb)
 
 
 def _records(hours: int = 48, seed: int = 0) -> pd.DataFrame:
@@ -123,3 +130,8 @@ def test_from_gse_and_buckets():
     assert [m.tolist() for m in masks.values()] == [[True, False, False, False], [False, True, False, False],
                                                     [False, False, True, False]]
 
+
+def test_monitor_position_is_off_by_default_and_needs_validation_only():
+    parser = train_xgb.build_parser()
+    assert not parser.parse_args([]).monitor_position
+    assert parser.parse_args(["--monitor-position", "--validation-only"]).monitor_position
