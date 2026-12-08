@@ -137,7 +137,7 @@ def build_features(
     ring_current: bool = False, n_lags: int = N_LAGS, gap_age: bool = False,
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
-    symh: pd.DataFrame | None = None,
+    symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -182,6 +182,11 @@ def build_features(
     symh (issue 120) is a frame indexed by hour with the columns symh_end and symh_slope30 of
     oculstorm.symh.end_of_hour_features, built from the minutes of hour t only; both are added
     at lag 0, and hours the frame does not cover get NaN. None, the default, adds nothing.
+    monitor_position (issue 135) is a frame indexed by hour with the columns sc_x and sc_rperp of
+    oculstorm.monitor_position.hourly_position, the upstream and off Sun-Earth line distance of
+    the L1 monitor from the records of hour t only; both are added at lag 0 and are NaN where
+    bz_gsm of hour t is missing, like the other solar wind inputs. None, the default, adds
+    nothing (needs the solar wind).
     """
     if bz_spread is not None and bz_spread not in BZ_SPREAD_VARIANTS:
         raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
@@ -195,6 +200,8 @@ def build_features(
         raise ValueError("ring_current cannot be combined with dst_skip or newest_dst_error")
     if dst_skip and newest_dst_error is not None:
         raise ValueError("dst_skip and newest_dst_error cannot be combined")
+    if monitor_position is not None and not use_solar_wind:
+        raise ValueError("monitor_position needs the solar wind")
     if timing_robust is not None and timing_robust not in TIMING_VARIANTS:
         raise ValueError(f"timing_robust must be one of {TIMING_VARIANTS} or None")
     cols: dict[str, pd.Series] = {}
@@ -245,6 +252,10 @@ def build_features(
                 if timing_robust == "replace":
                     del cols[f"{name}_lag0"]
         cols["f107"] = df["f107"]
+        if monitor_position is not None:
+            observed = df["bz_gsm"].notna()
+            for name in ("sc_x", "sc_rperp"):
+                cols[name] = monitor_position[name].reindex(df.index).astype("float64").where(observed)
         if gap_age:
             for name, column in AGE_SOURCES.items():
                 cols[name] = observation_age(df[column].notna())
