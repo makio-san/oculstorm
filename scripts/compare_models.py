@@ -50,7 +50,7 @@ with --sw-noise-aug 1 --sw-noise-copies 2 with and without them (variant B), see
 validation predictions only. Each is scored on clean validation and, unless --no-realtime-copy,
 on the issue 31 copy with archived real-time ACE solar wind delayed 1 hour (downloaded into
 data/ace_rt and deleted), against the production configuration with the paired block bootstrap.
- the newest Dst hour of the same
+With --ground-anchor (experiment, validation only, issue 119) the newest Dst hour of the same
 copies is instead rebuilt as the settled previous hour plus the hourly change of the USGS ground
 magnetometers (oculstorm.ground_dst), downloaded for the validation years into --ground-cache (by
 default a scratch directory under data/raw/ that is deleted at the end). The input gate of the issue
@@ -1077,6 +1077,8 @@ def symh_experiment(out_path: Path, seeds=SYMH_SEEDS) -> None:
     out_path.write_text(json.dumps(out, indent=1) + "\n")
     print(json.dumps({k: v["all"] for k, v in comparisons.items()}, indent=1))
     print(f"wrote {out_path}")
+
+
 HP30_SEEDS = (0, 1, 2)
 HP30_NOISE = dict(level=1.0, copies=2, seed=0)  # --sw-noise-aug 1 --sw-noise-copies 2 of variant B
 
