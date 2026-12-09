@@ -5,6 +5,10 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --shrink [--out PATH]
        python scripts/compare_models.py --bias-correct [--out PATH]
        python scripts/compare_models.py --anchor-correct [--out PATH]
+       python scripts/compare_models.py --live-replay-anchor [--out PATH]
+       python scripts/compare_models.py --symh-trend [--out PATH]
+       python scripts/compare_models.py --hp30-driver [--no-realtime-copy] [--out PATH]
+       python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -26,6 +30,31 @@ With --anchor-correct (experiment, validation only, issue 59) the newest Dst hou
 production models is corrected by the error predicted from the known revision of the previous
 hour (oculstorm.anchor), on clean validation and on copies whose newest hour carries simulated
 quick-look errors; persistence stays the uncorrected quick-look value.
+
+With --live-replay-anchor (experiment, issue 131) it measures on validation 2017 to 2020 only how
+much the same production forecasts move per nT of the newest Dst hour (the pass-through b). Only if
+the pre-registered gate passes (quiet median of b in [0.8, 1.2] for both families) it replays the
+issue 59 correction on the archived live log (origin/live-archive forecasts.csv) as
+F(T) - b * e_hat(T - 1) and scores it like agents/bin/live_score.py. The live forecast is not changed.
+
+With --symh-trend (experiment, validation only, issue 120) it downloads the 5 minute SYM-H of
+1995 to 2020 once (oculstorm.symh, deleted afterwards), checks its hour convention against OMNI
+dst, fits the production XGBoost configuration with and without the end of hour SYM-H features
+for the seeds 0, 1 and 2 (validation predictions only, the test years are never predicted), and
+compares each seed, the seed means and the candidate seed 0 against models/xgb_dst_1h.ubj with
+the paired block bootstrap of oculstorm.metrics.paired_comparison.
+With --hp30-driver (experiment, validation only, issue 136) it streams the GFZ Hp30 series up to
+2020 (oculstorm.hp30, cached in data/hp30 and deleted afterwards) and fits the production XGBoost
+configuration with and without the Hp30 features of the half hours up to t:30 (variant A), and
+with --sw-noise-aug 1 --sw-noise-copies 2 with and without them (variant B), seeds 0, 1 and 2,
+validation predictions only. Each is scored on clean validation and, unless --no-realtime-copy,
+on the issue 31 copy with archived real-time ACE solar wind delayed 1 hour (downloaded into
+data/ace_rt and deleted), against the production configuration with the paired block bootstrap.
+With --ground-anchor (experiment, validation only, issue 119) the newest Dst hour of the same
+copies is instead rebuilt as the settled previous hour plus the hourly change of the USGS ground
+magnetometers (oculstorm.ground_dst), downloaded for the validation years into --ground-cache (by
+default a scratch directory under data/raw/ that is deleted at the end). The input gate of the issue
+is applied to the chosen ground variant before any model is scored.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -672,6 +701,916 @@ def anchor_experiment(out_path: Path) -> None:
         print(f"  meets bar {block['meets_policy_bar']}")
 
 
+PASSTHROUGH_STEP = 5.0  # nT added to and taken from the newest Dst hour to measure the pass-through b (issue 131)
+PASSTHROUGH_GATE = (0.8, 1.2)  # the quiet median of b must lie here before the live log is replayed
+LIVE_LOG_REF = "origin/live-archive"
+UT_BLOCKS = {"00-05 UT": (0, 5), "06-11 UT": (6, 11), "12-17 UT": (12, 17), "18-23 UT": (18, 23)}
+
+
+def anchor_passthrough() -> dict:
+    """Validation only: b = (F(+5) - F(-5)) / 10 per hour for the production GRU mean and XGBoost.
+
+    The newest Dst hour of every validation row is moved by +5 and -5 nT exactly as
+    newest_hour_features does; b is the forecast change per nT of that hour. Returns, per family,
+    the median b over all validation hours (the coefficient used for the replay) and the mean,
+    10th, 50th and 90th percentile of b per regime of the clean target.
+    """
+    from oculstorm.data import TEST_START, VAL_START
+
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    up = validation_predictions(pd.Series(PASSTHROUGH_STEP, index=hours))
+    down = validation_predictions(pd.Series(-PASSTHROUGH_STEP, index=hours))
+    both = up.index.intersection(down.index)
+    up, down = up.loc[both], down.loc[both]
+    assert both.max() < pd.Timestamp(TEST_START)
+    y = up["observed"].to_numpy()
+    out = {"n_hours": len(both), "families": {}}
+    for m in ("gru", "xgboost"):
+        b = (up[m].to_numpy() - down[m].to_numpy()) / (2 * PASSTHROUGH_STEP)
+        regimes = {}
+        for regime, mask_fn in REGIMES.items():
+            mask = mask_fn(y)
+            if mask.any():
+                p10, p50, p90 = np.percentile(b[mask], [10, 50, 90])
+                regimes[regime] = {"n_hours": int(mask.sum()), "mean": round(float(b[mask].mean()), 4),
+                                   "p10": round(float(p10), 4), "median": round(float(p50), 4), "p90": round(float(p90), 4)}
+        quiet = float(np.median(b[REGIMES["quiet (Dst > -50)"](y)]))
+        out["families"][m] = {"b": round(float(np.median(b)), 4), "by_regime": regimes, "quiet_median": quiet,
+                              "quiet_median_in_gate": bool(PASSTHROUGH_GATE[0] <= quiet <= PASSTHROUGH_GATE[1])}
+    return out
+
+
+def load_live_log(ref: str = LIVE_LOG_REF) -> tuple[pd.DataFrame, str]:
+    """forecasts.csv of the live archive branch at its current commit, and that commit's SHA."""
+    import io
+    import subprocess
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True, text=True).stdout
+
+    sha = git("rev-parse", ref).strip()
+    log = pd.read_csv(io.StringIO(git("show", f"{sha}:forecasts.csv")), parse_dates=["target"], index_col="target",
+                      dtype={"issued": str})
+    return log, sha
+
+
+def observed_at_first_use(sha: str, path: str = "forecasts.csv", repo: Path = ROOT) -> pd.Series:
+    """observed of every hour s as the live log held it when row s + 2 or the first later row was issued.
+
+    Walks the commits of the log up to `sha`; the first commit that adds a target at or after s + 2
+    fixes the value of hour s, so a revision is only built from what the live run could have seen.
+    """
+    import io
+    import subprocess
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+    commits = git("rev-list", "--reverse", sha, "--", path).split()
+    known: dict = {}
+    newest = None
+    for commit in commits:
+        try:
+            snap = pd.read_csv(io.StringIO(git("show", f"{commit}:{path}")), parse_dates=["target"], index_col="target")
+        except (subprocess.CalledProcessError, pd.errors.EmptyDataError):
+            continue
+        if snap.empty or (newest is not None and snap.index.max() <= newest):
+            continue
+        newest = snap.index.max()
+        seen = snap["observed"].dropna()
+        for hour, value in seen[seen.index <= newest - pd.Timedelta(hours=2)].items():
+            known.setdefault(hour, float(value))
+    return pd.Series(known, dtype=float).sort_index()
+
+
+def replay_scores(frame: pd.DataFrame, raw: str, variants: list[str], block: int = 24, n_boot: int = 2000) -> dict:
+    """RMSE and skill against the logged persistence, and the paired block bootstrap MSE change of each variant against `raw`.
+
+    `frame` holds only scored rows (observed, persistence and every column present), in time order.
+    Blocks are `block` consecutive scored rows.
+    """
+    from oculstorm.metrics import skill
+
+    y = frame["observed"].to_numpy(dtype=float)
+    cols = ["persistence", raw, *variants]
+    boot = block_bootstrap_rmse(y, {c: frame[c] for c in cols}, np.ones(len(y), dtype=bool), n_boot=n_boot, block=block)
+    j = {c: i for i, c in enumerate(cols)}
+    value = {c: rmse(y, frame[c].to_numpy(dtype=float)) for c in cols}
+    out = {"hours": len(frame), "rmse": {c: round(value[c], 3) for c in cols},
+           "skill": {c: round(skill(y, frame[c].to_numpy(dtype=float), frame["persistence"].to_numpy(dtype=float)), 4) for c in cols[1:]},
+           "skill_ci95": {c: interval(1 - boot[:, j[c]] ** 2 / boot[:, j["persistence"]] ** 2) for c in cols[1:]},
+           "versus_raw": {}}
+    for v in variants:
+        ratio = 100 * (boot[:, j[v]] ** 2 / boot[:, j[raw]] ** 2 - 1)
+        low, high = (round(float(x), 2) for x in np.nanpercentile(ratio, [2.5, 97.5]))
+        out["versus_raw"][v] = {"mse_change_percent": round(100 * (value[v] ** 2 / value[raw] ** 2 - 1), 2),
+                                "mse_change_percent_ci95": [low, high], "significant": bool(low > 0 or high < 0),
+                                "share_better": round(float(np.nanmean(boot[:, j[v]] < boot[:, j[raw]])), 3)}
+    return out
+
+
+def live_replay_experiment(out_path: Path) -> None:
+    """Issue 131: replay the issue 59 newest hour correction (variant A) on the archived live log.
+
+    Step 1 measures the pass-through b of the production models on validation 2017 to 2020 only.
+    Step 2, only if the quiet median of b passes the gate for both families, corrects the logged
+    forecasts as F(T) - b * e_hat(T - 1) (oculstorm.anchor.replay, merged defaults, nothing fitted on
+    the log) and scores raw and corrected GRU and XGBoost against the logged observed and
+    persistence on the rows agents/bin/live_score.py scores. The live forecast is not changed.
+    If the gate fails the run stops after step 1, as the issue pre-registered. The replay is live log
+    evidence, not a validation result, so it carries no retrain policy label.
+    """
+    from oculstorm.anchor import MIN_HOURS, WINDOW, log_revisions, replay
+
+    started = time.time()
+    families = {"gru": "gru", "xgb": "xgboost"}  # log column: validation column
+    passthrough = anchor_passthrough()
+    report = {
+        "issue": 131,
+        "experiment": "live log replay of the issue 59 newest hour correction, variant A: F_corr(T) = F(T) - b * e_hat(T - 1)",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained; the live log "
+                  "holds their real-time forecasts",
+        "passthrough": {
+            "method": f"validation 2017 to 2020 only (table cut before the test years): the newest Dst hour of every row moved by "
+                      f"+{PASSTHROUGH_STEP:g} and -{PASSTHROUGH_STEP:g} nT as newest_hour_features does (and the last hour of the "
+                      f"GRU window), b = (F(+{PASSTHROUGH_STEP:g}) - F(-{PASSTHROUGH_STEP:g})) / {2 * PASSTHROUGH_STEP:g}; the "
+                      "replay uses the median b over all validation hours, one number per family, fixed before the log is read",
+            "gate": f"quiet median of b in [{PASSTHROUGH_GATE[0]}, {PASSTHROUGH_GATE[1]}] for both families",
+            "regimes": "by the clean target Dst(t+1), as in oculstorm.metrics.REGIMES",
+            **passthrough,
+        },
+    }
+    gate = all(f["quiet_median_in_gate"] for f in passthrough["families"].values())
+    report["passthrough"]["gate_passed"] = gate
+    if not gate:
+        missed = [f for f, v in passthrough["families"].items() if not v["quiet_median_in_gate"]]
+        report["result"] = (f"stopped at the pass-through gate (quiet median of b outside {list(PASSTHROUGH_GATE)} for "
+                            f"{', '.join(missed)}); the live log was not replayed")
+    else:
+        log, sha = load_live_log()
+        b = {col: passthrough["families"][fam]["b"] for col, fam in families.items()}
+        known = observed_at_first_use(sha)
+        corrected = replay(log, b, settled=known)  # strictly causal: observed as the live run saw it
+        latest = replay(log, b)  # as the issue wrote it: observed as the log holds it now
+        revisions = log_revisions(log, known)
+        hour = pd.Timedelta(hours=1)
+        frame = log[["observed", "persistence", "gru", "xgb"]].astype(float).copy()
+        newest_error = log_revisions(log).reindex(log.index - hour).to_numpy()  # against observed as logged now
+        frame["e_hat"] = corrected["e_hat"]
+        for col in families:
+            frame[f"{col} corrected"] = corrected[col]
+            frame[f"{col} corrected latest observed"] = latest[col]
+            frame[f"{col} oracle"] = frame[col] - newest_error  # shift by the full newest hour error: the ceiling
+        until = log.index.max()
+        windows = {"whole log": log.index >= log.index.min(),
+                   "last 14 days": log.index >= until - pd.Timedelta(days=14),
+                   "last 7 days": log.index >= until - pd.Timedelta(days=7)}
+        windows |= {f"whole log, {name}": (log.index.hour >= lo) & (log.index.hour <= hi) for name, (lo, hi) in UT_BLOCKS.items()}
+        scores = {}
+        for name, mask in windows.items():
+            rows = frame[mask].dropna(subset=["observed", "persistence", "gru", "xgb"])
+            block = {"since": rows.index.min().strftime("%Y-%m-%dT%H:%M"), "until": rows.index.max().strftime("%Y-%m-%dT%H:%M")}
+            for col in families:
+                with_oracle = rows.dropna(subset=[f"{col} oracle"])
+                block[col] = replay_scores(rows, col, [f"{col} corrected", f"{col} corrected latest observed"])
+                block[f"{col} oracle"] = replay_scores(with_oracle, col, [f"{col} oracle"])
+            block["storm_hours"] = int((rows["observed"] <= -50).sum())
+            scores[name] = block
+        valid = revisions.dropna()
+        lag1 = float(valid.autocorr(1)) if len(valid) > 2 else None
+        gru_all = scores["whole log"]["gru"]["versus_raw"]["gru corrected"]
+        report |= {
+            "live_log": {"ref": LIVE_LOG_REF, "commit": sha, "file": "forecasts.csv", "rows": len(log),
+                         "since": log.index.min().strftime("%Y-%m-%dT%H:%M"), "until": until.strftime("%Y-%m-%dT%H:%M")},
+            "replay": {
+                "revisions": "r(s) = persistence of row s + 1 (the quick-look newest hour at issue) minus observed of row s; "
+                             "row T uses r(T - 2) and earlier through e_hat(T - 1), so rows T - 1 and earlier only",
+                "corrected": "observed of row s as the log held it in the first commit that added a target at or after s + 2 "
+                             "(the live run could have seen it): strictly causal, the decision variant",
+                "corrected latest observed": "observed of row s as the log holds it now, as the issue wrote it; later revisions "
+                                             "of that hour leak in, reported for comparison only",
+                "settled_values_known_at_use": int(known.notna().sum()),
+                "estimate": f"oculstorm.anchor.revision_correction with its merged defaults: window {WINDOW} h, e_hat = 0 with "
+                            f"fewer than {MIN_HOURS} past revisions; nothing fitted on the log",
+                "b": b,
+                "revisions_realised": {"hours": int(len(valid)), "mean": round(float(valid.mean()), 3),
+                                       "sd": round(float(valid.std()), 3), "rmse": round(float(np.sqrt(np.mean(valid ** 2))), 3),
+                                       "lag1": None if lag1 is None else round(lag1, 3)},
+                "e_hat_realised": {"mean": round(float(frame["e_hat"].mean()), 3), "sd": round(float(frame["e_hat"].std()), 3),
+                                   "zero_rows": int((frame["e_hat"] == 0).sum())},
+            },
+            "scoring": "rows with observed, persistence, gru and xgb, as agents/bin/live_score.py; last N days are target hours "
+                       "at or after the newest target minus N days, as live_score.py --days N; skill is "
+                       "1 - (RMSE / RMSE persistence)^2 against the logged persistence",
+            "oracle": "F(T) minus the full newest hour error, persistence(T) - observed(T - 1) as logged now (b = 1, not a "
+                      "method): the ceiling; scored on the rows where observed(T - 1) is in the log",
+            "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired, blocks of 24 consecutive scored rows",
+                          "block_rows": 24, "resamples": 2000, "seed": 0},
+            "scores": scores,
+            "result": ("live log evidence only, not a validation result and no retrain policy label: corrected GRU MSE over "
+                       f"the whole log {gru_all['mse_change_percent']:+.2f}% against raw, 95% interval "
+                       f"{gru_all['mse_change_percent_ci95']}"),
+        }
+    report["seconds"] = round(time.time() - started)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+
+    for fam, block in passthrough["families"].items():
+        print(f"b {fam}: {block['b']}  gate {block['quiet_median_in_gate']}  {block['by_regime']}")
+    for name, block in report.get("scores", {}).items():
+        print(f"\n== {name} {block['since']} .. {block['until']}")
+        for col in families:
+            s, o = block[col], block[f"{col} oracle"]
+            d = s["versus_raw"][f"{col} corrected"]
+            print(f"  {col}: {s['hours']} h RMSE {s['rmse']} skill {s['skill']}  MSE {d['mse_change_percent']:+.2f}% "
+                  f"{d['mse_change_percent_ci95']}  oracle RMSE {o['rmse'][f'{col} oracle']}")
+    print(f"\nresult: {report['result']}")
+
+
+SYMH_SEEDS = (0, 1, 2)
+SYMH_PERIODS = {"1995..2004": ("1995", "2004"), "2005..2016": ("2005", "2016"), "2017..2020": ("2017", "2020")}
+
+
+def symh_alignment(frame: pd.DataFrame, dst: pd.Series) -> dict:
+    """Correlation of the hourly SYM-H mean at t with OMNI dst at t+lag, levels and first differences."""
+    from oculstorm.symh import alignment
+
+    hourly = frame.reindex(dst.index)
+    lags = (-2, -1, 0, 1, 2)
+
+    def named(values: dict) -> dict:
+        return {f"{lag:+d}" if lag else "0": round(v, 4) for lag, v in values.items()}
+
+    by_period = {}
+    for name, (first, last) in SYMH_PERIODS.items():
+        part = hourly.loc[first:last]
+        values = alignment(part.diff(), dst.loc[first:last].diff())
+        by_period[name] = [round(values[lag], 3) for lag in (-1, 0, 1)]
+    return {
+        "method": "correlation of the hourly SYM-H mean at t (records starting in hour t) with OMNI dst at t+lag, "
+                  "1995 .. 2020, levels and first differences (oculstorm.symh.alignment)",
+        "levels": named(alignment(hourly, dst, lags)),
+        "first_differences": named(alignment(hourly.diff(), dst.diff(), lags)),
+        "first_differences_by_period_lag_-1_0_+1": by_period,
+    }
+
+
+def symh_experiment(out_path: Path, seeds=SYMH_SEEDS) -> None:
+    """Issue 120 on validation: XGBoost with and without the end of hour SYM-H features."""
+    import importlib.util
+
+    import xgboost as xgb
+
+    from oculstorm import symh
+    from oculstorm.data import TEST_START, load_hourly, split
+    from oculstorm.features import build_features
+    from oculstorm.metrics import paired_comparison, persistence
+
+    spec = importlib.util.spec_from_file_location("train_xgb", ROOT / "scripts" / "train_xgb.py")
+    train_xgb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(train_xgb)
+
+    started = time.time()
+    df = load_hourly()
+    try:
+        frame = symh.hourly_features()
+    finally:
+        symh.clean()
+    assert frame.index.max() < pd.Timestamp(TEST_START)
+    download_seconds = round(time.time() - started)
+    check = symh_alignment(frame, df.loc[df.index < TEST_START, "dst"])
+    print("alignment, first differences at lag -2 .. +2:", check["first_differences"])
+
+    X_base, y = build_features(df)
+    X_symh, _ = build_features(df, symh=frame)
+    X_va, y_va = split(X_base)[1], split(y)[1]
+    assert X_va.index.equals(split(X_symh)[1].index)
+    truth, reference = y_va.to_numpy(), persistence(X_va)
+
+    preds, runs = {}, {}
+    fit_started = time.time()
+    for kind, X in (("baseline", X_base), ("symh", X_symh)):
+        for s in seeds:
+            t0 = time.time()
+            model, val_pred, _ = train_xgb.fit(X, y, params=train_xgb.PARAMS | {"random_state": s}, test=False)
+            name = f"{kind}_s{s}"
+            preds[name] = val_pred
+            runs[name] = {"trees": train_xgb.n_trees(model), "seconds": round(time.time() - t0)}
+            if kind == "symh":
+                gain = pd.Series(model.get_booster().get_score(importance_type="total_gain"))
+                share = (gain / gain.sum()).sort_values(ascending=False)
+                runs[name]["gain_share_symh"] = {c: round(float(share[c]), 4) for c in symh.FEATURES}
+                runs[name]["gain_rank_symh"] = {c: int(share.index.get_loc(c)) + 1 for c in symh.FEATURES}
+            print(name, runs[name])
+    fit_seconds = round(time.time() - fit_started)
+
+    booster = xgb.XGBRegressor()
+    booster.load_model(ROOT / "models" / "xgb_dst_1h.ubj")
+    names = booster.get_booster().feature_names
+    production = X_va["dst_lag0"].to_numpy() + booster.predict(X_va[names])
+    same = float(np.max(np.abs(production - preds[f"baseline_s{seeds[0]}"])))
+
+    def compare(baseline: np.ndarray, candidate: np.ndarray) -> dict:
+        return paired_comparison(truth, reference, baseline, candidate)
+
+    comparisons = {f"symh_s{s}_vs_baseline_s{s}": compare(preds[f"baseline_s{s}"], preds[f"symh_s{s}"]) for s in seeds}
+    mean_base = np.mean([preds[f"baseline_s{s}"] for s in seeds], axis=0)
+    mean_symh = np.mean([preds[f"symh_s{s}"] for s in seeds], axis=0)
+    comparisons["symh_seed_mean_vs_baseline_seed_mean"] = compare(mean_base, mean_symh)
+    comparisons[f"symh_s{seeds[0]}_vs_production"] = compare(production, preds[f"symh_s{seeds[0]}"])
+
+    def passes(c: dict) -> bool:
+        """Retrain policy bar: overall MSE 2% lower, or storm 3% lower with overall at most 1% higher, interval excluding zero."""
+        overall, storm = c["all"], c["storm (Dst <= -50)"]
+        if overall["mse_change_pct"] <= -2 and overall["mse_change_pct_ci95"][1] < 0:
+            return True
+        return storm["mse_change_pct"] <= -3 and storm["mse_change_pct_ci95"][1] < 0 and overall["mse_change_pct"] <= 1
+
+    bar = {name: passes(c) for name, c in comparisons.items()}
+    mean = comparisons["symh_seed_mean_vs_baseline_seed_mean"]
+    out = {
+        "issue": 120,
+        "title": "End of hour SYM-H level and slope as inputs for the 1 hour forecast",
+        "result": "promising" if all(bar.values()) else "no-gain",
+        "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; test years not downloaded, predicted or scored",
+        "horizon_hours": 1,
+        "reproduce": "OMP_NUM_THREADS=3 python scripts/compare_models.py --symh-trend (needs data/kaggle/omni2_hourly.parquet)",
+        "configuration": {
+            "option": "build_features(symh=frame), --symh-trend in scripts/train_xgb.py (tag _symh, needs --validation-only); default None, off",
+            "source": "OMNI high resolution 5 minute files omni_5min1995.asc .. omni_5min2020.asc, SYM/H field (hroformat.txt), "
+                      "fetched year by year into data/symh and deleted; only hourly features kept",
+            "features": {
+                "symh_end": "mean of the 5 minute records starting at minute 45, 50, 55 of hour t minus the mean of the 12 records "
+                            "of hour t (nT); needs 2 of 3 and 6 of 12 valid records",
+                "symh_slope30": "least squares slope of the 6 records starting at minute 30 .. 55 of hour t, x at record centres "
+                                "(nT per hour); needs 4 of 6",
+            },
+            "causality": "row t uses only 5 minute records that start inside hour t; tests/test_symh.py changes every record after "
+                         "the end of hour t and checks the features of row t and earlier are unchanged",
+            "xgboost_features": f"production {X_base.shape[1]} plus symh_end and symh_slope30 at lag 0 ({X_symh.shape[1]})",
+            "models": "production hyperparameters (PARAMS in scripts/train_xgb.py), storm weight 1, early stopping on validation "
+                      f"as in production, seeds {', '.join(map(str, seeds))} for baseline and candidate; production is models/xgb_dst_1h.ubj",
+            "gru": "not run in this experiment; the GRU needs the two features as sequence channels in oculstorm/sequences.py (follow up)",
+        },
+        "alignment_check": check,
+        "bootstrap": {
+            "method": "oculstorm.metrics.paired_comparison (block_bootstrap_rmse, paired)",
+            "block_hours": 168, "resamples": 2000, "seed": 0,
+            "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent; resamples with no hour of the "
+                         "regime are dropped (valid_resamples)",
+        },
+        "baseline_check": {"max_abs_difference_baseline_s0_vs_production_nT": round(same, 6),
+                           "trees_baseline_s0": runs[f"baseline_s{seeds[0]}"]["trees"]},
+        "runs": runs,
+        "comparisons": comparisons,
+        "meets_retrain_policy_bar": bar,
+        "verdict": (f"XGBoost seed mean: overall validation MSE {mean['all']['mse_change_pct']:+.2f}% "
+                    f"(95% interval {mean['all']['mse_change_pct_ci95'][0]} to {mean['all']['mse_change_pct_ci95'][1]}), "
+                    f"storm {mean['storm (Dst <= -50)']['mse_change_pct']:+.2f}% "
+                    f"({mean['storm (Dst <= -50)']['mse_change_pct_ci95'][0]} to {mean['storm (Dst <= -50)']['mse_change_pct_ci95'][1]}). "
+                    "Live use needs a real-time SYM-H like source that production does not have: owner decision before any retrain."),
+        "run_time_seconds": {"symh_download_and_features": download_seconds, "xgb_fits": fit_seconds,
+                             "total": round(time.time() - started)},
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(out, indent=1) + "\n")
+    print(json.dumps({k: v["all"] for k, v in comparisons.items()}, indent=1))
+    print(f"wrote {out_path}")
+
+
+HP30_SEEDS = (0, 1, 2)
+HP30_NOISE = dict(level=1.0, copies=2, seed=0)  # --sw-noise-aug 1 --sw-noise-copies 2 of variant B
+
+
+def policy_passes(c: dict) -> bool:
+    """Retrain policy bar: overall MSE 2% lower, or storm 3% lower with overall at most 1% higher, interval excluding zero."""
+    overall, storm = c["all"], c["storm (Dst <= -50)"]
+    if overall["mse_change_pct"] <= -2 and overall["mse_change_pct_ci95"][1] < 0:
+        return True
+    return storm["mse_change_pct"] <= -3 and storm["mse_change_pct_ci95"][1] < 0 and overall["mse_change_pct"] <= 1
+
+
+def hp30_alignment(frame: pd.DataFrame, dst: pd.Series, lags=(-2, -1, 0, 1, 2)) -> dict:
+    """Correlation of hp30_last at t with the hourly Dst change dst(t+lag) - dst(t+lag-1)."""
+    last = frame["hp30_last"].reindex(dst.index)
+    change = dst.diff()
+    return {f"{lag:+d}" if lag else "0": round(float(last.corr(-change.shift(-lag))), 4) for lag in lags}
+
+
+def hp30_experiment(out_path: Path, seeds=HP30_SEEDS, realtime: bool = True) -> None:
+    """Issue 136 on validation: XGBoost with and without the GFZ Hp30 features, variants A and B."""
+    import importlib.util
+    import shutil
+
+    import xgboost as xgb
+
+    from oculstorm import hp30
+    from oculstorm import realtime_inputs as rt
+    from oculstorm.augment import train_copies
+    from oculstorm.data import TEST_START, VAL_START, load_hourly, split
+    from oculstorm.features import build_features
+    from oculstorm.metrics import paired_comparison, persistence
+
+    spec = importlib.util.spec_from_file_location("train_xgb", ROOT / "scripts" / "train_xgb.py")
+    train_xgb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(train_xgb)
+
+    started = time.time()
+    df = load_hourly()
+    df = df[df.index < TEST_START]  # nothing of the test years reaches a feature, a fit or a score
+    try:
+        frame = hp30.load()
+    finally:
+        hp30.clean()
+    assert frame.index.max() < pd.Timestamp(TEST_START)
+    download_seconds = round(time.time() - started)
+    coverage = hp30.coverage_by_year(frame, df.index)
+    alignment = hp30_alignment(frame, df["dst"])
+    print("Hp30 coverage per year:", coverage)
+    print("corr(hp30_last(t), -dDst(t+lag)):", alignment)
+
+    noise = train_copies(df, HP30_NOISE["level"], HP30_NOISE["copies"], HP30_NOISE["seed"])
+    designs = {  # name -> (features of build_features, noisy copies)
+        "baseline": ({}, False), "hp30": ({"hp30": frame}, False),
+        "swn": ({}, True), "swn_hp30": ({"hp30": frame}, True),
+    }
+    tables = {}
+    for kind, (features, noisy) in designs.items():
+        X, y = build_features(df, **features)
+        extra = [build_features(copy, **features) for copy in noise] if noisy else []
+        tables[kind] = (X, y, extra)
+    X_va, y_va = split(tables["baseline"][0])[1], split(tables["baseline"][1])[1]
+    for kind, (X, _, _) in tables.items():
+        assert split(X)[1].index.equals(X_va.index), kind
+    truth, reference = y_va.to_numpy(), persistence(X_va)
+
+    preds, models, runs = {}, {}, {}
+    fit_started = time.time()
+    for kind, (X, y, extra) in tables.items():
+        for s in seeds:
+            t0 = time.time()
+            model, val_pred, _ = train_xgb.fit(X, y, params=train_xgb.PARAMS | {"random_state": s}, test=False, extra=extra)
+            name = f"{kind}_s{s}"
+            preds[name], models[name] = val_pred, model
+            runs[name] = {"trees": train_xgb.n_trees(model), "seconds": round(time.time() - t0)}
+            if "hp30" in kind:
+                gain = pd.Series(model.get_booster().get_score(importance_type="total_gain"))
+                share = (gain / gain.sum()).sort_values(ascending=False)
+                runs[name]["gain_share_hp30"] = {c: round(float(share.get(c, 0.0)), 4) for c in hp30.FEATURES}
+                runs[name]["gain_rank_hp30"] = {c: int(share.index.get_loc(c)) + 1 if c in share.index else None for c in hp30.FEATURES}
+            print(name, runs[name], flush=True)
+    fit_seconds = round(time.time() - fit_started)
+
+    booster = xgb.XGBRegressor()
+    booster.load_model(ROOT / "models" / "xgb_dst_1h.ubj")
+    names = booster.get_booster().feature_names
+    production = X_va["dst_lag0"].to_numpy() + booster.predict(X_va[names])
+    same = float(np.max(np.abs(production - preds[f"baseline_s{seeds[0]}"])))
+
+    def seed_mean(kind: str, values: dict) -> np.ndarray:
+        return np.mean([values[f"{kind}_s{s}"] for s in seeds], axis=0)
+
+    def comparisons_for(y, ref, values: dict, prod: np.ndarray) -> dict:
+        def compare(baseline, candidate) -> dict:
+            return paired_comparison(y, ref, baseline, candidate)
+
+        out = {
+            "A_hp30_seed_mean_vs_baseline_seed_mean": compare(seed_mean("baseline", values), seed_mean("hp30", values)),
+            f"A_hp30_s{seeds[0]}_vs_production": compare(prod, values[f"hp30_s{seeds[0]}"]),
+            "B_swn_hp30_seed_mean_vs_swn_seed_mean": compare(seed_mean("swn", values), seed_mean("swn_hp30", values)),
+            "B_swn_hp30_seed_mean_vs_baseline_seed_mean": compare(seed_mean("baseline", values), seed_mean("swn_hp30", values)),
+            f"B_swn_hp30_s{seeds[0]}_vs_production": compare(prod, values[f"swn_hp30_s{seeds[0]}"]),
+            "swn_seed_mean_vs_baseline_seed_mean": compare(seed_mean("baseline", values), seed_mean("swn", values)),
+        }
+        for s in seeds:
+            out[f"A_hp30_s{s}_vs_baseline_s{s}"] = compare(values[f"baseline_s{s}"], values[f"hp30_s{s}"])
+            out[f"B_swn_hp30_s{s}_vs_swn_s{s}"] = compare(values[f"swn_s{s}"], values[f"swn_hp30_s{s}"])
+        return out
+
+    copies = {"clean_validation": {
+        "inputs": "OMNI solar wind and Dst, definitive Hp30",
+        "hours": int(len(truth)),
+        "comparisons": comparisons_for(truth, reference, preds, production),
+    }}
+
+    if realtime:
+        rt_started = time.time()
+        try:
+            rt.download(rt.CACHE)
+            ace = rt.load_ace(rt.CACHE)
+        finally:
+            shutil.rmtree(rt.CACHE, ignore_errors=True)
+        omni = rt.validation_table(df)
+        table = rt.with_solar_wind(omni, rt.delayed(ace, rt.DELAYS[0]))
+        X_rt, y_rt = build_features(table)
+        X_rt_hp30, _ = build_features(table, hp30=frame)
+        keep = rt.issue_mask(X_rt.index)
+        X_rt, y_rt, X_rt_hp30 = X_rt[keep], y_rt[keep], X_rt_hp30[keep]
+        assert X_rt.index.equals(X_rt_hp30.index) and X_rt.index.min() >= pd.Timestamp(VAL_START)
+        values = {}
+        for name, model in models.items():
+            X_use = X_rt_hp30 if "hp30" in name else X_rt
+            values[name] = X_use["dst_lag0"].to_numpy() + model.predict(X_use[model.get_booster().feature_names])
+        prod_rt = X_rt["dst_lag0"].to_numpy() + booster.predict(X_rt[names])
+        copies["realtime_ace_validation"] = {
+            "inputs": "issue 31 copy: archived real-time ACE solar wind delayed 1 hour in place of OMNI (gaps kept), "
+                      "OMNI Dst and F10.7, definitive Hp30",
+            "hours": int(len(y_rt)),
+            "first_hour": str(X_rt.index.min()),
+            "comparisons": comparisons_for(y_rt.to_numpy(), persistence(X_rt), values, prod_rt),
+        }
+        rt_seconds = round(time.time() - rt_started)
+    else:
+        rt_seconds = 0
+
+    bar = {copy: {name: policy_passes(c) for name, c in block["comparisons"].items()} for copy, block in copies.items()}
+    primary = {}
+    for copy, passed in bar.items():
+        a = passed["A_hp30_seed_mean_vs_baseline_seed_mean"] and passed[f"A_hp30_s{seeds[0]}_vs_production"]
+        b = (passed["B_swn_hp30_seed_mean_vs_swn_seed_mean"] and passed["B_swn_hp30_seed_mean_vs_baseline_seed_mean"]
+             and passed[f"B_swn_hp30_s{seeds[0]}_vs_production"])
+        primary[copy] = {"A": a, "B": b}
+    promising = any(v for block in primary.values() for v in block.values())
+    clean = copies["clean_validation"]["comparisons"]
+    worse = all(clean[n]["all"]["mse_change_pct_ci95"][0] > 0
+                for n in ("A_hp30_seed_mean_vs_baseline_seed_mean", "B_swn_hp30_seed_mean_vs_swn_seed_mean"))
+
+    def line(copy: str, name: str) -> str:
+        c = copies[copy]["comparisons"][name]
+        o, st = c["all"], c["storm (Dst <= -50)"]
+        return (f"{copy} {name}: overall MSE {o['mse_change_pct']:+.2f}% {o['mse_change_pct_ci95']}, "
+                f"storm {st['mse_change_pct']:+.2f}% {st['mse_change_pct_ci95']}")
+
+    headline = [line(copy, n) for copy in copies for n in ("A_hp30_seed_mean_vs_baseline_seed_mean", "B_swn_hp30_seed_mean_vs_swn_seed_mean")]
+    out = {
+        "issue": 136,
+        "title": "GFZ Hp30 ground activity index of the half hours up to t:30 as an XGBoost 1 hour input",
+        "result": "promising" if promising else "worse" if worse else "no-gain",
+        "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; the Hp30 file is parsed only up to "
+                 "2020-12-31 and the OMNI table is cut at 2021-01-01; no test hour is predicted or scored",
+        "horizon_hours": 1,
+        "reproduce": "OMP_NUM_THREADS=3 python scripts/compare_models.py --hp30-driver (needs data/kaggle/omni2_hourly.parquet)",
+        "configuration": {
+            "option": "build_features(hp30=frame), --hp30 in scripts/train_xgb.py (tag _hp30, needs --validation-only); default None, off",
+            "source": "GFZ Hp30_ap30_complete_series.txt (Hpo v3.0, https://doi.org/10.5880/Hpo.0003, CC BY 4.0), streamed and "
+                      "parsed line by line until the first 2021 row; only hourly features cached in data/hp30 and deleted",
+            "features": {
+                "hp30_last": "Hp30 of the half hour starting at t:00 (ends t:30)",
+                "hp30_max3": "maximum of the 6 half hours starting t-2:30 .. t:00",
+                "hp30_mean6": "mean of the 12 half hours starting t-5:30 .. t:00",
+            },
+            "causality": "row t uses only half hours that end at or before t:30, because the live forecast of row t runs at t+1:07 "
+                         "and the half hour t:30 .. t+1:00 is not reliably in the nowcast then; tests/test_hp30.py changes every "
+                         "half hour starting at t:30 or later and checks row t and earlier are unchanged",
+            "variants": {
+                "A": "production features plus the 3 Hp30 features, clean OMNI training",
+                "B": "the same plus --sw-noise-aug 1 --sw-noise-copies 2 (seed 0); compared against --sw-noise-aug 1 "
+                     "--sw-noise-copies 2 alone so the noise copies are not credited to Hp30; the noisy copies keep the "
+                     "unperturbed Hp30",
+            },
+            "xgboost_features": f"production {tables['baseline'][0].shape[1]} plus 3 ({tables['hp30'][0].shape[1]})",
+            "models": "production hyperparameters (PARAMS in scripts/train_xgb.py), storm weight 1, early stopping on clean "
+                      f"validation as in production, seeds {', '.join(map(str, seeds))}; production is models/xgb_dst_1h.ubj",
+            "gru": "not run; the issue and the assignment ask for XGBoost 1 hour",
+        },
+        "hp30_coverage_per_year": coverage,
+        "alignment_check": {"method": "correlation of hp30_last at t with -(dst(t+lag) - dst(t+lag-1)), 1995 .. 2020",
+                            "values": alignment},
+        "realtime_availability": {
+            "exists_in_real_time": True,
+            "source": "https://kp.gfz.de/app/files/Hp30_ap30_nowcast.txt, preliminary nowcast values that may change",
+            "observed_latency": "2026-12-08: at 16:43 UTC the file (modified 16:34) held the half hour starting 16:00 as its "
+                                "newest valid value, about 4 minutes after its end; the issue saw 10 to 20 minutes on 07:50 UTC",
+            "at_issue_time": "the live forecast of row t runs at t+1:07; the half hour starting t:00 has ended 37 minutes earlier "
+                             "and is available; the half hour starting t:30 ended 7 minutes earlier and is not reliably there, so "
+                             "it is not used",
+            "caveat": "validation uses definitive Hp30; the nowcast lacks the final quiet level correction and can differ, "
+                      "so validation flatters the live case; a live nowcast log against definitive values is needed before "
+                      "any owner decision",
+        },
+        "bootstrap": {
+            "method": "oculstorm.metrics.paired_comparison (block_bootstrap_rmse, paired)",
+            "block_hours": 168, "resamples": 2000, "seed": 0,
+            "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent",
+        },
+        "baseline_check": {"max_abs_difference_baseline_s0_vs_production_nT": round(same, 6),
+                           "trees_baseline_s0": runs[f"baseline_s{seeds[0]}"]["trees"]},
+        "runs": runs,
+        "copies": copies,
+        "meets_retrain_policy_bar": bar,
+        "primary_decision": {
+            "rule": "A passes when its seed mean against the baseline seed mean and its seed 0 against production both meet "
+                    "the bar; B passes when its seed mean meets the bar against the noise only seed mean and the baseline "
+                    "seed mean and its seed 0 against production; promising if A or B passes on either copy",
+            "passes": primary,
+        },
+        "headline": headline,
+        "run_time_seconds": {"hp30_download_and_features": download_seconds, "xgb_fits": fit_seconds,
+                             "realtime_copy": rt_seconds, "total": round(time.time() - started)},
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(out, indent=1) + "\n")
+    print("\n".join(headline))
+    print("primary:", primary)
+    print(f"wrote {out_path}")
+
+
+def ground_inputs(hours: pd.DatetimeIndex, settled: pd.Series, cache: Path) -> dict:
+    """Ground rebuilds of the newest Dst hour on `hours` and the checks of their input error (issue 119)."""
+    from oculstorm.ground_dst import (STATIONS, clean_change, dipole_latitude, fit_scale, hourly_change, hourly_series, rebuild,
+                                      remove_sq, station_change)
+
+    start, end = str(hours[0]), str(hours[-1] + pd.Timedelta(hours=1))
+    latitudes = {name: dipole_latitude(*STATIONS[name]) for name in STATIONS}
+    changes = {name: hourly_change(hourly_series(name, "H", start, end, cache)).reindex(hours) for name in STATIONS}
+    cosine = {name: np.cos(np.radians(latitudes[name])) for name in STATIONS}
+    cleaned = {name: remove_sq(clean_change(changes[name] / cosine[name])) * cosine[name] for name in STATIONS}
+    ux3 = hourly_change(hourly_series("USGS", "UX3", "2019-01-01", end, cache)).reindex(hours)
+    ground = {"stations as specified": station_change(changes, latitudes),
+              "stations cleaned": station_change(cleaned, latitudes),
+              "ux3": ux3, "ux3 cleaned": clean_change(ux3)}
+    target_change = settled - settled.shift(1)
+
+    halves = [("2017-2018", hours < "2019-01-01"), ("2019-2020", hours >= "2019-01-01")]
+    rebuilt, scales = {}, {}
+    for name in ("stations as specified", "stations cleaned"):
+        scale = pd.Series(np.nan, index=hours)
+        scales[name] = {}
+        for (fit_name, fit_mask), (score_name, score_mask) in [(halves[0], halves[1]), (halves[1], halves[0])]:
+            s = fit_scale(target_change[fit_mask], ground[name][fit_mask])
+            scale[score_mask] = s
+            scales[name][f"fit {fit_name}, score {score_name}"] = round(s, 4)
+        rebuilt[name] = rebuild(settled, ground[name], scale.to_numpy())
+    for name in ("ux3", "ux3 cleaned"):  # already in Dst units: scale 1, and a fitted scale for reference (2019 to 2020 only)
+        rebuilt[f"{name}, scale 1"] = rebuild(settled, ground[name], 1.0)
+        s = fit_scale(target_change, ground[name])
+        scales[f"{name}, in sample"] = round(s, 4)
+        rebuilt[f"{name}, in sample scale"] = rebuild(settled, ground[name], s)
+    rebuilt["no ground change (Dst(t-1))"] = settled.shift(1)
+
+    alignment = {name: {f"lag {lag}": round(float(g.corr(target_change.shift(-lag))), 4) for lag in (-1, 0, 1)}
+                 for name, g in ground.items()}
+    per_station = {name: {"dipole_latitude": round(latitudes[name], 2), "hours": int(changes[name].notna().sum()),
+                          "corr lag 0 as specified": round(float(changes[name].corr(target_change)), 4),
+                          "corr lag 0 cleaned": round(float(cleaned[name].corr(target_change)), 4),
+                          "hours dropped as spikes": int((changes[name].notna() & clean_change(changes[name] / cosine[name]).isna()).sum()),
+                          "changes by month": {str(m): int(c) for m, c in changes[name].groupby(hours.to_period("M")).count().items()}}
+                   for name in STATIONS}
+
+    def error_stats(error: pd.Series) -> dict:
+        out = {}
+        for regime, mask_fn in REGIMES.items():
+            mask = mask_fn(settled.to_numpy()) & error.notna().to_numpy()
+            if not mask.any():
+                out[regime] = {"n_hours": 0}
+                continue
+            e = error[mask]
+            out[regime] = {"n_hours": int(mask.sum()), "rmse": round(float(np.sqrt(np.mean(e**2))), 3),
+                           "bias": round(float(e.mean()), 3), "sd": round(float(e.std()), 3)}
+        whole = error.dropna()
+        out["all"]["lag1_autocorrelation"] = round(float(error.autocorr(1)), 3)
+        out["all"]["abs_error_p95"] = round(float(np.percentile(np.abs(whole), 95)), 3)
+        return out
+
+    errors = {name: rebuilt[name] - settled for name in rebuilt}
+    checks = {name: error_stats(e) for name, e in errors.items()}
+    checks["stations cleaned, by fold"] = {n: error_stats(errors["stations cleaned"].where(m)) for n, m in halves}
+    checks["stations cleaned, on the ux3 hours"] = error_stats(errors["stations cleaned"].where(errors["ux3 cleaned, scale 1"].notna()))
+    checks["coverage"] = {"hours": len(hours), **{name: int(r.notna().sum()) for name, r in rebuilt.items()},
+                          "ux3 first": str(ux3.first_valid_index()), "ux3 last": str(ux3.last_valid_index())}
+    return {"rebuilt": rebuilt, "scales": scales, "alignment": alignment, "per_station": per_station, "checks": checks}
+
+
+ANCHOR_59_INPUT_RMSE = 3.214  # nT, newest input RMSE of the issue 59 correction on the issue 30 copy (59-anchor-correction.json)
+GROUND_VARIANTS = {"specified": "stations as specified", "cleaned": "stations cleaned"}
+
+
+def ground_anchor_experiment(out_path: Path, cache: Path | None, variant: str = "specified") -> None:
+    """Validation only: rebuild the newest Dst hour from the settled previous hour plus a ground change (issue 119).
+
+    The pre-registered stop rule of issue 119 is applied to `variant` before any model is scored: the run stops with
+    no-gain when its input RMSE is not below the 3.214 nT of issue 59. `cleaned` was designed on validation after the
+    specified recipe failed; issue 127 fixed it in advance and checked it on 2010 to 2016 first
+    (oculstorm.ground_input_check), so a run with it is the issue 127 step 2 and writes an issue 127 report.
+    """
+    import shutil
+    import tempfile
+    from oculstorm.anchor import blend, blend_weight, revision_correction
+    from oculstorm.augment import NEWEST_ERROR, newest_hour_error
+    from oculstorm.data import TEST_START, VAL_START, load_hourly
+    from oculstorm.ground_dst import inverse_variance_weight
+    from oculstorm.metrics import skill
+
+    started = time.time()
+    seed = 12345  # the issue 30 validation copy
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    settled = load_hourly()["dst"].reindex(hours).astype(float)
+    scratch = cache is None
+    if scratch:
+        (ROOT / "data" / "raw").mkdir(parents=True, exist_ok=True)
+        cache = Path(tempfile.mkdtemp(prefix="ground_dst_", dir=ROOT / "data" / "raw"))
+    cached_at_start = len(list(cache.glob("*"))) if cache.exists() else 0
+    try:
+        ground = ground_inputs(hours, settled, cache)
+    finally:
+        if scratch:
+            shutil.rmtree(cache, ignore_errors=True)
+    download_seconds = round(time.time() - started)
+    gated = GROUND_VARIANTS[variant]
+    rebuilt = ground["rebuilt"][gated]
+    station_rmse = ground["checks"][gated]["all"]["rmse"]
+    print(f"alignment {ground['alignment']}\nscales {ground['scales']}\nper station {ground['per_station']}")
+    for name, check in ground["checks"].items():
+        print(f"{name}: {check}")
+
+    report = {
+        "issue": 127 if variant == "cleaned" else 119,
+        "experiment": "rebuild the unsettled newest Dst hour from a ground change: Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1))",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used; ground data from the "
+                "USGS geomagnetism web service (adjusted 1 minute values, not the first issued real-time minutes), downloaded "
+                "for 2017 to 2020 only and deleted after the run",
+        "ground": {
+            "stations as specified": "G = mean over HON, SJG, GUA (those with hour t and t-1) of the change of the hourly mean "
+                                     "H divided by cos(dipole latitude, dipole pole 80.5 N 72.7 W); s fitted through the origin "
+                                     "on the settled Dst change of one half of validation, applied to the other half (both ways)",
+            "stations cleaned": "as specified, but per station first a change above 50 nT (after the cosine) is dropped as a "
+                                "spike or baseline jump, then the median change at the same UT hour of the previous 27 days "
+                                "is subtracted (causal Sq estimate); designed on these validation hours after the as specified "
+                                "version failed the input gate (spikes up to thousands of nT at SJG and GUA, daily Sq change), "
+                                "then fixed in advance by issue 127 and checked on 2010 to 2016 before this run",
+            "ux3": "G = hourly mean of the USGS 3 station near real-time Dst (observatory USGS, element UX3), s = 1 or fitted in "
+                   "sample (reference only, it covers too few validation hours to score the models); cleaned drops changes "
+                   "above 50 nT",
+            "no ground change (Dst(t-1))": "Dst_in(t) = Dst(t-1), the settled previous hour alone, for reference",
+            "hour convention": "G(t) is the mean of the minutes t:00 to t:59, the OMNI hour labelled t; an hour needs 45 valid minutes",
+            "alignment check": "correlation of G(t) - G(t-1) with the settled Dst(t + lag) - Dst(t + lag - 1)",
+        },
+        "alignment": ground["alignment"],
+        "per_station": ground["per_station"],
+        "scales": ground["scales"],
+        "input_error_vs_settled_dst": ground["checks"],
+        "input_error_note": "error of the rebuilt Dst_in(t) against the settled OMNI Dst(t), regimes by Dst(t); the issue 59 "
+                            "corrected input has RMSE 3.214 nT on the issue 30 copy (reports/experiments/59-anchor-correction.json)",
+    }
+    gate = station_rmse < ANCHOR_59_INPUT_RMSE
+    report["input_gate"] = {
+        "rule": "issue 119, fixed before the run: stop and close as no-gain if the station variant RMSE is not clearly below "
+                f"the {ANCHOR_59_INPUT_RMSE} nT of issue 59; 'clearly' is not quantified there, so only the necessary condition "
+                "(RMSE below 3.214 nT) is checked here",
+        "variant": gated,
+        "pre_registered": True,
+        "station_rmse": station_rmse, "passed": bool(gate)}
+    if variant != "specified":
+        report["input_gate"]["note"] = ("the cleaned variant was designed on these validation hours after the specified recipe "
+                                        "of issue 119 failed; issue 127 fixed it before this run and it passed the issue 127 "
+                                        "check on 2010 to 2016 first (reports/experiments/127-ground-cleaned-2010-2016.json)")
+    report["run"] = {"ground_cache": "scratch, deleted after the run" if scratch else "given by --ground-cache",
+                     "cache_files_at_start": cached_at_start, "download_and_input_seconds": download_seconds}
+    if not gate:
+        report["result"] = "no-gain: the pre-registered input gate failed, models not scored"
+        report["seconds"] = round(time.time() - started)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, indent=2) + "\n")
+        print(f"input gate failed ({gated} {station_rmse} nT), models not scored")
+        return
+
+    copies = {
+        "issue 30 copy": newest_hour_error(hours, seed),
+        "mismatch coefficient 0.3": newest_hour_error(hours, seed, coef=0.3),
+        "mismatch coefficient 0.8": newest_hour_error(hours, seed, coef=0.8),
+        "mismatch UT dependent mean": newest_hour_error(hours, seed, mean=0.0) + ut_mean_profile(hours),
+    }
+    families = ["gru", "xgboost"]
+    halves = [("2017-2018", hours < "2019-01-01"), ("2019-2020", hours >= "2019-01-01")]
+    folds = [(halves[0], halves[1]), (halves[1], halves[0])]
+    production = validation_predictions()
+    ground_error = rebuilt - settled
+    results = {}
+    for copy_name, error in copies.items():
+        raw = validation_predictions(error)
+        anchor_error = error - revision_correction(error)["e_hat"]  # issue 59, variant A
+        # (a) the ground rebuild; where the ground change is missing the quick-look value is kept
+        ground_input_error = ground_error.where(ground_error.notna(), error)
+        # (c) inverse variance blend of (a) and (b), weights from the errors of one half, applied to the other
+        w_of_hour = pd.Series(np.nan, index=hours)
+        weights = {}
+        for (fit_name, fit_mask), (score_name, score_mask) in folds:
+            w = inverse_variance_weight(ground_error[fit_mask], anchor_error[fit_mask])
+            w_of_hour[score_mask] = w
+            weights[f"fit {fit_name}, score {score_name}"] = round(w, 4)
+        blend_error = (w_of_hour * ground_error + (1 - w_of_hour) * anchor_error).where(ground_error.notna(), anchor_error)
+        inputs = {"anchor 59": anchor_error, "ground": ground_input_error, "ground anchor blend": blend_error}
+        runs = {name: validation_predictions(e) for name, e in inputs.items()}
+
+        # Issue 59 variant B (blend toward the forecast issued at t-1), the best issue 59 variant, as a second reference.
+        anchor_input = settled + anchor_error
+        blends59, ks = {}, {}
+        for m in families:
+            previous = runs["anchor 59"][m].reindex(hours).shift(1)
+            k_of_hour = pd.Series(np.nan, index=hours)
+            ks[m] = {}
+            for (fit_name, fit_mask), (score_name, score_mask) in folds:
+                k = blend_weight(settled[fit_mask], anchor_input[fit_mask], previous[fit_mask])
+                k_of_hour[score_mask] = k
+                ks[m][f"fit {fit_name}, score {score_name}"] = round(k, 4)
+            blends59[m] = validation_predictions(pd.Series(blend(anchor_input, previous, k_of_hour.to_numpy()), index=hours) - settled)[m]
+
+        frame = pd.DataFrame({"observed": raw["observed"], "persistence": raw["persistence"]})
+        for m in families:
+            frame[m] = raw[m]
+            frame[f"{m} anchor 59"] = runs["anchor 59"][m]
+            frame[f"{m} anchor 59 blend"] = blends59[m]
+            frame[f"{m} ground"] = runs["ground"][m]
+            frame[f"{m} ground anchor blend"] = runs["ground anchor blend"][m]
+            frame[f"{m} oracle"] = production[m]
+        frame = frame.dropna()
+        assert frame.index.max() < pd.Timestamp(TEST_START)
+
+        y = frame["observed"].to_numpy()
+        block = {
+            "n_hours": len(frame),
+            "rmse_newest_input": {name: round(float(np.sqrt(np.nanmean(e**2))), 3) for name, e in
+                                  {"uncorrected": error, **inputs}.items()},
+            "blend_weight_of_ground": weights,
+            "anchor_59_blend_k": ks,
+            "scores_vs_uncorrected": {}, "scores_vs_anchor_59": {}, "scores_vs_anchor_59_blend": {},
+            "skill_vs_persistence": {}, "oracle_gain_recovered": {}, "meets_policy_bar": {},
+        }
+        for m in families:
+            variants = [m, f"{m} anchor 59", f"{m} anchor 59 blend", f"{m} ground", f"{m} ground anchor blend", f"{m} oracle"]
+            block["scores_vs_uncorrected"][m] = score(frame, ["persistence", *variants], reference=m)
+            block["scores_vs_anchor_59"][m] = score(frame, ["persistence", *variants], reference=f"{m} anchor 59")
+            block["scores_vs_anchor_59_blend"][m] = score(frame, ["persistence", *variants], reference=f"{m} anchor 59 blend")
+            block["skill_vs_persistence"][m] = {}
+            block["oracle_gain_recovered"][m] = {}
+            for regime, mask_fn in REGIMES.items():
+                mask = mask_fn(y)
+                if not mask.any():
+                    continue
+                block["skill_vs_persistence"][m][regime] = {
+                    v: round(skill(y[mask], frame[v].to_numpy()[mask], frame["persistence"].to_numpy()[mask]), 4) for v in variants}
+                mse = {v: float(np.mean((y[mask] - frame[v].to_numpy()[mask]) ** 2)) for v in variants}
+                ceiling = mse[m] - mse[f"{m} oracle"]
+                block["oracle_gain_recovered"][m][regime] = {
+                    v: (round((mse[m] - mse[v]) / ceiling, 3) if abs(ceiling) > 1e-9 else None) for v in variants[1:5]}
+            for ref_name, ref_key in (("uncorrected", "scores_vs_uncorrected"), ("anchor 59", "scores_vs_anchor_59"),
+                                      ("anchor 59 blend", "scores_vs_anchor_59_blend")):
+                ref = m if ref_name == "uncorrected" else f"{m} {ref_name}"
+                for v in (f"{m} ground", f"{m} ground anchor blend"):
+                    d_all = block[ref_key][m]["all"]["differences"][f"{v} minus {ref}"]
+                    d_storm = block[ref_key][m]["storm (Dst <= -50)"]["differences"][f"{v} minus {ref}"]
+                    overall = d_all["mse_change_percent"] <= -2 and d_all["rmse_ci95"][1] < 0
+                    storm = d_storm["mse_change_percent"] <= -3 and d_storm["rmse_ci95"][1] < 0 and d_all["mse_change_percent"] <= 1
+                    block["meets_policy_bar"][f"{v} vs {ref_name}"] = bool(overall or storm)
+        results[copy_name] = block
+
+    report |= {
+        "variants": {
+            "anchor 59": "issue 59 variant A: Dst_in(t) = QL(t) - e_hat(t) (oculstorm.anchor.revision_correction)",
+            "anchor 59 blend": "issue 59 variant B: (1 - k) * anchor 59 + k * F(t | t-1), k cross-fitted on the halves",
+            "ground": f"Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1)) with G of '{gated}', settled Dst(t-1) clean as issue 59 assumes; "
+                      "the uncorrected QL(t) where the ground change is missing",
+            "ground anchor blend": "w * ground + (1 - w) * anchor 59, w = var(anchor 59 error) / (var ground + var anchor 59) "
+                                   "(mean square errors) from one half of validation, applied to the other; anchor 59 where "
+                                   "the ground change is missing",
+            "oracle": "the settled Dst(t): the ceiling",
+        },
+        "inputs": {
+            "issue 30 copy": f"oculstorm.augment.newest_hour_error, seed {seed}, mean {NEWEST_ERROR[0]:g} nT, sd {NEWEST_ERROR[1]:g} "
+                             f"nT, coefficient {NEWEST_ERROR[2]:g}",
+            "mismatch coefficient 0.3": "same seed, mean and sd, coefficient 0.3",
+            "mismatch coefficient 0.8": "same seed, mean and sd, coefficient 0.8",
+            "mismatch UT dependent mean": "same seed, sd 4 nT, coefficient 0.6 around a mean of -8 nT at 05 to 06 UT and 0 at "
+                                          "17 to 01 UT, linear in between",
+        },
+        "persistence": "the uncorrected QL(t) of the copy, the live reference",
+        "scoring_regimes": "by the clean target Dst(t+1), as in oculstorm.metrics.REGIMES",
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired on the same copy",
+                      "block_hours": 168, "resamples": 2000, "seed": 0},
+        "promising_bar": "retrain policy per copy, against the uncorrected model, the issue 59 correction (the bar of the issue) "
+                         "and the issue 59 blend: overall MSE at least 2% lower, or storm MSE at least 3% lower with overall at "
+                         "most 1% higher, intervals excluding zero",
+        "results": results,
+    }
+    report["seconds"] = round(time.time() - started)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+
+    for copy_name, block in results.items():
+        print(f"\n== {copy_name}: {block['n_hours']:,} hours  input rmse {block['rmse_newest_input']}  w {block['blend_weight_of_ground']}")
+        for m in families:
+            for regime, result in block["scores_vs_anchor_59"][m].items():
+                if not result["n_hours"]:
+                    continue
+                print(f"  {regime} ({result['n_hours']:,} h): " + "  ".join(f"{k} {r['value']:.4f}" for k, r in result["rmse"].items()))
+                for d, v in result["differences"].items():
+                    print(f"    {d:<44} MSE {v['mse_change_percent']:+7.2f}% {v['mse_change_percent_ci95']}")
+        print(f"  meets bar {block['meets_policy_bar']}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -680,7 +1619,14 @@ def main() -> None:
     parser.add_argument("--shrink", action="store_true", help="validation only: cross-fit a shrink factor for the predicted change in quiet conditions at 1 hour")
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
-    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct or --anchor-correct (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json or 59-anchor-correction.json)")
+    parser.add_argument("--live-replay-anchor", action="store_true", help="validation pass-through of the newest Dst hour, then replay the issue 59 correction on the archived live log (issue 131)")
+    parser.add_argument("--symh-trend", action="store_true", help="validation only: XGBoost with and without the end of hour SYM-H features, seeds 0 1 2 (issue 120)")
+    parser.add_argument("--hp30-driver", action="store_true", help="validation only: XGBoost with and without the GFZ Hp30 features, variants A and B, seeds 0 1 2 (issue 136)")
+    parser.add_argument("--no-realtime-copy", action="store_true", help="with --hp30-driver: score clean validation only, skip the real-time ACE copy")
+    parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
+    parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
+    parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor in DIR (default: a scratch directory under data/raw/, deleted after the run)")
+    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json or 119-ground-anchor.json)")
     args = parser.parse_args()
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
@@ -693,6 +1639,19 @@ def main() -> None:
         return
     if args.anchor_correct:
         anchor_experiment(args.out or REPORTS / "experiments" / "59-anchor-correction.json")
+        return
+    if args.live_replay_anchor:
+        live_replay_experiment(args.out or REPORTS / "experiments" / "131-live-replay-anchor.json")
+        return
+    if args.symh_trend:
+        symh_experiment(args.out or REPORTS / "experiments" / "120-symh-trend.json")
+        return
+    if args.hp30_driver:
+        hp30_experiment(args.out or REPORTS / "experiments" / "136-hp30-ground-driver.json", realtime=not args.no_realtime_copy)
+        return
+    if args.ground_anchor:
+        default = "127-ground-anchor-validation.json" if args.ground_variant == "cleaned" else "119-ground-anchor.json"
+        ground_anchor_experiment(args.out or REPORTS / "experiments" / default, args.ground_cache, args.ground_variant)
         return
     h = args.horizon
 

@@ -12,6 +12,10 @@ import pytest
 from oculstorm.augment import NEWEST_ERROR, newest_hour_error
 from oculstorm.features import build_features
 
+# The leakage tests overwrite future hours with -1234, a negative flow pressure, so
+# sqrt_pressure warns there. The NaN it gives is still a change the tests can see.
+NEGATIVE_PRESSURE = pytest.mark.filterwarnings("ignore:invalid value encountered in sqrt:RuntimeWarning")
+
 SPEC = importlib.util.spec_from_file_location("train_xgb_newest", Path(__file__).resolve().parent.parent / "scripts" / "train_xgb.py")
 train_xgb = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(train_xgb)
@@ -62,6 +66,7 @@ def test_dst_skip_moves_every_dst_feature_back_and_nothing_else():
     assert y1.equals(y.loc[y1.index])
 
 
+@NEGATIVE_PRESSURE
 def test_dst_skip_features_ignore_dst_from_hour_t_on():
     df = _table()
     cut = pd.Timestamp("2016-11-10 12:00")
@@ -114,6 +119,7 @@ def test_error_reaches_only_the_newest_hour_of_each_row():
     assert not np.allclose(Xe["dst_min24"], X["dst_min24"])
 
 
+@NEGATIVE_PRESSURE
 def test_noisy_features_do_not_depend_on_the_future():
     df = _table()
     cut = pd.Timestamp("2016-11-10 12:00")
@@ -171,6 +177,7 @@ def test_newest_flag_is_off_by_default_and_adds_only_a_constant_column():
     assert (X1["dst_newest_unsettled"] == 1).all()
 
 
+@NEGATIVE_PRESSURE
 def test_newest_flag_features_do_not_depend_on_the_future():
     df = _table()
     cut = pd.Timestamp("2016-11-10 12:00")

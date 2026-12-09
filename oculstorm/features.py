@@ -16,6 +16,8 @@ MEMORY_DRIVERS = ("vbs", "newell")
 TIMING_DRIVERS = ("vbs", "newell", "bz_gsm")  # drivers of the timing robust windows (issue 51)
 TIMING_VARIANTS = ("add", "replace")  # replace also drops the lag 0 of TIMING_DRIVERS
 BOYNTON_VARIANTS = ("a", "b")  # a: with the pressure factor, b: without it (issue 66)
+BZ_SPREAD_VARIANTS = ("bz", "b")  # within hour Bz spread from sigma_bz, or from sigma_b / sqrt(3) (issue 95)
+BZ_SPREAD_FLOOR = 0.1  # nT; smaller spreads are raised to this before the expected rectified field
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -71,6 +73,32 @@ def _coupling(df: pd.DataFrame, boynton: str | None = None) -> pd.DataFrame:
     return out
 
 
+def bz_spread_terms(df: pd.DataFrame, variant: str = "bz") -> pd.DataFrame:
+    """Expected rectified southward field from the hourly mean Bz and its within hour spread (issue 95).
+
+    With Bz normal with mean m (bz_gsm) and standard deviation s inside the hour,
+    E[max(-Bz, 0)] = s * phi(m / s) - m * Phi(-m / s). variant "bz" takes s from sigma_bz,
+    "b" from sigma_b / sqrt(3), which does not depend on the GSE versus GSM frame. s is floored
+    at BZ_SPREAD_FLOOR; a missing s gives the plain max(-m, 0). Returns bz_spread (the s used,
+    before the floor), bs_exp and vbs_exp = flow_speed * bs_exp * 1e-3, all from hour t only.
+    """
+    from scipy.special import ndtr  # only needed with the option on
+
+    if variant not in BZ_SPREAD_VARIANTS:
+        raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
+    m = df["bz_gsm"]
+    spread = df["sigma_bz"] if variant == "bz" else df["sigma_b"] / np.sqrt(3)
+    s = spread.clip(lower=BZ_SPREAD_FLOOR)
+    z = m / s
+    expected = s * np.exp(-0.5 * z**2) / np.sqrt(2 * np.pi) - m * ndtr(-z)
+    bs = expected.where(s.notna(), (-m).clip(lower=0)).clip(lower=0)
+    out = pd.DataFrame(index=df.index)
+    out["bz_spread"] = spread
+    out["bs_exp"] = bs
+    out["vbs_exp"] = df["flow_speed"] * bs * 1e-3
+    return out
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -108,7 +136,8 @@ def build_features(
     memory: tuple[float, ...] = (),
     ring_current: bool = False, n_lags: int = N_LAGS, gap_age: bool = False,
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
-    boynton: str | None = None, timing_robust: str | None = None,
+    boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
+    symh: pd.DataFrame | None = None, hp30: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -141,12 +170,25 @@ def build_features(
     boynton (issue 66) adds the Boynton et al. (2011) coupling function with lags 0 .. n_lags-1
     and 3 and 12 hour means, like newell: "a" is p^(1/2) V^(4/3) BT sin^6(theta/2) with p the
     flow pressure, "b" leaves out p^(1/2). None, the default, adds nothing (needs the solar wind).
+    bz_spread (issue 95) adds the expected rectified southward field of bz_spread_terms with
+    the within hour spread from sigma_bz ("bz") or sigma_b / sqrt(3) ("b"): bz_spread, bs_exp
+    and vbs_exp with lags 0 .. n_lags-1, and 3 and 12 hour means of bs_exp and vbs_exp, like
+    vbs. None, the default, adds nothing (needs the solar wind).
     timing_robust (issue 51) adds windowed extremes of VBs, Newell and Bz that end at t, so a
     structure that arrives an hour early or late gives the same value: {name}_max2 and _min2
     over t-1 .. t, _max3 and _min3 over t-2 .. t and _mean2 over t-1 .. t (trailing windows,
     min_periods=1, never centred). "add" keeps every other column, "replace" also drops the
     {name}_lag0 of those three drivers. None, the default, adds nothing (needs the solar wind).
+    symh (issue 120) is a frame indexed by hour with the columns symh_end and symh_slope30 of
+    oculstorm.symh.end_of_hour_features, built from the minutes of hour t only; both are added
+    at lag 0, and hours the frame does not cover get NaN. None, the default, adds nothing.
+    hp30 (issue 136) is a frame indexed by hour with the columns hp30_last, hp30_max3 and
+    hp30_mean6 of oculstorm.hp30.hourly_features, built from GFZ Hp30 half hours that start at or
+    before t:00 only; all three are added as they are, and hours the frame does not cover get
+    NaN. None, the default, adds nothing.
     """
+    if bz_spread is not None and bz_spread not in BZ_SPREAD_VARIANTS:
+        raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
     if boynton is not None and boynton not in BOYNTON_VARIANTS:
         raise ValueError(f"boynton must be one of {BOYNTON_VARIANTS} or None")
     if n_lags < 1:
@@ -178,15 +220,23 @@ def build_features(
         # The window of row t is the clean hours t-23 .. t-1 and the erroneous hour t.
         cols["dst_min24"] = np.fmin(dst + error, dst.shift(1).rolling(23, min_periods=1).min())
         cols["dst_mean24"] = cols["dst_mean24"] + error / dst.rolling(24, min_periods=1).count()
+    if symh is not None:
+        for name in ("symh_end", "symh_slope30"):
+            cols[name] = symh[name].reindex(df.index).astype("float64")
+    if hp30 is not None:
+        for name in ("hp30_last", "hp30_max3", "hp30_mean6"):
+            cols[name] = hp30[name].reindex(df.index).astype("float64")
     if newest_flag is not None:
         cols["dst_newest_unsettled"] = pd.Series(float(newest_flag), index=df.index)
 
     if use_solar_wind:
-        drivers = pd.concat([df[SOLAR_WIND], _coupling(df, boynton)], axis=1)
+        drivers = pd.concat([df[SOLAR_WIND], _coupling(df, boynton)]
+                            + ([bz_spread_terms(df, bz_spread)] if bz_spread else []), axis=1)
         for name in drivers:
             for lag in range(n_lags):
                 cols[f"{name}_lag{lag}"] = drivers[name].shift(lag)
-        for name in ["vbs", "newell", "bz_gsm", "flow_speed"] + (["boynton"] if boynton else []):
+        means = ["vbs", "newell", "bz_gsm", "flow_speed"] + (["boynton"] if boynton else [])
+        for name in means + (["bs_exp", "vbs_exp"] if bz_spread else []):
             for window in (3, 12):
                 cols[f"{name}_mean{window}"] = drivers[name].rolling(window, min_periods=1).mean()
         for name in MEMORY_DRIVERS:

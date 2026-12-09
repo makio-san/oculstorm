@@ -40,14 +40,15 @@ def evaluate(y: pd.Series, predictions: dict[str, np.ndarray], reference: str = 
     rows = []
     for regime, mask_fn in REGIMES.items():
         mask = mask_fn(truth)
+        empty = not mask.any()  # an empty regime scores NaN, without numpy's empty slice warning
         for name, pred in predictions.items():
             rows.append({
                 "regime": regime,
                 "n_hours": int(mask.sum()),
                 "model": name,
-                "rmse": rmse(truth[mask], pred[mask]),
-                "mae": mae(truth[mask], pred[mask]),
-                "skill_vs_persistence": skill(truth[mask], pred[mask], predictions[reference][mask]),
+                "rmse": float("nan") if empty else rmse(truth[mask], pred[mask]),
+                "mae": float("nan") if empty else mae(truth[mask], pred[mask]),
+                "skill_vs_persistence": float("nan") if empty else skill(truth[mask], pred[mask], predictions[reference][mask]),
             })
     return pd.DataFrame(rows)
 
@@ -83,4 +84,43 @@ def block_bootstrap_rmse(y, predictions: dict, mask, n_boot: int = 2000, block: 
         squared = np.where(mask, (y - np.asarray(pred, dtype=float)) ** 2, 0.0)
         with np.errstate(invalid="ignore", divide="ignore"):
             out[:, j] = np.sqrt(block_sums(squared)[starts].sum(axis=1) / counts)
+    return out
+
+
+def paired_comparison(y, reference, baseline, candidate, n_boot: int = 2000, block: int = 168, seed: int = 0) -> dict:
+    """Candidate against baseline forecasts per regime, with paired block bootstrap intervals.
+
+    `reference` is persistence. For every regime of REGIMES this returns the RMSE of the three
+    forecasts, their skill against the reference, the MSE change of the candidate in percent
+    and the RMSE difference (candidate minus baseline), each with a 95% interval from the same
+    `n_boot` block resamples of block_bootstrap_rmse. Resamples without an hour of the regime
+    are dropped (valid_resamples).
+    """
+    y = np.asarray(y, dtype=float)
+    reference, baseline, candidate = (np.asarray(p, dtype=float) for p in (reference, baseline, candidate))
+    out = {}
+    for regime, mask_fn in REGIMES.items():
+        mask = np.asarray(mask_fn(y), dtype=bool)
+        if not mask.any():
+            out[regime] = {"n_hours": 0}
+            continue
+        boot = block_bootstrap_rmse(y, {"b": baseline, "c": candidate}, mask, n_boot=n_boot, block=block, seed=seed)
+        valid = np.isfinite(boot).all(axis=1)
+        b, c = boot[valid, 0], boot[valid, 1]
+        r_ref, r_b, r_c = (rmse(y[mask], p[mask]) for p in (reference, baseline, candidate))
+        diff, change = c - b, 100 * (c**2 / b**2 - 1)
+        out[regime] = {
+            "n_hours": int(mask.sum()),
+            "rmse_persistence": round(r_ref, 4),
+            "rmse_baseline": round(r_b, 4),
+            "rmse_candidate": round(r_c, 4),
+            "skill_baseline": round(1 - (r_b / r_ref) ** 2, 4),
+            "skill_candidate": round(1 - (r_c / r_ref) ** 2, 4),
+            "mse_change_pct": round(100 * (r_c**2 / r_b**2 - 1), 2),
+            "mse_change_pct_ci95": [round(float(v), 2) for v in np.percentile(change, [2.5, 97.5])],
+            "rmse_difference": round(r_c - r_b, 4),
+            "rmse_difference_ci95": [round(float(v), 4) for v in np.percentile(diff, [2.5, 97.5])],
+            "share_candidate_better": round(float(np.mean(diff < 0)), 3),
+            "valid_resamples": int(valid.sum()),
+        }
     return out

@@ -1,0 +1,2676 @@
+{
+ "issue": 109,
+ "title": "Perturbed input ensemble: production 1 hour models averaged over the real-time solar wind input error",
+ "split": "residual pool and timing shares fitted on 2001-01-01 .. 2016-12-31; scored on validation 2017-01-01 .. 2020-12-31 only; no training; no test year file is named, downloaded or read",
+ "command": "python -m oculstorm.input_ensemble --k 32 --k-small 8 --k-dst 8 --seed 0",
+ "source": {
+  "url": "https://sohoftp.nascom.nasa.gov/sdb/goes/ace/monthly",
+  "files": 480,
+  "megabytes": 28.3,
+  "kept": false,
+  "fit_months": "200101 .. 201612",
+  "validation_months": "201701 .. 202012"
+ },
+ "configuration": {
+  "models": "models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, loaded by scripts/live_forecast.py",
+  "residual_pool": "OMNI minus real-time ACE delayed 1 hour, all of ['bz_gsm', 'by_gsm', 'b_mag_avg', 'flow_speed', 'proton_density', 'proton_temp'] jointly, hours of 2001-01-01 .. 2016 in 6 hour blocks finite in every input; 100,658 blocks in 100 cells",
+  "cells": "10 x 10 joint train year quantile cells of the real-time bz_gsm and flow_speed; the cell of a block is read at its first hour (carried forward from earlier hours if missing), never from a later hour",
+  "block_hours": 6,
+  "random_block_phase": true,
+  "bounds": "density, temperature, speed and Bt kept at or above 0; missing real-time values stay missing; pressure and electric field recomputed as oculstorm/live.py; every other feature from build_features",
+  "k": 32,
+  "k_small": 8,
+  "seed": 0,
+  "variants": {
+   "a_magnitude_k8": "A: magnitude only, the first K small of the K draws",
+   "a_magnitude_k32": "A: magnitude only",
+   "b_jitter_k32": "B: each copy uses the L1 table delayed by one of [0, 1, 2] hours (drawn with the train year shares), then A; never advanced; ACE copy only",
+   "quicklook_ens_k8": "C: clean OMNI solar wind, newest Dst hour with the issue 30 error (oculstorm.augment.newest_hour_error seed 0); the forecast is the mean over K draws (seeds 100 ..) of that error model subtracted from the newest hour; persistence stays the quick-look value"
+  },
+  "timing_shares": {
+   "method": "share of train year 6 hour blocks in which each L1 delay gives the lowest Bz MSE against OMNI",
+   "shares": {
+    "delay0h": 0.1825,
+    "delay1h": 0.6211,
+    "delay2h": 0.1965
+   },
+   "delays_drawn": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    1,
+    1,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    0,
+    1,
+    1,
+    0,
+    1,
+    1,
+    1,
+    2,
+    1,
+    0,
+    1
+   ]
+  },
+  "omni_copy": "the same variant A perturbation added to the clean OMNI validation inputs (cells from the OMNI values), as a cost check; live the option would act only on real-time inputs",
+  "scored_hours": "issue hours with 2 hours of validation history in front of the first window, finite in every column",
+  "main_phase": "storm hours (target Dst <= -50 nT) where the target is below the Dst of the issue hour"
+ },
+ "bootstrap": {
+  "method": "oculstorm.metrics.block_bootstrap_rmse, paired",
+  "block_hours": 168,
+  "resamples": 2000,
+  "seed": 0,
+  "intervals": "95%; differences are each ensemble mean minus the raw forecast of the same copy and model"
+ },
+ "copies": {
+  "ace": {
+   "reference": "ace_raw",
+   "models": {
+    "xgb": {
+     "scored_hours": 35038,
+     "summary": {
+      "all": {
+       "n_hours": 35038,
+       "rmse_persistence": 3.3705,
+       "rmse": {
+        "ace_raw": 2.9401,
+        "ace_a_magnitude_k32": 2.9281,
+        "ace_a_magnitude_k8": 2.9599,
+        "ace_b_jitter_k32": 2.9102
+       },
+       "skill": {
+        "ace_raw": 0.2391,
+        "ace_a_magnitude_k32": 0.2453,
+        "ace_a_magnitude_k8": 0.2288,
+        "ace_b_jitter_k32": 0.2545
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": -0.82,
+        "ci95": [
+         -1.43,
+         -0.19
+        ],
+        "significant": true
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": 1.35,
+        "ci95": [
+         0.54,
+         2.19
+        ],
+        "significant": true
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -2.03,
+        "ci95": [
+         -2.79,
+         -1.26
+        ],
+        "significant": true
+       }
+      },
+      "quiet (Dst > -50)": {
+       "n_hours": 34676,
+       "rmse_persistence": 3.2359,
+       "rmse": {
+        "ace_raw": 2.81,
+        "ace_a_magnitude_k32": 2.802,
+        "ace_a_magnitude_k8": 2.8337,
+        "ace_b_jitter_k32": 2.784
+       },
+       "skill": {
+        "ace_raw": 0.2459,
+        "ace_a_magnitude_k32": 0.2502,
+        "ace_a_magnitude_k8": 0.2331,
+        "ace_b_jitter_k32": 0.2598
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": -0.57,
+        "ci95": [
+         -1.15,
+         0.02
+        ],
+        "significant": false
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": 1.69,
+        "ci95": [
+         1.01,
+         2.38
+        ],
+        "significant": true
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -1.84,
+        "ci95": [
+         -2.53,
+         -1.15
+        ],
+        "significant": true
+       }
+      },
+      "storm (Dst <= -50)": {
+       "n_hours": 362,
+       "rmse_persistence": 9.8253,
+       "rmse": {
+        "ace_raw": 8.9623,
+        "ace_a_magnitude_k32": 8.8192,
+        "ace_a_magnitude_k8": 8.8776,
+        "ace_b_jitter_k32": 8.7906
+       },
+       "skill": {
+        "ace_raw": 0.168,
+        "ace_a_magnitude_k32": 0.1943,
+        "ace_a_magnitude_k8": 0.1836,
+        "ace_b_jitter_k32": 0.1995
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": -3.17,
+        "ci95": [
+         -5.75,
+         -1.1
+        ],
+        "significant": true
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": -1.88,
+        "ci95": [
+         -4.5,
+         1.66
+        ],
+        "significant": false
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -3.8,
+        "ci95": [
+         -7.94,
+         1.3
+        ],
+        "significant": false
+       }
+      },
+      "intense (Dst <= -100)": {
+       "n_hours": 35,
+       "rmse_persistence": 15.9553,
+       "rmse": {
+        "ace_raw": 15.8193,
+        "ace_a_magnitude_k32": 15.6973,
+        "ace_a_magnitude_k8": 15.7911,
+        "ace_b_jitter_k32": 15.4436
+       },
+       "skill": {
+        "ace_raw": 0.017,
+        "ace_a_magnitude_k32": 0.0321,
+        "ace_a_magnitude_k8": 0.0205,
+        "ace_b_jitter_k32": 0.0631
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": -1.54,
+        "ci95": [
+         -17.53,
+         0.05
+        ],
+        "significant": false
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": -0.36,
+        "ci95": [
+         -13.81,
+         1.14
+        ],
+        "significant": false
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -4.69,
+        "ci95": [
+         -19.18,
+         -1.95
+        ],
+        "significant": true
+       }
+      },
+      "main phase (storm, Dst falling)": {
+       "n_hours": 190,
+       "rmse_persistence": 11.5376,
+       "rmse": {
+        "ace_raw": 10.844,
+        "ace_a_magnitude_k32": 10.6118,
+        "ace_a_magnitude_k8": 10.6423,
+        "ace_b_jitter_k32": 10.5295
+       },
+       "skill": {
+        "ace_raw": 0.1166,
+        "ace_a_magnitude_k32": 0.154,
+        "ace_a_magnitude_k8": 0.1492,
+        "ace_b_jitter_k32": 0.1671
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": -4.24,
+        "ci95": [
+         -6.41,
+         -2.13
+        ],
+        "significant": true
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": -3.69,
+        "ci95": [
+         -5.95,
+         0.17
+        ],
+        "significant": false
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -5.72,
+        "ci95": [
+         -9.68,
+         -1.29
+        ],
+        "significant": true
+       }
+      }
+     },
+     "band_10_90": {
+      "a_magnitude": {
+       "all": {
+        "coverage": 0.3113,
+        "mean_width_nT": 1.961,
+        "mean_member_std_nT": 1.033
+       },
+       "quiet (Dst > -50)": {
+        "coverage": 0.3117,
+        "mean_width_nT": 1.935,
+        "mean_member_std_nT": 1.022
+       },
+       "storm (Dst <= -50)": {
+        "coverage": 0.2707,
+        "mean_width_nT": 4.479,
+        "mean_member_std_nT": 2.121
+       },
+       "intense (Dst <= -100)": {
+        "coverage": 0.0857,
+        "mean_width_nT": 4.057,
+        "mean_member_std_nT": 1.928
+       },
+       "main phase (storm, Dst falling)": {
+        "coverage": 0.1737,
+        "mean_width_nT": 5.001,
+        "mean_member_std_nT": 2.365
+       }
+      },
+      "b_jitter": {
+       "all": {
+        "coverage": 0.3745,
+        "mean_width_nT": 2.478,
+        "mean_member_std_nT": 1.228
+       },
+       "quiet (Dst > -50)": {
+        "coverage": 0.3747,
+        "mean_width_nT": 2.437,
+        "mean_member_std_nT": 1.211
+       },
+       "storm (Dst <= -50)": {
+        "coverage": 0.3481,
+        "mean_width_nT": 6.389,
+        "mean_member_std_nT": 2.887
+       },
+       "intense (Dst <= -100)": {
+        "coverage": 0.1429,
+        "mean_width_nT": 7.894,
+        "mean_member_std_nT": 3.755
+       },
+       "main phase (storm, Dst falling)": {
+        "coverage": 0.2,
+        "mean_width_nT": 6.877,
+        "mean_member_std_nT": 3.12
+       }
+      }
+     },
+     "scores": {
+      "all": {
+       "n_hours": 35038,
+       "rmse_persistence": 3.3705,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 2.9401,
+         "rmse_ci95": [
+          2.786,
+          3.114
+         ],
+         "skill": 0.2391
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 2.9281,
+         "rmse_ci95": [
+          2.776,
+          3.099
+         ],
+         "skill": 0.2453
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 2.9599,
+         "rmse_ci95": [
+          2.808,
+          3.131
+         ],
+         "skill": 0.2288
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 2.9102,
+         "rmse_ci95": [
+          2.759,
+          3.081
+         ],
+         "skill": 0.2545
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": -0.012,
+         "rmse_ci95": [
+          -0.022,
+          -0.003
+         ],
+         "mse_change_percent": -0.82,
+         "mse_change_percent_ci95": [
+          -1.43,
+          -0.19
+         ],
+         "skill_change": 0.0062,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": 0.0198,
+         "rmse_ci95": [
+          0.008,
+          0.031
+         ],
+         "mse_change_percent": 1.35,
+         "mse_change_percent_ci95": [
+          0.54,
+          2.19
+         ],
+         "skill_change": -0.0103,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.03,
+         "rmse_ci95": [
+          -0.042,
+          -0.018
+         ],
+         "mse_change_percent": -2.03,
+         "mse_change_percent_ci95": [
+          -2.79,
+          -1.26
+         ],
+         "skill_change": 0.0154,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "quiet (Dst > -50)": {
+       "n_hours": 34676,
+       "rmse_persistence": 3.2359,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 2.81,
+         "rmse_ci95": [
+          2.695,
+          2.926
+         ],
+         "skill": 0.2459
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 2.802,
+         "rmse_ci95": [
+          2.689,
+          2.917
+         ],
+         "skill": 0.2502
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 2.8337,
+         "rmse_ci95": [
+          2.721,
+          2.949
+         ],
+         "skill": 0.2331
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 2.784,
+         "rmse_ci95": [
+          2.671,
+          2.896
+         ],
+         "skill": 0.2598
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": -0.008,
+         "rmse_ci95": [
+          -0.016,
+          0.0
+         ],
+         "mse_change_percent": -0.57,
+         "mse_change_percent_ci95": [
+          -1.15,
+          0.02
+         ],
+         "skill_change": 0.0043,
+         "significant": false,
+         "resamples_with_hours": 2000
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": 0.0237,
+         "rmse_ci95": [
+          0.014,
+          0.033
+         ],
+         "mse_change_percent": 1.69,
+         "mse_change_percent_ci95": [
+          1.01,
+          2.38
+         ],
+         "skill_change": -0.0128,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.026,
+         "rmse_ci95": [
+          -0.036,
+          -0.016
+         ],
+         "mse_change_percent": -1.84,
+         "mse_change_percent_ci95": [
+          -2.53,
+          -1.15
+         ],
+         "skill_change": 0.0139,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "storm (Dst <= -50)": {
+       "n_hours": 362,
+       "rmse_persistence": 9.8253,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 8.9623,
+         "rmse_ci95": [
+          7.259,
+          10.505
+         ],
+         "skill": 0.168
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 8.8192,
+         "rmse_ci95": [
+          7.112,
+          10.362
+         ],
+         "skill": 0.1943
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 8.8776,
+         "rmse_ci95": [
+          7.219,
+          10.366
+         ],
+         "skill": 0.1836
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 8.7906,
+         "rmse_ci95": [
+          7.14,
+          10.32
+         ],
+         "skill": 0.1995
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": -0.143,
+         "rmse_ci95": [
+          -0.245,
+          -0.047
+         ],
+         "mse_change_percent": -3.17,
+         "mse_change_percent_ci95": [
+          -5.75,
+          -1.1
+         ],
+         "skill_change": 0.0263,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": -0.0847,
+         "rmse_ci95": [
+          -0.203,
+          0.065
+         ],
+         "mse_change_percent": -1.88,
+         "mse_change_percent_ci95": [
+          -4.5,
+          1.66
+         ],
+         "skill_change": 0.0156,
+         "significant": false,
+         "resamples_with_hours": 2000
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.1717,
+         "rmse_ci95": [
+          -0.351,
+          0.054
+         ],
+         "mse_change_percent": -3.8,
+         "mse_change_percent_ci95": [
+          -7.94,
+          1.3
+         ],
+         "skill_change": 0.0315,
+         "significant": false,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "intense (Dst <= -100)": {
+       "n_hours": 35,
+       "rmse_persistence": 15.9553,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 15.8193,
+         "rmse_ci95": [
+          8.456,
+          18.28
+         ],
+         "skill": 0.017
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 15.6973,
+         "rmse_ci95": [
+          7.679,
+          18.266
+         ],
+         "skill": 0.0321
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 15.7911,
+         "rmse_ci95": [
+          7.85,
+          18.267
+         ],
+         "skill": 0.0205
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 15.4436,
+         "rmse_ci95": [
+          7.602,
+          18.019
+         ],
+         "skill": 0.0631
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": -0.1219,
+         "rmse_ci95": [
+          -0.777,
+          0.004
+         ],
+         "mse_change_percent": -1.54,
+         "mse_change_percent_ci95": [
+          -17.53,
+          0.05
+         ],
+         "skill_change": 0.0151,
+         "significant": false,
+         "resamples_with_hours": 1918
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": -0.0282,
+         "rmse_ci95": [
+          -0.606,
+          0.102
+         ],
+         "mse_change_percent": -0.36,
+         "mse_change_percent_ci95": [
+          -13.81,
+          1.14
+         ],
+         "skill_change": 0.0035,
+         "significant": false,
+         "resamples_with_hours": 1918
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.3757,
+         "rmse_ci95": [
+          -0.854,
+          -0.161
+         ],
+         "mse_change_percent": -4.69,
+         "mse_change_percent_ci95": [
+          -19.18,
+          -1.95
+         ],
+         "skill_change": 0.0461,
+         "significant": true,
+         "resamples_with_hours": 1918
+        }
+       }
+      },
+      "main phase (storm, Dst falling)": {
+       "n_hours": 190,
+       "rmse_persistence": 11.5376,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 10.844,
+         "rmse_ci95": [
+          8.319,
+          13.419
+         ],
+         "skill": 0.1166
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 10.6118,
+         "rmse_ci95": [
+          8.145,
+          13.164
+         ],
+         "skill": 0.154
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 10.6423,
+         "rmse_ci95": [
+          8.197,
+          13.148
+         ],
+         "skill": 0.1492
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 10.5295,
+         "rmse_ci95": [
+          8.094,
+          13.051
+         ],
+         "skill": 0.1671
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": -0.2322,
+         "rmse_ci95": [
+          -0.334,
+          -0.1
+         ],
+         "mse_change_percent": -4.24,
+         "mse_change_percent_ci95": [
+          -6.41,
+          -2.13
+         ],
+         "skill_change": 0.0374,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": -0.2017,
+         "rmse_ci95": [
+          -0.35,
+          0.007
+         ],
+         "mse_change_percent": -3.69,
+         "mse_change_percent_ci95": [
+          -5.95,
+          0.17
+         ],
+         "skill_change": 0.0326,
+         "significant": false,
+         "resamples_with_hours": 2000
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.3145,
+         "rmse_ci95": [
+          -0.515,
+          -0.056
+         ],
+         "mse_change_percent": -5.72,
+         "mse_change_percent_ci95": [
+          -9.68,
+          -1.29
+         ],
+         "skill_change": 0.0505,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      }
+     }
+    },
+    "gru": {
+     "scored_hours": 35038,
+     "summary": {
+      "all": {
+       "n_hours": 35038,
+       "rmse_persistence": 3.3705,
+       "rmse": {
+        "ace_raw": 2.9689,
+        "ace_a_magnitude_k32": 2.9665,
+        "ace_a_magnitude_k8": 3.0083,
+        "ace_b_jitter_k32": 2.9372
+       },
+       "skill": {
+        "ace_raw": 0.2241,
+        "ace_a_magnitude_k32": 0.2254,
+        "ace_a_magnitude_k8": 0.2034,
+        "ace_b_jitter_k32": 0.2406
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": -0.16,
+        "ci95": [
+         -0.84,
+         0.53
+        ],
+        "significant": false
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": 2.67,
+        "ci95": [
+         1.73,
+         3.73
+        ],
+        "significant": true
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -2.12,
+        "ci95": [
+         -2.87,
+         -1.32
+        ],
+        "significant": true
+       }
+      },
+      "quiet (Dst > -50)": {
+       "n_hours": 34676,
+       "rmse_persistence": 3.2359,
+       "rmse": {
+        "ace_raw": 2.8316,
+        "ace_a_magnitude_k32": 2.8346,
+        "ace_a_magnitude_k8": 2.8754,
+        "ace_b_jitter_k32": 2.805
+       },
+       "skill": {
+        "ace_raw": 0.2343,
+        "ace_a_magnitude_k32": 0.2326,
+        "ace_a_magnitude_k8": 0.2104,
+        "ace_b_jitter_k32": 0.2486
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": 0.21,
+        "ci95": [
+         -0.47,
+         0.91
+        ],
+        "significant": false
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": 3.11,
+        "ci95": [
+         2.17,
+         4.14
+        ],
+        "significant": true
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -1.87,
+        "ci95": [
+         -2.56,
+         -1.18
+        ],
+        "significant": true
+       }
+      },
+      "storm (Dst <= -50)": {
+       "n_hours": 362,
+       "rmse_persistence": 9.8253,
+       "rmse": {
+        "ace_raw": 9.2238,
+        "ace_a_magnitude_k32": 9.0578,
+        "ace_a_magnitude_k8": 9.1621,
+        "ace_b_jitter_k32": 9.0192
+       },
+       "skill": {
+        "ace_raw": 0.1187,
+        "ace_a_magnitude_k32": 0.1501,
+        "ace_a_magnitude_k8": 0.1304,
+        "ace_b_jitter_k32": 0.1574
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": -3.57,
+        "ci95": [
+         -7.1,
+         -1.24
+        ],
+        "significant": true
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": -1.33,
+        "ci95": [
+         -3.73,
+         0.54
+        ],
+        "significant": false
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -4.39,
+        "ci95": [
+         -9.59,
+         -0.34
+        ],
+        "significant": true
+       }
+      },
+      "intense (Dst <= -100)": {
+       "n_hours": 35,
+       "rmse_persistence": 15.9553,
+       "rmse": {
+        "ace_raw": 18.1375,
+        "ace_a_magnitude_k32": 17.8064,
+        "ace_a_magnitude_k8": 17.9079,
+        "ace_b_jitter_k32": 17.5059
+       },
+       "skill": {
+        "ace_raw": -0.2923,
+        "ace_a_magnitude_k32": -0.2455,
+        "ace_a_magnitude_k8": -0.2597,
+        "ace_b_jitter_k32": -0.2038
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": -3.62,
+        "ci95": [
+         -16.62,
+         -0.33
+        ],
+        "significant": true
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": -2.52,
+        "ci95": [
+         -10.84,
+         -0.64
+        ],
+        "significant": true
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -6.84,
+        "ci95": [
+         -25.95,
+         -2.53
+        ],
+        "significant": true
+       }
+      },
+      "main phase (storm, Dst falling)": {
+       "n_hours": 190,
+       "rmse_persistence": 11.5376,
+       "rmse": {
+        "ace_raw": 11.6764,
+        "ace_a_magnitude_k32": 11.3648,
+        "ace_a_magnitude_k8": 11.459,
+        "ace_b_jitter_k32": 11.2627
+       },
+       "skill": {
+        "ace_raw": -0.0242,
+        "ace_a_magnitude_k32": 0.0297,
+        "ace_a_magnitude_k8": 0.0136,
+        "ace_b_jitter_k32": 0.0471
+       },
+       "ace_a_magnitude_k32": {
+        "mse_change_percent": -5.27,
+        "ci95": [
+         -9.45,
+         -2.73
+        ],
+        "significant": true
+       },
+       "ace_a_magnitude_k8": {
+        "mse_change_percent": -3.69,
+        "ci95": [
+         -6.52,
+         -1.6
+        ],
+        "significant": true
+       },
+       "ace_b_jitter_k32": {
+        "mse_change_percent": -6.96,
+        "ci95": [
+         -13.15,
+         -2.51
+        ],
+        "significant": true
+       }
+      }
+     },
+     "band_10_90": {
+      "a_magnitude": {
+       "all": {
+        "coverage": 0.3635,
+        "mean_width_nT": 2.328,
+        "mean_member_std_nT": 1.204
+       },
+       "quiet (Dst > -50)": {
+        "coverage": 0.3639,
+        "mean_width_nT": 2.297,
+        "mean_member_std_nT": 1.191
+       },
+       "storm (Dst <= -50)": {
+        "coverage": 0.3315,
+        "mean_width_nT": 5.32,
+        "mean_member_std_nT": 2.487
+       },
+       "intense (Dst <= -100)": {
+        "coverage": 0.1429,
+        "mean_width_nT": 5.182,
+        "mean_member_std_nT": 2.33
+       },
+       "main phase (storm, Dst falling)": {
+        "coverage": 0.2579,
+        "mean_width_nT": 6.122,
+        "mean_member_std_nT": 2.834
+       }
+      },
+      "b_jitter": {
+       "all": {
+        "coverage": 0.4279,
+        "mean_width_nT": 2.824,
+        "mean_member_std_nT": 1.394
+       },
+       "quiet (Dst > -50)": {
+        "coverage": 0.4283,
+        "mean_width_nT": 2.778,
+        "mean_member_std_nT": 1.374
+       },
+       "storm (Dst <= -50)": {
+        "coverage": 0.3923,
+        "mean_width_nT": 7.203,
+        "mean_member_std_nT": 3.278
+       },
+       "intense (Dst <= -100)": {
+        "coverage": 0.1714,
+        "mean_width_nT": 8.246,
+        "mean_member_std_nT": 4.09
+       },
+       "main phase (storm, Dst falling)": {
+        "coverage": 0.2842,
+        "mean_width_nT": 8.164,
+        "mean_member_std_nT": 3.722
+       }
+      }
+     },
+     "scores": {
+      "all": {
+       "n_hours": 35038,
+       "rmse_persistence": 3.3705,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 2.9689,
+         "rmse_ci95": [
+          2.804,
+          3.155
+         ],
+         "skill": 0.2241
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 2.9665,
+         "rmse_ci95": [
+          2.8,
+          3.153
+         ],
+         "skill": 0.2254
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 3.0083,
+         "rmse_ci95": [
+          2.844,
+          3.192
+         ],
+         "skill": 0.2034
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 2.9372,
+         "rmse_ci95": [
+          2.775,
+          3.119
+         ],
+         "skill": 0.2406
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": -0.0024,
+         "rmse_ci95": [
+          -0.012,
+          0.008
+         ],
+         "mse_change_percent": -0.16,
+         "mse_change_percent_ci95": [
+          -0.84,
+          0.53
+         ],
+         "skill_change": 0.0013,
+         "significant": false,
+         "resamples_with_hours": 2000
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": 0.0394,
+         "rmse_ci95": [
+          0.026,
+          0.054
+         ],
+         "mse_change_percent": 2.67,
+         "mse_change_percent_ci95": [
+          1.73,
+          3.73
+         ],
+         "skill_change": -0.0207,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.0317,
+         "rmse_ci95": [
+          -0.044,
+          -0.019
+         ],
+         "mse_change_percent": -2.12,
+         "mse_change_percent_ci95": [
+          -2.87,
+          -1.32
+         ],
+         "skill_change": 0.0165,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "quiet (Dst > -50)": {
+       "n_hours": 34676,
+       "rmse_persistence": 3.2359,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 2.8316,
+         "rmse_ci95": [
+          2.709,
+          2.957
+         ],
+         "skill": 0.2343
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 2.8346,
+         "rmse_ci95": [
+          2.712,
+          2.96
+         ],
+         "skill": 0.2326
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 2.8754,
+         "rmse_ci95": [
+          2.752,
+          3.001
+         ],
+         "skill": 0.2104
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 2.805,
+         "rmse_ci95": [
+          2.687,
+          2.925
+         ],
+         "skill": 0.2486
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": 0.003,
+         "rmse_ci95": [
+          -0.007,
+          0.013
+         ],
+         "mse_change_percent": 0.21,
+         "mse_change_percent_ci95": [
+          -0.47,
+          0.91
+         ],
+         "skill_change": -0.0017,
+         "significant": false,
+         "resamples_with_hours": 2000
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": 0.0438,
+         "rmse_ci95": [
+          0.03,
+          0.058
+         ],
+         "mse_change_percent": 3.11,
+         "mse_change_percent_ci95": [
+          2.17,
+          4.14
+         ],
+         "skill_change": -0.0239,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.0266,
+         "rmse_ci95": [
+          -0.037,
+          -0.016
+         ],
+         "mse_change_percent": -1.87,
+         "mse_change_percent_ci95": [
+          -2.56,
+          -1.18
+         ],
+         "skill_change": 0.0143,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "storm (Dst <= -50)": {
+       "n_hours": 362,
+       "rmse_persistence": 9.8253,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 9.2238,
+         "rmse_ci95": [
+          7.479,
+          10.775
+         ],
+         "skill": 0.1187
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 9.0578,
+         "rmse_ci95": [
+          7.272,
+          10.666
+         ],
+         "skill": 0.1501
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 9.1621,
+         "rmse_ci95": [
+          7.448,
+          10.73
+         ],
+         "skill": 0.1304
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 9.0192,
+         "rmse_ci95": [
+          7.251,
+          10.606
+         ],
+         "skill": 0.1574
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": -0.166,
+         "rmse_ci95": [
+          -0.307,
+          -0.061
+         ],
+         "mse_change_percent": -3.57,
+         "mse_change_percent_ci95": [
+          -7.1,
+          -1.24
+         ],
+         "skill_change": 0.0314,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": -0.0617,
+         "rmse_ci95": [
+          -0.166,
+          0.024
+         ],
+         "mse_change_percent": -1.33,
+         "mse_change_percent_ci95": [
+          -3.73,
+          0.54
+         ],
+         "skill_change": 0.0117,
+         "significant": false,
+         "resamples_with_hours": 2000
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.2046,
+         "rmse_ci95": [
+          -0.417,
+          -0.016
+         ],
+         "mse_change_percent": -4.39,
+         "mse_change_percent_ci95": [
+          -9.59,
+          -0.34
+         ],
+         "skill_change": 0.0387,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "intense (Dst <= -100)": {
+       "n_hours": 35,
+       "rmse_persistence": 15.9553,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 18.1375,
+         "rmse_ci95": [
+          13.104,
+          21.627
+         ],
+         "skill": -0.2923
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 17.8064,
+         "rmse_ci95": [
+          11.966,
+          21.164
+         ],
+         "skill": -0.2455
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 17.9079,
+         "rmse_ci95": [
+          12.373,
+          21.342
+         ],
+         "skill": -0.2597
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 17.5059,
+         "rmse_ci95": [
+          11.277,
+          20.912
+         ],
+         "skill": -0.2038
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": -0.3312,
+         "rmse_ci95": [
+          -1.138,
+          -0.029
+         ],
+         "mse_change_percent": -3.62,
+         "mse_change_percent_ci95": [
+          -16.62,
+          -0.33
+         ],
+         "skill_change": 0.0468,
+         "significant": true,
+         "resamples_with_hours": 1918
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": -0.2297,
+         "rmse_ci95": [
+          -0.731,
+          -0.058
+         ],
+         "mse_change_percent": -2.52,
+         "mse_change_percent_ci95": [
+          -10.84,
+          -0.64
+         ],
+         "skill_change": 0.0326,
+         "significant": true,
+         "resamples_with_hours": 1918
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.6317,
+         "rmse_ci95": [
+          -1.827,
+          -0.25
+         ],
+         "mse_change_percent": -6.84,
+         "mse_change_percent_ci95": [
+          -25.95,
+          -2.53
+         ],
+         "skill_change": 0.0885,
+         "significant": true,
+         "resamples_with_hours": 1918
+        }
+       }
+      },
+      "main phase (storm, Dst falling)": {
+       "n_hours": 190,
+       "rmse_persistence": 11.5376,
+       "inputs": {
+        "ace_raw": {
+         "rmse": 11.6764,
+         "rmse_ci95": [
+          8.857,
+          14.387
+         ],
+         "skill": -0.0242
+        },
+        "ace_a_magnitude_k32": {
+         "rmse": 11.3648,
+         "rmse_ci95": [
+          8.53,
+          14.108
+         ],
+         "skill": 0.0297
+        },
+        "ace_a_magnitude_k8": {
+         "rmse": 11.459,
+         "rmse_ci95": [
+          8.627,
+          14.194
+         ],
+         "skill": 0.0136
+        },
+        "ace_b_jitter_k32": {
+         "rmse": 11.2627,
+         "rmse_ci95": [
+          8.443,
+          13.986
+         ],
+         "skill": 0.0471
+        }
+       },
+       "differences": {
+        "ace_a_magnitude_k32 minus ace_raw": {
+         "rmse": -0.3117,
+         "rmse_ci95": [
+          -0.496,
+          -0.176
+         ],
+         "mse_change_percent": -5.27,
+         "mse_change_percent_ci95": [
+          -9.45,
+          -2.73
+         ],
+         "skill_change": 0.0539,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_a_magnitude_k8 minus ace_raw": {
+         "rmse": -0.2174,
+         "rmse_ci95": [
+          -0.339,
+          -0.087
+         ],
+         "mse_change_percent": -3.69,
+         "mse_change_percent_ci95": [
+          -6.52,
+          -1.6
+         ],
+         "skill_change": 0.0378,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "ace_b_jitter_k32 minus ace_raw": {
+         "rmse": -0.4137,
+         "rmse_ci95": [
+          -0.719,
+          -0.139
+         ],
+         "mse_change_percent": -6.96,
+         "mse_change_percent_ci95": [
+          -13.15,
+          -2.51
+         ],
+         "skill_change": 0.0713,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "omni": {
+   "reference": "omni_raw",
+   "models": {
+    "xgb": {
+     "scored_hours": 35038,
+     "summary": {
+      "all": {
+       "n_hours": 35038,
+       "rmse_persistence": 3.3705,
+       "rmse": {
+        "omni_raw": 2.6561,
+        "omni_a_magnitude_k32": 2.6849,
+        "omni_a_magnitude_k8": 2.731
+       },
+       "skill": {
+        "omni_raw": 0.379,
+        "omni_a_magnitude_k32": 0.3655,
+        "omni_a_magnitude_k8": 0.3435
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": 2.18,
+        "ci95": [
+         1.32,
+         3.06
+        ],
+        "significant": true
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": 5.72,
+        "ci95": [
+         4.47,
+         7.0
+        ],
+        "significant": true
+       }
+      },
+      "quiet (Dst > -50)": {
+       "n_hours": 34676,
+       "rmse_persistence": 3.2359,
+       "rmse": {
+        "omni_raw": 2.5674,
+        "omni_a_magnitude_k32": 2.5996,
+        "omni_a_magnitude_k8": 2.6451
+       },
+       "skill": {
+        "omni_raw": 0.3705,
+        "omni_a_magnitude_k32": 0.3546,
+        "omni_a_magnitude_k8": 0.3318
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": 2.53,
+        "ci95": [
+         1.72,
+         3.4
+        ],
+        "significant": true
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": 6.14,
+        "ci95": [
+         4.92,
+         7.39
+        ],
+        "significant": true
+       }
+      },
+      "storm (Dst <= -50)": {
+       "n_hours": 362,
+       "rmse_persistence": 9.8253,
+       "rmse": {
+        "omni_raw": 7.1727,
+        "omni_a_magnitude_k32": 7.0976,
+        "omni_a_magnitude_k8": 7.1908
+       },
+       "skill": {
+        "omni_raw": 0.4671,
+        "omni_a_magnitude_k32": 0.4782,
+        "omni_a_magnitude_k8": 0.4644
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": -2.08,
+        "ci95": [
+         -6.94,
+         2.87
+        ],
+        "significant": false
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": 0.51,
+        "ci95": [
+         -5.3,
+         5.53
+        ],
+        "significant": false
+       }
+      },
+      "intense (Dst <= -100)": {
+       "n_hours": 35,
+       "rmse_persistence": 15.9553,
+       "rmse": {
+        "omni_raw": 11.6867,
+        "omni_a_magnitude_k32": 11.7764,
+        "omni_a_magnitude_k8": 12.0413
+       },
+       "skill": {
+        "omni_raw": 0.4635,
+        "omni_a_magnitude_k32": 0.4552,
+        "omni_a_magnitude_k8": 0.4304
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": 1.54,
+        "ci95": [
+         -6.96,
+         10.04
+        ],
+        "significant": false
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": 6.16,
+        "ci95": [
+         -4.56,
+         17.38
+        ],
+        "significant": false
+       }
+      },
+      "main phase (storm, Dst falling)": {
+       "n_hours": 190,
+       "rmse_persistence": 11.5376,
+       "rmse": {
+        "omni_raw": 8.4562,
+        "omni_a_magnitude_k32": 8.2368,
+        "omni_a_magnitude_k8": 8.3256
+       },
+       "skill": {
+        "omni_raw": 0.4628,
+        "omni_a_magnitude_k32": 0.4903,
+        "omni_a_magnitude_k8": 0.4793
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": -5.12,
+        "ci95": [
+         -9.49,
+         -0.38
+        ],
+        "significant": true
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": -3.06,
+        "ci95": [
+         -8.15,
+         1.94
+        ],
+        "significant": false
+       }
+      }
+     },
+     "band_10_90": {
+      "a_magnitude": {
+       "all": {
+        "coverage": 0.3845,
+        "mean_width_nT": 2.434,
+        "mean_member_std_nT": 1.306
+       },
+       "quiet (Dst > -50)": {
+        "coverage": 0.3844,
+        "mean_width_nT": 2.396,
+        "mean_member_std_nT": 1.289
+       },
+       "storm (Dst <= -50)": {
+        "coverage": 0.3867,
+        "mean_width_nT": 6.082,
+        "mean_member_std_nT": 2.956
+       },
+       "intense (Dst <= -100)": {
+        "coverage": 0.2286,
+        "mean_width_nT": 7.345,
+        "mean_member_std_nT": 3.752
+       },
+       "main phase (storm, Dst falling)": {
+        "coverage": 0.2895,
+        "mean_width_nT": 6.941,
+        "mean_member_std_nT": 3.241
+       }
+      }
+     },
+     "scores": {
+      "all": {
+       "n_hours": 35038,
+       "rmse_persistence": 3.3705,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 2.6561,
+         "rmse_ci95": [
+          2.541,
+          2.779
+         ],
+         "skill": 0.379
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 2.6849,
+         "rmse_ci95": [
+          2.571,
+          2.807
+         ],
+         "skill": 0.3655
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 2.731,
+         "rmse_ci95": [
+          2.616,
+          2.853
+         ],
+         "skill": 0.3435
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": 0.0288,
+         "rmse_ci95": [
+          0.018,
+          0.04
+         ],
+         "mse_change_percent": 2.18,
+         "mse_change_percent_ci95": [
+          1.32,
+          3.06
+         ],
+         "skill_change": -0.0135,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": 0.0749,
+         "rmse_ci95": [
+          0.059,
+          0.09
+         ],
+         "mse_change_percent": 5.72,
+         "mse_change_percent_ci95": [
+          4.47,
+          7.0
+         ],
+         "skill_change": -0.0355,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "quiet (Dst > -50)": {
+       "n_hours": 34676,
+       "rmse_persistence": 3.2359,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 2.5674,
+         "rmse_ci95": [
+          2.475,
+          2.663
+         ],
+         "skill": 0.3705
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 2.5996,
+         "rmse_ci95": [
+          2.507,
+          2.698
+         ],
+         "skill": 0.3546
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 2.6451,
+         "rmse_ci95": [
+          2.556,
+          2.741
+         ],
+         "skill": 0.3318
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": 0.0322,
+         "rmse_ci95": [
+          0.022,
+          0.043
+         ],
+         "mse_change_percent": 2.53,
+         "mse_change_percent_ci95": [
+          1.72,
+          3.4
+         ],
+         "skill_change": -0.0159,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": 0.0777,
+         "rmse_ci95": [
+          0.063,
+          0.092
+         ],
+         "mse_change_percent": 6.14,
+         "mse_change_percent_ci95": [
+          4.92,
+          7.39
+         ],
+         "skill_change": -0.0387,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "storm (Dst <= -50)": {
+       "n_hours": 362,
+       "rmse_persistence": 9.8253,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 7.1727,
+         "rmse_ci95": [
+          6.361,
+          7.943
+         ],
+         "skill": 0.4671
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 7.0976,
+         "rmse_ci95": [
+          6.282,
+          7.863
+         ],
+         "skill": 0.4782
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 7.1908,
+         "rmse_ci95": [
+          6.364,
+          7.943
+         ],
+         "skill": 0.4644
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": -0.0751,
+         "rmse_ci95": [
+          -0.243,
+          0.099
+         ],
+         "mse_change_percent": -2.08,
+         "mse_change_percent_ci95": [
+          -6.94,
+          2.87
+         ],
+         "skill_change": 0.0111,
+         "significant": false,
+         "resamples_with_hours": 2000
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": 0.0181,
+         "rmse_ci95": [
+          -0.188,
+          0.191
+         ],
+         "mse_change_percent": 0.51,
+         "mse_change_percent_ci95": [
+          -5.3,
+          5.53
+         ],
+         "skill_change": -0.0027,
+         "significant": false,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "intense (Dst <= -100)": {
+       "n_hours": 35,
+       "rmse_persistence": 15.9553,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 11.6867,
+         "rmse_ci95": [
+          8.804,
+          13.939
+         ],
+         "skill": 0.4635
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 11.7764,
+         "rmse_ci95": [
+          9.108,
+          14.622
+         ],
+         "skill": 0.4552
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 12.0413,
+         "rmse_ci95": [
+          9.539,
+          14.992
+         ],
+         "skill": 0.4304
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": 0.0897,
+         "rmse_ci95": [
+          -0.4,
+          0.683
+         ],
+         "mse_change_percent": 1.54,
+         "mse_change_percent_ci95": [
+          -6.96,
+          10.04
+         ],
+         "skill_change": -0.0083,
+         "significant": false,
+         "resamples_with_hours": 1918
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": 0.3545,
+         "rmse_ci95": [
+          -0.26,
+          1.053
+         ],
+         "mse_change_percent": 6.16,
+         "mse_change_percent_ci95": [
+          -4.56,
+          17.38
+         ],
+         "skill_change": -0.0331,
+         "significant": false,
+         "resamples_with_hours": 1918
+        }
+       }
+      },
+      "main phase (storm, Dst falling)": {
+       "n_hours": 190,
+       "rmse_persistence": 11.5376,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 8.4562,
+         "rmse_ci95": [
+          7.377,
+          9.503
+         ],
+         "skill": 0.4628
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 8.2368,
+         "rmse_ci95": [
+          7.211,
+          9.231
+         ],
+         "skill": 0.4903
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 8.3256,
+         "rmse_ci95": [
+          7.256,
+          9.348
+         ],
+         "skill": 0.4793
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": -0.2195,
+         "rmse_ci95": [
+          -0.412,
+          -0.015
+         ],
+         "mse_change_percent": -5.12,
+         "mse_change_percent_ci95": [
+          -9.49,
+          -0.38
+         ],
+         "skill_change": 0.0275,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": -0.1306,
+         "rmse_ci95": [
+          -0.355,
+          0.079
+         ],
+         "mse_change_percent": -3.06,
+         "mse_change_percent_ci95": [
+          -8.15,
+          1.94
+         ],
+         "skill_change": 0.0165,
+         "significant": false,
+         "resamples_with_hours": 2000
+        }
+       }
+      }
+     }
+    },
+    "gru": {
+     "scored_hours": 35038,
+     "summary": {
+      "all": {
+       "n_hours": 35038,
+       "rmse_persistence": 3.3705,
+       "rmse": {
+        "omni_raw": 2.6203,
+        "omni_a_magnitude_k32": 2.6678,
+        "omni_a_magnitude_k8": 2.7214
+       },
+       "skill": {
+        "omni_raw": 0.3956,
+        "omni_a_magnitude_k32": 0.3735,
+        "omni_a_magnitude_k8": 0.3481
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": 3.66,
+        "ci95": [
+         2.91,
+         4.4
+        ],
+        "significant": true
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": 7.87,
+        "ci95": [
+         6.63,
+         9.09
+        ],
+        "significant": true
+       }
+      },
+      "quiet (Dst > -50)": {
+       "n_hours": 34676,
+       "rmse_persistence": 3.2359,
+       "rmse": {
+        "omni_raw": 2.5322,
+        "omni_a_magnitude_k32": 2.5838,
+        "omni_a_magnitude_k8": 2.6353
+       },
+       "skill": {
+        "omni_raw": 0.3877,
+        "omni_a_magnitude_k32": 0.3625,
+        "omni_a_magnitude_k8": 0.3368
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": 4.12,
+        "ci95": [
+         3.41,
+         4.83
+        ],
+        "significant": true
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": 8.31,
+        "ci95": [
+         7.08,
+         9.55
+        ],
+        "significant": true
+       }
+      },
+      "storm (Dst <= -50)": {
+       "n_hours": 362,
+       "rmse_persistence": 9.8253,
+       "rmse": {
+        "omni_raw": 7.0968,
+        "omni_a_magnitude_k32": 7.0263,
+        "omni_a_magnitude_k8": 7.1833
+       },
+       "skill": {
+        "omni_raw": 0.4783,
+        "omni_a_magnitude_k32": 0.4886,
+        "omni_a_magnitude_k8": 0.4655
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": -1.98,
+        "ci95": [
+         -5.71,
+         2.24
+        ],
+        "significant": false
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": 2.45,
+        "ci95": [
+         -2.85,
+         7.23
+        ],
+        "significant": false
+       }
+      },
+      "intense (Dst <= -100)": {
+       "n_hours": 35,
+       "rmse_persistence": 15.9553,
+       "rmse": {
+        "omni_raw": 10.5678,
+        "omni_a_magnitude_k32": 10.7744,
+        "omni_a_magnitude_k8": 11.283
+       },
+       "skill": {
+        "omni_raw": 0.5613,
+        "omni_a_magnitude_k32": 0.544,
+        "omni_a_magnitude_k8": 0.4999
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": 3.95,
+        "ci95": [
+         -6.42,
+         18.65
+        ],
+        "significant": false
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": 13.99,
+        "ci95": [
+         3.48,
+         28.26
+        ],
+        "significant": true
+       }
+      },
+      "main phase (storm, Dst falling)": {
+       "n_hours": 190,
+       "rmse_persistence": 11.5376,
+       "rmse": {
+        "omni_raw": 8.383,
+        "omni_a_magnitude_k32": 8.1925,
+        "omni_a_magnitude_k8": 8.3386
+       },
+       "skill": {
+        "omni_raw": 0.4721,
+        "omni_a_magnitude_k32": 0.4958,
+        "omni_a_magnitude_k8": 0.4777
+       },
+       "omni_a_magnitude_k32": {
+        "mse_change_percent": -4.49,
+        "ci95": [
+         -8.42,
+         0.48
+        ],
+        "significant": false
+       },
+       "omni_a_magnitude_k8": {
+        "mse_change_percent": -1.06,
+        "ci95": [
+         -7.45,
+         5.0
+        ],
+        "significant": false
+       }
+      }
+     },
+     "band_10_90": {
+      "a_magnitude": {
+       "all": {
+        "coverage": 0.4372,
+        "mean_width_nT": 2.701,
+        "mean_member_std_nT": 1.403
+       },
+       "quiet (Dst > -50)": {
+        "coverage": 0.4374,
+        "mean_width_nT": 2.661,
+        "mean_member_std_nT": 1.385
+       },
+       "storm (Dst <= -50)": {
+        "coverage": 0.4171,
+        "mean_width_nT": 6.559,
+        "mean_member_std_nT": 3.135
+       },
+       "intense (Dst <= -100)": {
+        "coverage": 0.2571,
+        "mean_width_nT": 10.377,
+        "mean_member_std_nT": 5.159
+       },
+       "main phase (storm, Dst falling)": {
+        "coverage": 0.3474,
+        "mean_width_nT": 7.794,
+        "mean_member_std_nT": 3.568
+       }
+      }
+     },
+     "scores": {
+      "all": {
+       "n_hours": 35038,
+       "rmse_persistence": 3.3705,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 2.6203,
+         "rmse_ci95": [
+          2.508,
+          2.74
+         ],
+         "skill": 0.3956
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 2.6678,
+         "rmse_ci95": [
+          2.555,
+          2.786
+         ],
+         "skill": 0.3735
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 2.7214,
+         "rmse_ci95": [
+          2.608,
+          2.84
+         ],
+         "skill": 0.3481
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": 0.0475,
+         "rmse_ci95": [
+          0.038,
+          0.057
+         ],
+         "mse_change_percent": 3.66,
+         "mse_change_percent_ci95": [
+          2.91,
+          4.4
+         ],
+         "skill_change": -0.0221,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": 0.1011,
+         "rmse_ci95": [
+          0.087,
+          0.116
+         ],
+         "mse_change_percent": 7.87,
+         "mse_change_percent_ci95": [
+          6.63,
+          9.09
+         ],
+         "skill_change": -0.0475,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "quiet (Dst > -50)": {
+       "n_hours": 34676,
+       "rmse_persistence": 3.2359,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 2.5322,
+         "rmse_ci95": [
+          2.444,
+          2.625
+         ],
+         "skill": 0.3877
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 2.5838,
+         "rmse_ci95": [
+          2.495,
+          2.677
+         ],
+         "skill": 0.3625
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 2.6353,
+         "rmse_ci95": [
+          2.548,
+          2.727
+         ],
+         "skill": 0.3368
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": 0.0516,
+         "rmse_ci95": [
+          0.043,
+          0.06
+         ],
+         "mse_change_percent": 4.12,
+         "mse_change_percent_ci95": [
+          3.41,
+          4.83
+         ],
+         "skill_change": -0.0252,
+         "significant": true,
+         "resamples_with_hours": 2000
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": 0.1031,
+         "rmse_ci95": [
+          0.089,
+          0.117
+         ],
+         "mse_change_percent": 8.31,
+         "mse_change_percent_ci95": [
+          7.08,
+          9.55
+         ],
+         "skill_change": -0.0509,
+         "significant": true,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "storm (Dst <= -50)": {
+       "n_hours": 362,
+       "rmse_persistence": 9.8253,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 7.0968,
+         "rmse_ci95": [
+          6.33,
+          7.897
+         ],
+         "skill": 0.4783
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 7.0263,
+         "rmse_ci95": [
+          6.307,
+          7.775
+         ],
+         "skill": 0.4886
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 7.1833,
+         "rmse_ci95": [
+          6.426,
+          7.965
+         ],
+         "skill": 0.4655
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": -0.0705,
+         "rmse_ci95": [
+          -0.211,
+          0.075
+         ],
+         "mse_change_percent": -1.98,
+         "mse_change_percent_ci95": [
+          -5.71,
+          2.24
+         ],
+         "skill_change": 0.0103,
+         "significant": false,
+         "resamples_with_hours": 2000
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": 0.0865,
+         "rmse_ci95": [
+          -0.105,
+          0.245
+         ],
+         "mse_change_percent": 2.45,
+         "mse_change_percent_ci95": [
+          -2.85,
+          7.23
+         ],
+         "skill_change": -0.0128,
+         "significant": false,
+         "resamples_with_hours": 2000
+        }
+       }
+      },
+      "intense (Dst <= -100)": {
+       "n_hours": 35,
+       "rmse_persistence": 15.9553,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 10.5678,
+         "rmse_ci95": [
+          9.319,
+          11.712
+         ],
+         "skill": 0.5613
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 10.7744,
+         "rmse_ci95": [
+          9.489,
+          12.758
+         ],
+         "skill": 0.544
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 11.283,
+         "rmse_ci95": [
+          10.001,
+          13.264
+         ],
+         "skill": 0.4999
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": 0.2066,
+         "rmse_ci95": [
+          -0.338,
+          1.046
+         ],
+         "mse_change_percent": 3.95,
+         "mse_change_percent_ci95": [
+          -6.42,
+          18.65
+         ],
+         "skill_change": -0.0173,
+         "significant": false,
+         "resamples_with_hours": 1918
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": 0.7152,
+         "rmse_ci95": [
+          0.178,
+          1.552
+         ],
+         "mse_change_percent": 13.99,
+         "mse_change_percent_ci95": [
+          3.48,
+          28.26
+         ],
+         "skill_change": -0.0614,
+         "significant": true,
+         "resamples_with_hours": 1918
+        }
+       }
+      },
+      "main phase (storm, Dst falling)": {
+       "n_hours": 190,
+       "rmse_persistence": 11.5376,
+       "inputs": {
+        "omni_raw": {
+         "rmse": 8.383,
+         "rmse_ci95": [
+          7.369,
+          9.344
+         ],
+         "skill": 0.4721
+        },
+        "omni_a_magnitude_k32": {
+         "rmse": 8.1925,
+         "rmse_ci95": [
+          7.225,
+          9.089
+         ],
+         "skill": 0.4958
+        },
+        "omni_a_magnitude_k8": {
+         "rmse": 8.3386,
+         "rmse_ci95": [
+          7.259,
+          9.38
+         ],
+         "skill": 0.4777
+        }
+       },
+       "differences": {
+        "omni_a_magnitude_k32 minus omni_raw": {
+         "rmse": -0.1905,
+         "rmse_ci95": [
+          -0.372,
+          0.019
+         ],
+         "mse_change_percent": -4.49,
+         "mse_change_percent_ci95": [
+          -8.42,
+          0.48
+         ],
+         "skill_change": 0.0237,
+         "significant": false,
+         "resamples_with_hours": 2000
+        },
+        "omni_a_magnitude_k8 minus omni_raw": {
+         "rmse": -0.0444,
+         "rmse_ci95": [
+          -0.312,
+          0.206
+         ],
+         "mse_change_percent": -1.06,
+         "mse_change_percent_ci95": [
+          -7.45,
+          5.0
+         ],
+         "skill_change": 0.0056,
+         "significant": false,
+         "resamples_with_hours": 2000
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "quicklook_dst": {
+  "xgboost": {
+   "scored_hours": 35063,
+   "summary": {
+    "all": {
+     "n_hours": 35063,
+     "rmse_persistence": 6.0089,
+     "rmse": {
+      "quicklook_raw": 6.284,
+      "quicklook_ens_k8": 5.5947
+     },
+     "skill": {
+      "quicklook_raw": -0.0936,
+      "quicklook_ens_k8": 0.1331
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": -20.73,
+      "ci95": [
+       -22.28,
+       -19.01
+      ],
+      "significant": true
+     }
+    },
+    "quiet (Dst > -50)": {
+     "n_hours": 34701,
+     "rmse_persistence": 5.9457,
+     "rmse": {
+      "quicklook_raw": 6.2635,
+      "quicklook_ens_k8": 5.5586
+     },
+     "skill": {
+      "quicklook_raw": -0.1098,
+      "quicklook_ens_k8": 0.126
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": -21.24,
+      "ci95": [
+       -22.76,
+       -19.54
+      ],
+      "significant": true
+     }
+    },
+    "storm (Dst <= -50)": {
+     "n_hours": 362,
+     "rmse_persistence": 10.4219,
+     "rmse": {
+      "quicklook_raw": 8.0084,
+      "quicklook_ens_k8": 8.3612
+     },
+     "skill": {
+      "quicklook_raw": 0.4095,
+      "quicklook_ens_k8": 0.3564
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": 9.0,
+      "ci95": [
+       0.62,
+       24.55
+      ],
+      "significant": true
+     }
+    },
+    "intense (Dst <= -100)": {
+     "n_hours": 35,
+     "rmse_persistence": 16.3061,
+     "rmse": {
+      "quicklook_raw": 12.6025,
+      "quicklook_ens_k8": 13.1723
+     },
+     "skill": {
+      "quicklook_raw": 0.4027,
+      "quicklook_ens_k8": 0.3474
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": 9.25,
+      "ci95": [
+       1.72,
+       20.12
+      ],
+      "significant": true
+     }
+    },
+    "main phase (storm, Dst falling)": {
+     "n_hours": 160,
+     "rmse_persistence": 10.9502,
+     "rmse": {
+      "quicklook_raw": 8.1383,
+      "quicklook_ens_k8": 10.3183
+     },
+     "skill": {
+      "quicklook_raw": 0.4476,
+      "quicklook_ens_k8": 0.1121
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": 60.75,
+      "ci95": [
+       49.82,
+       80.75
+      ],
+      "significant": true
+     }
+    }
+   }
+  },
+  "gru": {
+   "scored_hours": 35063,
+   "summary": {
+    "all": {
+     "n_hours": 35063,
+     "rmse_persistence": 6.0089,
+     "rmse": {
+      "quicklook_raw": 6.3552,
+      "quicklook_ens_k8": 5.6079
+     },
+     "skill": {
+      "quicklook_raw": -0.1186,
+      "quicklook_ens_k8": 0.129
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": -22.14,
+      "ci95": [
+       -23.68,
+       -20.44
+      ],
+      "significant": true
+     }
+    },
+    "quiet (Dst > -50)": {
+     "n_hours": 34701,
+     "rmse_persistence": 5.9457,
+     "rmse": {
+      "quicklook_raw": 6.3371,
+      "quicklook_ens_k8": 5.573
+     },
+     "skill": {
+      "quicklook_raw": -0.136,
+      "quicklook_ens_k8": 0.1214
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": -22.66,
+      "ci95": [
+       -24.16,
+       -20.98
+      ],
+      "significant": true
+     }
+    },
+    "storm (Dst <= -50)": {
+     "n_hours": 362,
+     "rmse_persistence": 10.4219,
+     "rmse": {
+      "quicklook_raw": 7.9003,
+      "quicklook_ens_k8": 8.2944
+     },
+     "skill": {
+      "quicklook_raw": 0.4254,
+      "quicklook_ens_k8": 0.3666
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": 10.23,
+      "ci95": [
+       1.89,
+       26.53
+      ],
+      "significant": true
+     }
+    },
+    "intense (Dst <= -100)": {
+     "n_hours": 35,
+     "rmse_persistence": 16.3061,
+     "rmse": {
+      "quicklook_raw": 11.7957,
+      "quicklook_ens_k8": 12.1898
+     },
+     "skill": {
+      "quicklook_raw": 0.4767,
+      "quicklook_ens_k8": 0.4412
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": 6.79,
+      "ci95": [
+       -3.16,
+       19.96
+      ],
+      "significant": false
+     }
+    },
+    "main phase (storm, Dst falling)": {
+     "n_hours": 160,
+     "rmse_persistence": 10.9502,
+     "rmse": {
+      "quicklook_raw": 8.0191,
+      "quicklook_ens_k8": 10.2708
+     },
+     "skill": {
+      "quicklook_raw": 0.4637,
+      "quicklook_ens_k8": 0.1202
+     },
+     "quicklook_ens_k8": {
+      "mse_change_percent": 64.04,
+      "ci95": [
+       50.91,
+       85.47
+      ],
+      "significant": true
+     }
+    }
+   }
+  }
+ },
+ "seconds": 875
+}

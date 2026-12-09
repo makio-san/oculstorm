@@ -4,6 +4,7 @@ Usage: python -m oculstorm.realtime_inputs [--out reports/experiments/31-realtim
        python -m oculstorm.realtime_inputs --propagated   (issue 82, writes 82-speed-dependent-delay.json)
        python -m oculstorm.realtime_inputs --primary dscovr [--router-seeds 0 1 2]   (issue 90, writes 90-dscovr-ace-fallback.json)
        python -m oculstorm.realtime_inputs --primary dscovr --combine   (issue 97, writes 97-multi-monitor-inputs.json)
+       python -m oculstorm.realtime_inputs --primary dscovr --speed-source ace   (issue 113, writes 113-ace-first-speed.json)
 Reads : data/kaggle/omni2_hourly.parquet, models/xgb_dst_1h.ubj, models/gru_dst_1h_seed*.pt,
         models/gru_channels.json, and the SWPC monthly files YYYYMM_ace_mag_1h.txt and
         YYYYMM_ace_swepam_1h.txt for 2017 to 2020 (downloaded into data/ace_rt, deleted at the end)
@@ -26,6 +27,10 @@ flag set are dropped; hourly means use the live rule (MIN_MINUTES of oculstorm/l
 With --combine (issue 97) the DSCOVR first, ACE fallback copy is the reference, and two copies
 combine both monitors where both report in the hour: (b) the IMF (bz, by, bt) as the mean of the
 two, (c) the IMF and the flow speed as the mean. Every other value is the reference value.
+
+With --speed-source ace (issue 113) the DSCOVR first, ACE fallback copy is again the reference, and two
+copies take single variables from ACE wherever the ACE hour reports them: (d) the flow speed, (e) the flow
+speed and the proton temperature. The IMF and the density stay those of the reference.
 
 With --propagated a second copy is added that replaces the fixed shift with the flat delay SWPC
 uses live, (X_ACE - X_bowshock) / V, from YYYYMM_ace_loc_1h.txt and the real-time speed. Each L1
@@ -86,7 +91,10 @@ DSCOVR_FILL = -99990.0  # the files mark missing values with -99999
 BLOCKS = {"imf": ["bz_gsm", "by_gsm", "b_mag_avg"], "plasma": ["flow_speed", "proton_density", "proton_temp"]}
 OUT_COMBINED = ROOT / "reports" / "experiments" / "97-multi-monitor-inputs.json"
 COMBINED = {"imf_mean": BLOCKS["imf"], "imf_speed_mean": [*BLOCKS["imf"], "flow_speed"]}  # issue 97 copies (b), (c)
+OUT_SPEED = ROOT / "reports" / "experiments" / "113-ace-first-speed.json"
+SPEED_SOURCE = {"ace_speed": ["flow_speed"], "ace_speed_temp": ["flow_speed", "proton_temp"]}  # issue 113 copies (d), (e)
 WORKERS = 8  # parallel day downloads; each day's files are deleted as soon as they are read
+SPEED_QUALITY = ["speed_minutes", "speed_std"]  # issue 114: accepted flow speed minutes and their std per hour
 
 
 def months(start: str = VAL_START, stop: str = TEST_START) -> list[str]:
@@ -325,8 +333,17 @@ def hourly_means(minutes: pd.DataFrame, min_minutes: int = MIN_MINUTES) -> pd.Da
     return grouped.mean().where(grouped.count() >= min_minutes)
 
 
-def dscovr_day(day: str, chosen: dict, cache: Path) -> tuple[pd.DataFrame, dict]:
-    """Hourly DSCOVR values of one validation day; the day's files are deleted after use."""
+def speed_quality(minutes: pd.DataFrame) -> pd.DataFrame:
+    """Issue 114: per hour, the count of accepted flow speed minutes and their standard deviation (km/s)."""
+    grouped = minutes["flow_speed"].groupby(minutes.index.floor("h"))
+    return pd.DataFrame({"speed_minutes": grouped.count().astype(float), "speed_std": grouped.std()})
+
+
+def dscovr_day(day: str, chosen: dict, cache: Path, quality: bool = False) -> tuple[pd.DataFrame, dict]:
+    """Hourly DSCOVR values of one validation day; the day's files are deleted after use.
+
+    With `quality` the frame also holds the SPEED_QUALITY columns of the plasma minutes (issue 114).
+    """
     if day not in set(days()):
         raise ValueError(f"{day} is outside the validation years")
     hours = pd.date_range(pd.Timestamp(day), periods=24, freq="h")
@@ -336,6 +353,8 @@ def dscovr_day(day: str, chosen: dict, cache: Path) -> tuple[pd.DataFrame, dict]
         if name is None:
             info["absent"].append(kind)
             parts.append(pd.DataFrame(np.nan, index=hours, columns=list(names.values())))
+            if quality and kind == "f1m":
+                parts.append(pd.DataFrame({"speed_minutes": 0.0, "speed_std": np.nan}, index=hours))
             continue
         path = cache / name
         try:
@@ -357,27 +376,34 @@ def dscovr_day(day: str, chosen: dict, cache: Path) -> tuple[pd.DataFrame, dict]
             path.unlink(missing_ok=True)
         minutes = minutes[minutes.index.floor("D") == pd.Timestamp(day)]  # a file only speaks for its own day
         parts.append(hourly_means(minutes).reindex(hours))
+        if quality and kind == "f1m":
+            parts.append(speed_quality(minutes).reindex(hours).fillna({"speed_minutes": 0.0}))
     return pd.concat(parts, axis=1), info
 
 
-def load_dscovr(cache: Path = DSCOVR_CACHE, workers: int = WORKERS) -> tuple[pd.DataFrame, dict]:
-    """Hourly DSCOVR table on the validation hours, not delayed, streamed one day at a time."""
+def load_dscovr(cache: Path = DSCOVR_CACHE, workers: int = WORKERS, quality: bool = False) -> tuple[pd.DataFrame, dict]:
+    """Hourly DSCOVR table on the validation hours, not delayed, streamed one day at a time.
+
+    With `quality` the SPEED_QUALITY columns follow the solar wind columns (issue 114).
+    """
     cache.mkdir(parents=True, exist_ok=True)
     chosen = {}
     for month in months():
         chosen.update(dscovr_listing(month))
     with ThreadPoolExecutor(workers) as pool:
-        results = list(pool.map(lambda d: dscovr_day(d, chosen, cache), days()))
+        results = list(pool.map(lambda d: dscovr_day(d, chosen, cache, quality), days()))
     index = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
     raw = pd.concat([r[0] for r in results]).reindex(index)
     out = raw[["bz_gsm", "by_gsm", "b_mag_avg", "flow_speed", "proton_density", "proton_temp"]].copy()
     out["flow_pressure"] = 2e-6 * out["proton_density"] * out["flow_speed"] ** 2
     out["electric_field"] = -out["flow_speed"] * out["bz_gsm"] * 1e-3
+    if quality:
+        out[SPEED_QUALITY] = raw[SPEED_QUALITY]
     absent = {kind: sorted(d for d, (_, i) in zip(days(), results) if kind in i["absent"]) for kind in DSCOVR_KINDS}
     source = {"files": sum(i["files"] for _, i in results), "megabytes": round(sum(i["bytes"] for _, i in results) / 1e6, 1),
               "days_without_file": {k: len(v) for k, v in absent.items()},
               "first_and_last_day_without_file": {k: [v[0], v[-1]] if v else [] for k, v in absent.items()}}
-    return out[SOLAR_WIND], source
+    return out[SOLAR_WIND + (SPEED_QUALITY if quality else [])], source
 
 
 def merge_primary(primary: pd.DataFrame, fallback: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -418,6 +444,26 @@ def combine_monitors(primary: pd.DataFrame, secondary: pd.DataFrame, reference: 
     out["flow_pressure"] = 2e-6 * out["proton_density"] * out["flow_speed"] ** 2
     out["electric_field"] = -out["flow_speed"] * out["bz_gsm"] * 1e-3
     return out[SOLAR_WIND], pd.DataFrame(both, index=primary.index)
+
+
+def swap_source(secondary: pd.DataFrame, reference: pd.DataFrame, columns) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Issue 113: `reference` with each of `columns` taken from `secondary` wherever `secondary` reports it.
+
+    Per variable and hour, the `secondary` value (ACE real-time) replaces the reference value (the DSCOVR
+    first, ACE fallback copy) when it is observed; elsewhere the reference value stays. Only same hour
+    values are swapped, so nothing from a later hour enters. The derived columns are recomputed as
+    oculstorm/live.py does. Returns the table and a boolean frame of the swapped hours.
+    """
+    out = reference.copy()
+    secondary = secondary.reindex(out.index)
+    swapped = {}
+    for col in columns:
+        take = secondary[col].notna()
+        out.loc[take, col] = secondary.loc[take, col]
+        swapped[col] = take
+    out["flow_pressure"] = 2e-6 * out["proton_density"] * out["flow_speed"] ** 2
+    out["electric_field"] = -out["flow_speed"] * out["bz_gsm"] * 1e-3
+    return out[SOLAR_WIND], pd.DataFrame(swapped, index=out.index)
 
 
 def difference_statistics(omni: pd.DataFrame, wind: pd.DataFrame, col: str, rows=None) -> dict:
@@ -853,6 +899,133 @@ def run_combined(args) -> None:
     print(f"\n-> {args.out}")
 
 
+def load_monitors(args) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """The ACE real-time and the DSCOVR hourly tables of the validation years, not delayed, and their source notes.
+
+    Downloads are deleted at the end unless --keep; with --keep the DSCOVR hourly table is cached to rescore
+    without a new download.
+    """
+    started = time.time()
+    hourly_cache = args.dscovr_cache / "dscovr_hourly.csv"
+    try:
+        files = download(args.cache)
+        ace_megabytes = sum(p.stat().st_size for p in files) / 1e6
+        ace = load_ace(args.cache)
+        if hourly_cache.exists():
+            dscovr = pd.read_csv(hourly_cache, index_col=0, parse_dates=True)[SOLAR_WIND]
+            dscovr_source = json.loads((args.dscovr_cache / "source.json").read_text())
+            dscovr_source["reused_hourly_cache"] = True
+        else:
+            dscovr, dscovr_source = load_dscovr(args.dscovr_cache, args.workers)
+            if args.keep:
+                dscovr.to_csv(hourly_cache)
+                (args.dscovr_cache / "source.json").write_text(json.dumps(dscovr_source))
+    finally:
+        if not args.keep:
+            shutil.rmtree(args.cache, ignore_errors=True)
+            shutil.rmtree(args.dscovr_cache, ignore_errors=True)
+    source = {
+        "dscovr": {"url": DSCOVR_URL, "version": "the earliest processing time (p...) of each day", **dscovr_source},
+        "ace": {"url": BASE_URL, "files": len(files), "megabytes": round(ace_megabytes, 2),
+                "pattern": "YYYYMM_ace_mag_1h.txt, YYYYMM_ace_swepam_1h.txt"},
+        "user_agent": USER_AGENT, "kept": bool(args.keep), "download_and_read_seconds": round(time.time() - started),
+    }
+    return ace, dscovr, source
+
+
+def policy_bar(regimes: dict, difference: str) -> dict:
+    """The promising bar of agents/retrain-policy.md for one candidate: overall MSE at least 2% lower,
+    or storm MSE at least 3% lower with overall at most 1% higher, the claimed gain's interval excluding zero."""
+    overall = regimes["all"]["differences"][difference]
+    storm = regimes["storm (Dst <= -50)"].get("differences", {}).get(difference)
+    overall_gain = overall["mse_change_percent"] <= -2.0 and overall["mse_change_percent_ci95"][1] < 0
+    storm_gain = (storm is not None and storm["mse_change_percent"] <= -3.0 and storm["mse_change_percent_ci95"][1] < 0
+                  and overall["mse_change_percent"] <= 1.0)
+    return {"overall_mse_change_percent": overall["mse_change_percent"], "overall_ci95": overall["mse_change_percent_ci95"],
+            "storm_mse_change_percent": storm and storm["mse_change_percent"], "storm_ci95": storm and storm["mse_change_percent_ci95"],
+            "promising": bool(overall_gain or storm_gain)}
+
+
+def run_speed_source(args) -> None:
+    """Issue 113: (d) ACE speed and (e) ACE speed and temperature against (a) DSCOVR first, ACE fallback."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from live_forecast import predict_gru, predict_xgb
+
+    started = time.time()
+    ace, dscovr, source = load_monitors(args)
+    merged, _ = merge_primary(dscovr, ace)
+    raw = {"dscovr_ace": merged}
+    swapped = {}
+    for name, cols in SPEED_SOURCE.items():
+        raw[name], swapped[name] = swap_source(ace, merged, cols)
+    copies = {f"{k}_delay1h": delayed(v, 1) for k, v in raw.items()}
+    reference, candidates = "dscovr_ace_delay1h", [f"{k}_delay1h" for k in SPEED_SOURCE]
+    omni = validation_table(load_hourly())
+    tables = {k: with_solar_wind(omni, v) for k, v in copies.items()}
+    frames = {"xgb": forecast_frame(tables, predict_xgb, 1),
+              "gru": forecast_frame(tables, lambda t: predict_gru(t).mean(axis=1), 1)}
+    hours = frames["xgb"].index
+    complete = inputs_observed(tables[reference]).reindex(hours).to_numpy(dtype=bool)
+
+    def compare(rows=None) -> dict:
+        return {m: score(f, reference, candidates, rows) for m, f in frames.items()}
+
+    singles = {"dscovr_delay1h": delayed(dscovr, 1), "ace_delay1h": delayed(ace, 1), **copies}
+    both = pd.DataFrame({c: dscovr[c].notna() & ace[c].reindex(dscovr.index).notna() for c in SPEED_SOURCE["ace_speed_temp"]})
+    both_delayed = delayed(both.astype(float), 1).fillna(0.0).astype(bool)
+    scores = {"all_hours": compare(), "inputs_observed": compare(complete)}
+    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%M")  # noqa: E731
+    report = {
+        "issue": 113,
+        "title": "ACE first flow speed in the DSCOVR first real-time validation copy",
+        "split": f"validation only, {VAL_START} .. 2020-12-31; no training; the table is cut to these years before any model call",
+        "horizon_hours": HORIZON,
+        "command": "python -m oculstorm.realtime_inputs --primary dscovr --speed-source ace",
+        "source": source,
+        "configuration": {
+            "models": "models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, loaded by scripts/live_forecast.py",
+            "dscovr_minutes": "as issue 90: overall_quality 0, fill_flag 0 and backfill_flag 0 only; hourly mean needs "
+                              f"{MIN_MINUTES} minutes per column (MIN_MINUTES of oculstorm/live.py)",
+            "copies": {
+                "dscovr_ace_delay1h": "(a) reference: DSCOVR first, ACE real-time block fallback (the issue 90 copy)",
+                "ace_speed_delay1h": "(d) as (a) with flow_speed from ACE real-time wherever the ACE hour reports it, else (a)",
+                "ace_speed_temp_delay1h": "(e) as (d) and proton_temp from ACE real-time too; IMF and density as (a)",
+            },
+            "delay_hours": 1,
+            "derived": "flow_pressure = 2e-6 * n * V^2, electric_field = -V * Bz * 1e-3, recomputed after the swap, as oculstorm/live.py",
+            "replaced_columns": SOLAR_WIND,
+            "kept_from_parquet": ["dst", "f107"],
+            "scored_hours": f"issue hours from {stamp(hours.min())} to {stamp(hours.max())}, the same for every input; "
+                            f"the first {WINDOW} hours only serve as input history",
+            "subsets": {"all_hours": "every scored hour",
+                        "inputs_observed": f"every input of (a) observed at each of the last {N_LAGS} hours"},
+        },
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired", "block_hours": 168, "resamples": 2000, "seed": 0,
+                      "intervals": "95%; differences are candidate minus (a) for the same model"},
+        "swapped_share_of_hours": {name: {c: round(float(a[c].mean()), 4) for c in a.columns} for name, a in swapped.items()},
+        "input_statistics": {k: input_statistics(omni, v) for k, v in copies.items()},
+        "monitor_statistics_hours_both_report": monitor_statistics(omni, singles, both_delayed),
+        "issue_hours": {"all": len(hours), "inputs_observed": int(complete.sum())},
+        "scores": scores,
+        "policy_bar_all_hours": {m: {c: policy_bar(scores["all_hours"][m], f"{c} minus {reference}") for c in candidates}
+                                 for m in frames},
+    }
+    report["seconds"] = round(time.time() - started)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=1) + "\n")
+
+    for col, e in report["monitor_statistics_hours_both_report"].items():
+        print(col, e["share_of_hours_both_monitors"], {k: (v.get("bias"), v.get("std_difference")) for k, v in e["all"].items()})
+    for subset, by_model in report["scores"].items():
+        for model, regimes in by_model.items():
+            print(f"\n{subset} / {model}")
+            for regime, r in regimes.items():
+                for d, v in r.get("differences", {}).items():
+                    print(f"  {regime} ({r['n_hours']:,} h) {d}: MSE {v['mse_change_percent']:+.2f}% {v['mse_change_percent_ci95']}")
+    print(json.dumps(report["policy_bar_all_hours"], indent=1))
+    print(f"\n-> {args.out}")
+
+
 def run_dscovr(args) -> None:
     """Issue 90: DSCOVR first, ACE real-time fallback, against the ACE only copy and clean OMNI."""
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -974,7 +1147,16 @@ def main() -> None:
                         help="issue 90: seeds of the issue 65 reduced members for the router and fill rescoring; none skips it")
     parser.add_argument("--combine", action="store_true",
                         help="issue 97 (needs --primary dscovr): average DSCOVR and ACE where both report and score against the fallback copy")
+    parser.add_argument("--speed-source", choices=["dscovr", "ace"], default="dscovr",
+                        help="issue 113 (needs --primary dscovr): ace takes the flow speed (and in a second copy the temperature) "
+                             "from ACE wherever ACE reports and scores against the fallback copy")
     args = parser.parse_args()
+    if args.speed_source == "ace":
+        if args.primary != "dscovr" or args.combine:
+            parser.error("--speed-source ace needs --primary dscovr and no --combine")
+        args.out = args.out or OUT_SPEED
+        run_speed_source(args)
+        return
     if args.combine:
         if args.primary != "dscovr":
             parser.error("--combine needs --primary dscovr")

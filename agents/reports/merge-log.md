@@ -127,3 +127,29 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-05T20:41Z | #101 | agents/experimenter-2026-12-04-3 | 2a6c735 | skipped | conflicts with main after #57 (oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py); commented |
 | 2026-12-05T20:41Z | #111 | agents/experimenter-2026-12-05-2 | 6770aa6 | merged | all gates ok; tests 235 passed with data; no deploy paths |
 | 2026-12-05T20:41Z | #112 | agents/experimenter-2026-12-05-3 | d3e31f3 | merged | all gates ok; tests 235 passed with data; no deploy paths |
+| 2026-12-06T08:28Z | #101 | agents/experimenter-2026-12-04-3 | 4af1f46 | merged | all gates ok; tests 240 passed with data; live forecast finite; live run 47628101347 success |
+| 2026-12-06T08:30Z | #116 | agents/experimenter-2026-12-06 | 7061ad6 | merged | all gates ok; tests 244 passed with data; live forecast finite; live run 47628276795 success |
+| 2026-12-06T08:31Z | #117 | agents/experimenter-2026-12-06-2 | 14876db | skipped | conflicts with main after #101 (scripts/train_xgb.py); commented |
+| 2026-12-06T08:33Z | #115 | agents/code-health-2026-12-06 | 45b28f8 | merged | all gates ok; tests 245 passed with data; live forecast finite; live run 47628485628 success |
+| 2026-12-06T17:22Z | #117 | agents/experimenter-2026-12-06-2 | 14876db | skipped | still conflicts with main in scripts/train_xgb.py; conflict comment already on the PR for this head |
+| 2026-12-06T17:22Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject for this head |
+| 2026-12-06T17:22Z | #121 | agents/experimenter-2026-12-06-3 | 834476f | merged | all gates ok; tests 247 passed with data; live forecast finite; live run 47678336841 success |
+| 2026-12-06T17:22Z | #122 | agents/experimenter-2026-12-06-4 | e98c042 | merged | all gates ok; tests 255 passed with data; live forecast finite; live run 47678588206 success |
+| 2026-12-07T11:10Z | #117 | agents/experimenter-2026-12-06-2 | 14876db | skipped | still conflicts with main in scripts/train_xgb.py; conflict comment already on the PR for this head |
+| 2026-12-07T11:10Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject for this head |
+| 2026-12-07T11:10Z | #125 | agents/experimenter-2026-12-07 | ce4cc74 | merged | all gates ok; tests 269 passed with data; live forecast finite; live run 47807005184 success |
+| 2026-12-07T11:10Z | #126 | agents/experimenter-2026-12-07-2 | 7a13e04 | skipped | conflicts with main after #125 (scripts/compare_models.py); commented |
+| 2026-12-07T21:50Z | #126 | agents/experimenter-2026-12-07-2 | 7a13e04 | skipped | conflicts with main (scripts/compare_models.py); commented |
+| 2026-12-07T21:50Z | #117 | agents/experimenter-2026-12-06-2 | 14876db | skipped | conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); commented |
+| 2026-12-07T21:50Z | #133 | agents/experimenter-2026-12-07-3 | 31d47aa | merged | all gates ok; tests 285 passed with data; live run 47926839555 success |
+| 2026-12-07T21:50Z | #130 | agents/data-watch-2026-12-07 | dff5fb4 | merged | all gates ok; tests 285 passed with data; report only, no deploy paths |
+| 2026-12-07T21:50Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject for this head |
+| 2026-12-08T08:14Z | #126 | agents/experimenter-2026-12-07-2 | 7a13e04 | skipped | still conflicts with main (oculstorm/ground_dst.py, scripts/compare_models.py, tests/test_ground_dst.py); conflict comment already on the PR for this head |
+| 2026-12-08T08:14Z | #117 | agents/experimenter-2026-12-06-2 | 14876db | skipped | still conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); conflict comment already on the PR for this head |
+| 2026-12-08T08:14Z | #137 | agents/experimenter-2026-12-08 | d712670 | merged | all gates ok; tests 290 passed with data; live forecast finite; live run 48017480640 success |
+| 2026-12-08T08:14Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, not agents:approved; not a candidate this run |
+| 2026-12-08T18:10Z | #126 | agents/experimenter-2026-12-07-2 | 7a13e04 | skipped | still conflicts with main (oculstorm/ground_dst.py, scripts/compare_models.py, tests/test_ground_dst.py); conflict comment already on the PR for this head |
+| 2026-12-08T18:10Z | #117 | agents/experimenter-2026-12-06-2 | 14876db | skipped | still conflicts with main (scripts/train_xgb.py, tests/test_train_xgb.py); conflict comment already on the PR for this head |
+| 2026-12-08T18:10Z | #141 | agents/experimenter-2026-12-08 | f0b8a3c | merged | all gates ok; tests 301 passed with data; live forecast finite; live run 48126526573 success |
+| 2026-12-08T18:10Z | #142 | agents/experimenter-2026-12-08-2 | bec48da | skipped | conflicts with main after #141 (oculstorm/features.py, scripts/compare_models.py, scripts/train_xgb.py); commented |
+| 2026-12-08T18:10Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | owner:merge-ok present but label agents:rejected, not agents:approved |
