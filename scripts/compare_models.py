@@ -1757,6 +1757,12 @@ def kyoto_anchor_experiment(out_path: Path, cache: Path | None) -> None:
     passed = {k for k, v in bar.items() if v["passes"]}
     primary = [f"{m} kyoto3 s1" for m in families]
     promising = any(k in passed and not any(storm_guard[k].values()) for k in primary)
+    if promising:
+        result = "promising"
+    elif any(k in passed for k in primary):  # as issue 127: the bar is met overall, but storm or intense hours regress
+        result = "needs-human: kyoto3 meets the retrain policy bar overall, but storm or intense hours regress with intervals excluding zero"
+    else:
+        result = "no-gain"
     report = {
         "issue": 140,
         "title": "Rebuild the newest Dst hour from the Kyoto station set with the Kyoto normalisation and scale 1",
@@ -1797,10 +1803,10 @@ def kyoto_anchor_experiment(out_path: Path, cache: Path | None) -> None:
         "bootstrap": {"method": "oculstorm.metrics.paired_comparison", "block_hours": 168, "resamples": 2000, "seed": 0},
         "promising_bar": "retrain policy against production: overall MSE at least 2% lower, or storm MSE at least 3% lower with "
                          "overall at most 1% higher, intervals excluding zero; the issue adds that storm and intense hours must "
-                         "not regress with an interval excluding zero",
+                         "not regress with an interval excluding zero (storm_guard), otherwise agents:needs-human as issue 127",
         "meets_retrain_policy_bar": bar,
         "storm_guard": storm_guard,
-        "result": "promising" if promising else "no-gain",
+        "result": result,
     }
     report["seconds"] = {"download_and_inputs": download_seconds, "total": round(time.time() - started)}
     out_path.parent.mkdir(parents=True, exist_ok=True)
