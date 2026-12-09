@@ -8,8 +8,8 @@ from oculstorm.data import load_hourly
 import pytest
 
 from oculstorm.features import (
-    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_DRIVERS, TIMING_VARIANTS, build_features, bz_spread_terms,
-    decaying_memory,
+    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, RELATIVE_PLASMA, RELATIVE_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS,
+    build_features, bz_spread_terms, decaying_memory, relative_terms,
 )
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -332,3 +332,65 @@ def test_timing_robust_is_off_by_default_and_uses_trailing_windows():
 
     with pytest.raises(ValueError):
         build_features(df, timing_robust="centred")
+
+
+def _synthetic_wind(hours: int = 200, seed: int = 0) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    index = pd.date_range("2018-01-01", periods=hours, freq="h")
+    speed = 400 + 50 * rng.standard_normal(hours)
+    density = np.exp(1.5 + 0.4 * rng.standard_normal(hours))
+    df = pd.DataFrame({
+        "dst": -10 + 5 * rng.standard_normal(hours), "f107": 80.0,
+        "bz_gsm": rng.standard_normal(hours), "by_gsm": rng.standard_normal(hours), "b_mag_avg": 5 + rng.random(hours),
+        "flow_speed": speed, "proton_density": density, "flow_pressure": 2e-6 * density * speed**2,
+        "electric_field": rng.standard_normal(hours), "proton_temp": np.exp(11 + 0.5 * rng.standard_normal(hours)),
+    }, index=index)
+    df.iloc[30:34, df.columns.get_loc("proton_density")] = np.nan
+    return df
+
+
+@pytest.mark.parametrize("variant", RELATIVE_VARIANTS)
+def test_relative_plasma_does_not_depend_on_the_future(variant):
+    df = _synthetic_wind()
+    X, _ = build_features(df, relative_plasma=variant)
+    rel_cols = [c for c in X.columns if "_rel24_" in c or c.endswith("_dlog1")]
+    assert len(rel_cols) == len(RELATIVE_PLASMA) * (N_LAGS + 1)
+    cut = df.index[120]
+    corrupted = df.copy()
+    corrupted.loc[corrupted.index > cut, RELATIVE_PLASMA[:3]] = 1e6
+    X_corrupted, _ = build_features(corrupted, relative_plasma=variant)
+    assert X.loc[:cut].equals(X_corrupted.loc[:cut])
+    assert not X.loc[X.index > cut, rel_cols].equals(X_corrupted.loc[X_corrupted.index > cut, rel_cols])
+
+
+def test_relative_plasma_is_off_by_default_and_invariant_to_a_calibration_factor():
+    df = _synthetic_wind()
+    X, _ = build_features(df)
+    assert not any("_rel24_" in c or c.endswith("_dlog1") for c in X.columns)
+    X_add, _ = build_features(df, relative_plasma="add")
+    assert X.equals(X_add[X.columns])
+    X_rep, _ = build_features(df, relative_plasma="replace")
+    levels = {f"{name}_lag{k}" for name in RELATIVE_PLASMA for k in range(N_LAGS)}
+    assert set(X_add.columns) - set(X_rep.columns) == levels
+    assert X_add.drop(columns=sorted(levels)).equals(X_rep)
+
+    # A monitor that reads density, and so pressure, 40% high and temperature 2.5 times high.
+    biased = df.copy()
+    biased[["proton_density", "flow_pressure"]] *= 1.4
+    biased["proton_temp"] *= 2.5
+    X_biased, _ = build_features(biased, relative_plasma="replace")
+    assert np.allclose(X_rep.to_numpy(np.float64), X_biased.to_numpy(np.float64), rtol=1e-4, atol=1e-5, equal_nan=True)
+
+    with pytest.raises(ValueError):
+        build_features(df, relative_plasma="centred")
+    with pytest.raises(ValueError):
+        build_features(df, relative_plasma="add", ring_current=True)
+
+
+def test_relative_terms_use_the_trailing_median_and_need_twelve_hours():
+    x = pd.Series(np.arange(1.0, 31.0), index=pd.date_range("2019-01-01", periods=30, freq="h"))
+    terms = relative_terms(x)
+    assert terms["rel24"].iloc[:11].isna().all() and np.isfinite(terms["rel24"].iloc[11])
+    assert math.isclose(terms["rel24"].iloc[29], math.log(30 / np.median(np.arange(7.0, 31.0))))
+    assert math.isclose(terms["dlog1"].iloc[29], math.log(30 / 29))
+    assert relative_terms(x.where(x != 15, -1.0))["dlog1"].iloc[14:16].isna().all()
