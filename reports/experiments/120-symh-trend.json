@@ -1,0 +1,540 @@
+{
+ "issue": 120,
+ "title": "End of hour SYM-H level and slope as inputs for the 1 hour forecast",
+ "result": "promising",
+ "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; test years not downloaded, predicted or scored",
+ "horizon_hours": 1,
+ "reproduce": "OMP_NUM_THREADS=3 python scripts/compare_models.py --symh-trend (needs data/kaggle/omni2_hourly.parquet)",
+ "configuration": {
+  "option": "build_features(symh=frame), --symh-trend in scripts/train_xgb.py (tag _symh, needs --validation-only); default None, off",
+  "source": "OMNI high resolution 5 minute files omni_5min1995.asc .. omni_5min2020.asc, SYM/H field (hroformat.txt), fetched year by year into data/symh and deleted; only hourly features kept",
+  "features": {
+   "symh_end": "mean of the 5 minute records starting at minute 45, 50, 55 of hour t minus the mean of the 12 records of hour t (nT); needs 2 of 3 and 6 of 12 valid records",
+   "symh_slope30": "least squares slope of the 6 records starting at minute 30 .. 55 of hour t, x at record centres (nT per hour); needs 4 of 6"
+  },
+  "causality": "row t uses only 5 minute records that start inside hour t; tests/test_symh.py changes every record after the end of hour t and checks the features of row t and earlier are unchanged",
+  "xgboost_features": "production 89 plus symh_end and symh_slope30 at lag 0 (91)",
+  "models": "production hyperparameters (PARAMS in scripts/train_xgb.py), storm weight 1, early stopping on validation as in production, seeds 0, 1, 2 for baseline and candidate; production is models/xgb_dst_1h.ubj",
+  "gru": "not run in this experiment; the GRU needs the two features as sequence channels in oculstorm/sequences.py (follow up)"
+ },
+ "alignment_check": {
+  "method": "correlation of the hourly SYM-H mean at t (records starting in hour t) with OMNI dst at t+lag, 1995 .. 2020, levels and first differences (oculstorm.symh.alignment)",
+  "levels": {
+   "-2": 0.8674,
+   "-1": 0.9079,
+   "0": 0.9362,
+   "+1": 0.9162,
+   "+2": 0.8783
+  },
+  "first_differences": {
+   "-2": -0.0621,
+   "-1": 0.2212,
+   "0": 0.8733,
+   "+1": 0.3224,
+   "+2": -0.0251
+  },
+  "first_differences_by_period_lag_-1_0_+1": {
+   "1995..2004": [
+    0.226,
+    0.888,
+    0.328
+   ],
+   "2005..2016": [
+    0.217,
+    0.868,
+    0.32
+   ],
+   "2017..2020": [
+    0.21,
+    0.811,
+    0.3
+   ]
+  }
+ },
+ "bootstrap": {
+  "method": "oculstorm.metrics.paired_comparison (block_bootstrap_rmse, paired)",
+  "block_hours": 168,
+  "resamples": 2000,
+  "seed": 0,
+  "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent; resamples with no hour of the regime are dropped (valid_resamples)"
+ },
+ "baseline_check": {
+  "max_abs_difference_baseline_s0_vs_production_nT": 0.0,
+  "trees_baseline_s0": 2151
+ },
+ "runs": {
+  "baseline_s0": {
+   "trees": 2151,
+   "seconds": 70
+  },
+  "baseline_s1": {
+   "trees": 1838,
+   "seconds": 63
+  },
+  "baseline_s2": {
+   "trees": 1980,
+   "seconds": 69
+  },
+  "symh_s0": {
+   "trees": 2610,
+   "seconds": 94,
+   "gain_share_symh": {
+    "symh_end": 0.3191,
+    "symh_slope30": 0.0949
+   },
+   "gain_rank_symh": {
+    "symh_end": 1,
+    "symh_slope30": 2
+   }
+  },
+  "symh_s1": {
+   "trees": 1933,
+   "seconds": 72,
+   "gain_share_symh": {
+    "symh_end": 0.3338,
+    "symh_slope30": 0.0926
+   },
+   "gain_rank_symh": {
+    "symh_end": 1,
+    "symh_slope30": 2
+   }
+  },
+  "symh_s2": {
+   "trees": 2235,
+   "seconds": 89,
+   "gain_share_symh": {
+    "symh_end": 0.2819,
+    "symh_slope30": 0.1254
+   },
+   "gain_rank_symh": {
+    "symh_end": 1,
+    "symh_slope30": 2
+   }
+  }
+ },
+ "comparisons": {
+  "symh_s0_vs_baseline_s0": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.4326,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.4791,
+    "mse_change_pct": -16.14,
+    "mse_change_pct_ci95": [
+     -17.61,
+     -14.62
+    ],
+    "rmse_difference": -0.2239,
+    "rmse_difference_ci95": [
+     -0.2474,
+     -0.2002
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.3453,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.4747,
+    "mse_change_pct": -16.58,
+    "mse_change_pct_ci95": [
+     -17.83,
+     -15.15
+    ],
+    "rmse_difference": -0.2225,
+    "rmse_difference_ci95": [
+     -0.2439,
+     -0.2005
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 6.7754,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.5245,
+    "mse_change_pct": -10.77,
+    "mse_change_pct_ci95": [
+     -22.52,
+     -1.46
+    ],
+    "rmse_difference": -0.3974,
+    "rmse_difference_ci95": [
+     -0.8507,
+     -0.0518
+    ],
+    "share_candidate_better": 0.989,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 10.6276,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.5563,
+    "mse_change_pct": -17.3,
+    "mse_change_pct_ci95": [
+     -47.73,
+     10.31
+    ],
+    "rmse_difference": -1.0592,
+    "rmse_difference_ci95": [
+     -3.8614,
+     0.5249
+    ],
+    "share_candidate_better": 0.816,
+    "valid_resamples": 1924
+   }
+  },
+  "symh_s1_vs_baseline_s1": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6613,
+    "rmse_candidate": 2.4332,
+    "skill_baseline": 0.3765,
+    "skill_candidate": 0.4788,
+    "mse_change_pct": -16.41,
+    "mse_change_pct_ci95": [
+     -17.88,
+     -14.83
+    ],
+    "rmse_difference": -0.2281,
+    "rmse_difference_ci95": [
+     -0.2523,
+     -0.2029
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5699,
+    "rmse_candidate": 2.3456,
+    "skill_baseline": 0.3693,
+    "skill_candidate": 0.4746,
+    "mse_change_pct": -16.69,
+    "mse_change_pct_ci95": [
+     -17.99,
+     -15.22
+    ],
+    "rmse_difference": -0.2243,
+    "rmse_difference_ci95": [
+     -0.2461,
+     -0.2007
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.2734,
+    "rmse_candidate": 6.7833,
+    "skill_baseline": 0.452,
+    "skill_candidate": 0.5234,
+    "mse_change_pct": -13.02,
+    "mse_change_pct_ci95": [
+     -25.41,
+     -2.07
+    ],
+    "rmse_difference": -0.4901,
+    "rmse_difference_ci95": [
+     -1.0034,
+     -0.0738
+    ],
+    "share_candidate_better": 0.991,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.9009,
+    "rmse_candidate": 10.914,
+    "skill_baseline": 0.4436,
+    "skill_candidate": 0.5321,
+    "mse_change_pct": -15.9,
+    "mse_change_pct_ci95": [
+     -44.47,
+     14.53
+    ],
+    "rmse_difference": -0.9869,
+    "rmse_difference_ci95": [
+     -3.6547,
+     0.7877
+    ],
+    "share_candidate_better": 0.801,
+    "valid_resamples": 1924
+   }
+  },
+  "symh_s2_vs_baseline_s2": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.656,
+    "rmse_candidate": 2.4338,
+    "skill_baseline": 0.379,
+    "skill_candidate": 0.4786,
+    "mse_change_pct": -16.03,
+    "mse_change_pct_ci95": [
+     -17.56,
+     -14.44
+    ],
+    "rmse_difference": -0.2222,
+    "rmse_difference_ci95": [
+     -0.2466,
+     -0.1981
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5668,
+    "rmse_candidate": 2.3471,
+    "skill_baseline": 0.3708,
+    "skill_candidate": 0.4739,
+    "mse_change_pct": -16.39,
+    "mse_change_pct_ci95": [
+     -17.66,
+     -14.95
+    ],
+    "rmse_difference": -0.2197,
+    "rmse_difference_ci95": [
+     -0.2398,
+     -0.1977
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1906,
+    "rmse_candidate": 6.7573,
+    "skill_baseline": 0.4644,
+    "skill_candidate": 0.527,
+    "mse_change_pct": -11.69,
+    "mse_change_pct_ci95": [
+     -23.95,
+     -0.91
+    ],
+    "rmse_difference": -0.4332,
+    "rmse_difference_ci95": [
+     -0.9299,
+     -0.0291
+    ],
+    "share_candidate_better": 0.983,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6388,
+    "rmse_candidate": 10.7224,
+    "skill_baseline": 0.4679,
+    "skill_candidate": 0.5484,
+    "mse_change_pct": -15.13,
+    "mse_change_pct_ci95": [
+     -43.64,
+     16.91
+    ],
+    "rmse_difference": -0.9164,
+    "rmse_difference_ci95": [
+     -3.5187,
+     0.885
+    ],
+    "share_candidate_better": 0.786,
+    "valid_resamples": 1924
+   }
+  },
+  "symh_seed_mean_vs_baseline_seed_mean": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6535,
+    "rmse_candidate": 2.4289,
+    "skill_baseline": 0.3802,
+    "skill_candidate": 0.4807,
+    "mse_change_pct": -16.21,
+    "mse_change_pct_ci95": [
+     -17.68,
+     -14.68
+    ],
+    "rmse_difference": -0.2246,
+    "rmse_difference_ci95": [
+     -0.2483,
+     -0.2009
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5645,
+    "rmse_candidate": 2.3421,
+    "skill_baseline": 0.3719,
+    "skill_candidate": 0.4761,
+    "mse_change_pct": -16.59,
+    "mse_change_pct_ci95": [
+     -17.85,
+     -15.16
+    ],
+    "rmse_difference": -0.2224,
+    "rmse_difference_ci95": [
+     -0.2432,
+     -0.2001
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1824,
+    "rmse_candidate": 6.7522,
+    "skill_baseline": 0.4656,
+    "skill_candidate": 0.5277,
+    "mse_change_pct": -11.62,
+    "mse_change_pct_ci95": [
+     -23.72,
+     -1.52
+    ],
+    "rmse_difference": -0.4302,
+    "rmse_difference_ci95": [
+     -0.9085,
+     -0.0546
+    ],
+    "share_candidate_better": 0.987,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6674,
+    "rmse_candidate": 10.7243,
+    "skill_baseline": 0.4653,
+    "skill_candidate": 0.5482,
+    "mse_change_pct": -15.51,
+    "mse_change_pct_ci95": [
+     -45.24,
+     15.3
+    ],
+    "rmse_difference": -0.9431,
+    "rmse_difference_ci95": [
+     -3.6665,
+     0.8128
+    ],
+    "share_candidate_better": 0.796,
+    "valid_resamples": 1924
+   }
+  },
+  "symh_s0_vs_production": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.4326,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.4791,
+    "mse_change_pct": -16.14,
+    "mse_change_pct_ci95": [
+     -17.61,
+     -14.62
+    ],
+    "rmse_difference": -0.2239,
+    "rmse_difference_ci95": [
+     -0.2474,
+     -0.2002
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.3453,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.4747,
+    "mse_change_pct": -16.58,
+    "mse_change_pct_ci95": [
+     -17.83,
+     -15.15
+    ],
+    "rmse_difference": -0.2225,
+    "rmse_difference_ci95": [
+     -0.2439,
+     -0.2005
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 6.7754,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.5245,
+    "mse_change_pct": -10.77,
+    "mse_change_pct_ci95": [
+     -22.52,
+     -1.46
+    ],
+    "rmse_difference": -0.3974,
+    "rmse_difference_ci95": [
+     -0.8507,
+     -0.0518
+    ],
+    "share_candidate_better": 0.989,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 10.6276,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.5563,
+    "mse_change_pct": -17.3,
+    "mse_change_pct_ci95": [
+     -47.73,
+     10.31
+    ],
+    "rmse_difference": -1.0592,
+    "rmse_difference_ci95": [
+     -3.8614,
+     0.5249
+    ],
+    "share_candidate_better": 0.816,
+    "valid_resamples": 1924
+   }
+  }
+ },
+ "meets_retrain_policy_bar": {
+  "symh_s0_vs_baseline_s0": true,
+  "symh_s1_vs_baseline_s1": true,
+  "symh_s2_vs_baseline_s2": true,
+  "symh_seed_mean_vs_baseline_seed_mean": true,
+  "symh_s0_vs_production": true
+ },
+ "verdict": "XGBoost seed mean: overall validation MSE -16.21% (95% interval -17.68 to -14.68), storm -11.62% (-23.72 to -1.52). Live use needs a real-time SYM-H like source that production does not have: owner decision before any retrain.",
+ "run_time_seconds": {
+  "symh_download_and_features": 102,
+  "xgb_fits": 457,
+  "total": 560
+ }
+}

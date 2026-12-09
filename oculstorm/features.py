@@ -137,6 +137,7 @@ def build_features(
     ring_current: bool = False, n_lags: int = N_LAGS, gap_age: bool = False,
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
+    symh: pd.DataFrame | None = None, hp30: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -178,6 +179,13 @@ def build_features(
     over t-1 .. t, _max3 and _min3 over t-2 .. t and _mean2 over t-1 .. t (trailing windows,
     min_periods=1, never centred). "add" keeps every other column, "replace" also drops the
     {name}_lag0 of those three drivers. None, the default, adds nothing (needs the solar wind).
+    symh (issue 120) is a frame indexed by hour with the columns symh_end and symh_slope30 of
+    oculstorm.symh.end_of_hour_features, built from the minutes of hour t only; both are added
+    at lag 0, and hours the frame does not cover get NaN. None, the default, adds nothing.
+    hp30 (issue 136) is a frame indexed by hour with the columns hp30_last, hp30_max3 and
+    hp30_mean6 of oculstorm.hp30.hourly_features, built from GFZ Hp30 half hours that start at or
+    before t:00 only; all three are added as they are, and hours the frame does not cover get
+    NaN. None, the default, adds nothing.
     """
     if bz_spread is not None and bz_spread not in BZ_SPREAD_VARIANTS:
         raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
@@ -212,6 +220,12 @@ def build_features(
         # The window of row t is the clean hours t-23 .. t-1 and the erroneous hour t.
         cols["dst_min24"] = np.fmin(dst + error, dst.shift(1).rolling(23, min_periods=1).min())
         cols["dst_mean24"] = cols["dst_mean24"] + error / dst.rolling(24, min_periods=1).count()
+    if symh is not None:
+        for name in ("symh_end", "symh_slope30"):
+            cols[name] = symh[name].reindex(df.index).astype("float64")
+    if hp30 is not None:
+        for name in ("hp30_last", "hp30_max3", "hp30_mean6"):
+            cols[name] = hp30[name].reindex(df.index).astype("float64")
     if newest_flag is not None:
         cols["dst_newest_unsettled"] = pd.Series(float(newest_flag), index=df.index)
 

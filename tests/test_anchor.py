@@ -1,11 +1,12 @@
 """The revision aware correction of the newest Dst hour (issue 59): causality, zero on clean inputs, estimates."""
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from oculstorm.anchor import MIN_HOURS, WINDOW, blend, blend_weight, revision_correction
+from oculstorm.anchor import MIN_HOURS, WINDOW, blend, blend_weight, log_revisions, replay, revision_correction
 from oculstorm.augment import newest_hour_error
 
 SPEC = importlib.util.spec_from_file_location("compare_models_anchor", Path(__file__).resolve().parent.parent / "scripts" / "compare_models.py")
@@ -70,3 +71,81 @@ def test_ut_mean_profile_edges():
     assert profile[5] == profile[6] == -8.0
     assert all(profile[h] == 0.0 for h in [17, 18, 23, 0, 1])
     assert -8.0 < profile[3] < 0.0 and -8.0 < profile[12] < 0.0
+
+
+def live_log(n: int = 400, seed: int = 7) -> pd.DataFrame:
+    """A live log like forecasts.csv: persistence of row T is the unsettled quick-look of hour T - 1."""
+    rng = np.random.default_rng(seed)
+    hours = pd.date_range("2026-11-14 12:00", periods=n, freq="h")
+    observed = pd.Series(np.cumsum(rng.normal(size=n)), index=hours)
+    error = newest_hour_error(hours, seed)
+    persistence = (observed + error).shift(1)
+    log = pd.DataFrame({"gru": persistence + rng.normal(size=n), "xgb": persistence + rng.normal(size=n),
+                        "persistence": persistence, "observed": observed}, index=hours).iloc[1:]
+    log.index.name = "target"
+    return log.drop(log.index[[50, 51, 200]])  # hours the live run missed
+
+
+def test_log_revisions_are_quick_look_minus_observed_of_the_newest_hour():
+    log = live_log()
+    r = log_revisions(log)
+    t = log.index[100]
+    assert r[t - pd.Timedelta(hours=1)] == log.loc[t, "persistence"] - log.loc[t - pd.Timedelta(hours=1), "observed"]
+    assert r.index.freq == "h" or (r.index.to_series().diff().dropna() == pd.Timedelta(hours=1)).all()
+
+
+def test_replay_of_row_t_uses_rows_before_t_only():
+    log = live_log()
+    b = {"gru": 1.2, "xgb": 0.9}
+    base = replay(log, b)
+    for i in [0, 30, 120, 250, len(log) - 1]:
+        changed = log.copy()
+        changed.iloc[i:, :] = changed.iloc[i:, :] + 40.0  # row i and every later row, forecasts, persistence and observed
+        got = replay(changed, b)
+        pd.testing.assert_series_equal(got["e_hat"].iloc[: i + 1], base["e_hat"].iloc[: i + 1])
+    t = log.index[300]
+    assert base.loc[t, "gru"] == log.loc[t, "gru"] - 1.2 * base.loc[t, "e_hat"]
+    assert base.loc[t, "xgb"] == log.loc[t, "xgb"] - 0.9 * base.loc[t, "e_hat"]
+
+
+def test_replay_corrects_toward_the_settled_value_and_is_zero_without_revisions():
+    log = live_log(2000)
+    out = replay(log, {"persistence": 1.0})
+    settled = log["observed"].shift(1, freq="h").reindex(log.index)
+    ok = settled.notna() & (log.index >= log.index[WINDOW])
+    raw = np.sqrt(np.mean((log["persistence"] - settled)[ok] ** 2))
+    corrected = np.sqrt(np.mean((out["persistence"] - settled)[ok] ** 2))
+    assert corrected < 0.7 * raw
+    clean = log.copy()
+    clean["persistence"] = clean["observed"].shift(1, freq="h").reindex(clean.index)
+    assert (replay(clean.dropna(), {"gru": 1.0})["e_hat"] == 0).all()
+
+
+def test_settled_values_replace_observed_in_the_revisions():
+    log = live_log()
+    settled = log["observed"] + 2.0
+    r = log_revisions(log, settled)
+    assert np.allclose((log_revisions(log) - r).dropna(), 2.0)
+
+
+def test_observed_at_first_use_keeps_the_value_seen_two_rows_later(tmp_path):
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    rows = ["2026-11-14T12:00,x,1,1,1,{a}", "2026-11-14T13:00,x,1,1,1,{b}", "2026-11-14T14:00,x,1,1,1,{c}",
+            "2026-11-14T15:00,x,1,1,1,"]
+    snapshots = [rows[:2], rows[:3], rows[:4], rows[:4]]
+    values = [dict(a=1, b=""), dict(a=2, b=5, c=""), dict(a=3, b=6, c=9), dict(a=4, b=7, c=10)]
+    for snap, val in zip(snapshots, values):
+        text = "target,issued,gru,xgb,persistence,observed\n" + "\n".join(r.format(**{"a": "", "b": "", "c": "", **val}) for r in snap)
+        (tmp_path / "forecasts.csv").write_text(text + "\n")
+        git("add", "forecasts.csv")
+        git("commit", "-q", "-m", "log")
+    head = subprocess.run(["git", "-C", str(tmp_path), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    known = compare_models.observed_at_first_use(head, repo=tmp_path)
+    # 12:00 is fixed by the commit that adds 14:00 (value 2), 13:00 by the one that adds 15:00 (value 6);
+    # the last commit adds no target, so its revisions are never used.
+    assert known.to_dict() == {pd.Timestamp("2026-11-14 12:00"): 2.0, pd.Timestamp("2026-11-14 13:00"): 6.0}

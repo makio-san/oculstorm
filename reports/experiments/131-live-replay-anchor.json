@@ -1,0 +1,87 @@
+{
+  "issue": 131,
+  "experiment": "live log replay of the issue 59 newest hour correction, variant A: F_corr(T) = F(T) - b * e_hat(T - 1)",
+  "horizon_hours": 1,
+  "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained; the live log holds their real-time forecasts",
+  "passthrough": {
+    "method": "validation 2017 to 2020 only (table cut before the test years): the newest Dst hour of every row moved by +5 and -5 nT as newest_hour_features does (and the last hour of the GRU window), b = (F(+5) - F(-5)) / 10; the replay uses the median b over all validation hours, one number per family, fixed before the log is read",
+    "gate": "quiet median of b in [0.8, 1.2] for both families",
+    "regimes": "by the clean target Dst(t+1), as in oculstorm.metrics.REGIMES",
+    "n_hours": 35063,
+    "families": {
+      "gru": {
+        "b": 1.1993,
+        "by_regime": {
+          "all": {
+            "n_hours": 35063,
+            "mean": 1.1814,
+            "p10": 1.0808,
+            "median": 1.1993,
+            "p90": 1.2483
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "mean": 1.1832,
+            "p10": 1.0865,
+            "median": 1.2,
+            "p90": 1.2485
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "mean": 1.0071,
+            "p10": 0.949,
+            "median": 1.0038,
+            "p90": 1.0742
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "mean": 0.9543,
+            "p10": 0.9004,
+            "median": 0.9595,
+            "p90": 0.9995
+          }
+        },
+        "quiet_median": 1.199983787536621,
+        "quiet_median_in_gate": true
+      },
+      "xgboost": {
+        "b": 1.2134,
+        "by_regime": {
+          "all": {
+            "n_hours": 35063,
+            "mean": 1.1964,
+            "p10": 1.0678,
+            "median": 1.2134,
+            "p90": 1.2949
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "mean": 1.1986,
+            "p10": 1.074,
+            "median": 1.2143,
+            "p90": 1.2954
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "mean": 0.9826,
+            "p10": 0.8095,
+            "median": 0.9726,
+            "p90": 1.1758
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "mean": 0.9072,
+            "p10": 0.737,
+            "median": 0.9003,
+            "p90": 1.137
+          }
+        },
+        "quiet_median": 1.2143023014068604,
+        "quiet_median_in_gate": false
+      }
+    },
+    "gate_passed": false
+  },
+  "result": "stopped at the pass-through gate (quiet median of b outside [0.8, 1.2] for xgboost); the live log was not replayed",
+  "seconds": 8
+}

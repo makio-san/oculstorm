@@ -7,7 +7,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
        [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
-       [--train-inputs {omni,ace_rt,omni+ace_rt}]
+       [--train-inputs {omni,ace_rt,omni+ace_rt}] [--symh-trend] [--hp30]
        [--validation-only] [--backtest-shift S] [--fixed-trees N]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
@@ -45,6 +45,13 @@ regime and scores the 0.5 quantile as the point forecast;
 solar wind delayed 1 hour in place of OMNI (oculstorm.realtime_inputs, Dst and F10.7 from OMNI)
 and adds _acert; omni+ace_rt keeps the OMNI train years and adds the ACE copy, tag _omniacert.
 Early stopping, validation and test keep OMNI inputs. The default omni changes nothing.
+--symh-trend (issue 120, off by default, needs --validation-only) adds symh_end and symh_slope30,
+the end of hour SYM-H level relative to the hourly mean and the slope of the last 30 minutes of
+hour t, from the 5 minute OMNI files of 1995 to 2020 (oculstorm.symh, downloaded into data/symh
+and deleted afterwards), and the tag _symh.
+--hp30 (issue 136, off by default, needs --validation-only) adds hp30_last, hp30_max3 and hp30_mean6
+from the GFZ Hp30 half hours that start at or before t:00 (oculstorm.hp30, streamed from GFZ up to
+2020 only, cached in data/hp30 and deleted afterwards), and the tag _hp30.
 --validation-only fits, prints the validation scores and writes nothing; the test years are
 not predicted;
 --backtest-shift S and --fixed-trees N are the refit backtest of issue 44 and imply --validation-only:
@@ -313,6 +320,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"fit one multi-quantile change model at {QUANTILES} and print the 80%% interval coverage and width (needs --validation-only)")
     parser.add_argument("--train-inputs", choices=list(TRAIN_INPUTS), default="omni",
                         help="solar wind of the train years: omni (default), ace_rt (real-time ACE 2001 to 2016, issue 50) or omni+ace_rt")
+    parser.add_argument("--symh-trend", action="store_true",
+                        help="add the end of hour SYM-H level and 30 minute slope of hour t (issue 120, needs --validation-only); off by default")
+    parser.add_argument("--hp30", action="store_true",
+                        help="add the GFZ Hp30 ground activity index of the half hours up to t:30 (issue 136, needs --validation-only); off by default")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
     parser.add_argument("--backtest-shift", type=int, default=0, metavar="S",
                         help="fit on the train years up to S years before validation and early stop on those S years (0 = off); implies --validation-only")
@@ -347,6 +358,14 @@ def main() -> None:
     if args.backtest_shift:
         backtest_start(args.backtest_shift)  # raises on a shift that leaves no fit years
     args.validation_only = args.validation_only or bool(backtest)
+    if args.symh_trend and not args.validation_only:
+        parser.error("--symh-trend needs --validation-only; SYM-H is only fetched for the train and validation years")
+    if args.symh_trend and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--symh-trend cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
+    if args.hp30 and not args.validation_only:
+        parser.error("--hp30 needs --validation-only; Hp30 is only read for the train and validation years")
+    if args.hp30 and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.train_inputs != "omni"):
+        parser.error("--hp30 cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --train-inputs")
     if args.quantiles and (not args.validation_only or args.objective != "squarederror"):
         parser.error("--quantiles needs --validation-only and cannot be combined with --objective")
     skip, flagged = args.dst_skip, args.dst_newest_flag
@@ -371,10 +390,26 @@ def main() -> None:
     timing = args.timing_robust
     variant += {None: "", "add": "_tr", "replace": "_trr"}[timing]
     variant += TRAIN_INPUTS[args.train_inputs]
+    variant += "_symh" if args.symh_trend else ""
+    variant += "_hp30" if args.hp30 else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
                     boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature)
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
+    if args.symh_trend:
+        from oculstorm import symh
+
+        try:
+            features["symh"] = symh.hourly_features()
+        finally:
+            symh.clean()
+    if args.hp30:
+        from oculstorm import hp30
+
+        try:
+            features["hp30"] = hp30.load()
+        finally:
+            hp30.clean()
     X, y = build_features(df, **features)
     X = X[block_columns(X.columns, args.driver_block)]
     (_, X_va, X_te), (_, y_va, y_te) = split(X), split(y)
