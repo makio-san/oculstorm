@@ -1,0 +1,365 @@
+{
+  "issue": 119,
+  "experiment": "rebuild the unsettled newest Dst hour from a ground change: Dst_in(t) = Dst(t-1) + s * (G(t) - G(t-1))",
+  "horizon_hours": 1,
+  "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+  "data": "validation 2017-01-01 00:00:00 .. 2020-12-31 23:00:00, table cut before 2021-01-01, test years not used; ground data from the USGS geomagnetism web service (adjusted 1 minute values, not the first issued real-time minutes), downloaded for 2017 to 2020 only and deleted after the run",
+  "ground": {
+    "stations as specified": "G = mean over HON, SJG, GUA (those with hour t and t-1) of the change of the hourly mean H divided by cos(dipole latitude, dipole pole 80.5 N 72.7 W); s fitted through the origin on the settled Dst change of one half of validation, applied to the other half (both ways)",
+    "stations cleaned": "as specified, but per station first a change above 50 nT (after the cosine) is dropped as a spike or baseline jump, then the median change at the same UT hour of the previous 27 days is subtracted (causal Sq estimate); designed on these validation hours after the as specified version failed the input gate (spikes up to thousands of nT at SJG and GUA, daily Sq change), so its numbers are exploratory, not a pre-registered result",
+    "ux3": "G = hourly mean of the USGS 3 station near real-time Dst (observatory USGS, element UX3), s = 1 or fitted in sample (reference only, it covers too few validation hours to score the models); cleaned drops changes above 50 nT",
+    "no ground change (Dst(t-1))": "Dst_in(t) = Dst(t-1), the settled previous hour alone, for reference",
+    "hour convention": "G(t) is the mean of the minutes t:00 to t:59, the OMNI hour labelled t; an hour needs 45 valid minutes",
+    "alignment check": "correlation of G(t) - G(t-1) with the settled Dst(t + lag) - Dst(t + lag - 1)"
+  },
+  "alignment": {
+    "stations as specified": {
+      "lag -1": 0.0356,
+      "lag 0": 0.0927,
+      "lag 1": 0.0281
+    },
+    "stations cleaned": {
+      "lag -1": 0.2325,
+      "lag 0": 0.6701,
+      "lag 1": 0.2172
+    },
+    "ux3": {
+      "lag -1": 0.0433,
+      "lag 0": 0.1258,
+      "lag 1": 0.044
+    },
+    "ux3 cleaned": {
+      "lag -1": 0.18,
+      "lag 0": 0.594,
+      "lag 1": 0.2065
+    }
+  },
+  "per_station": {
+    "HON": {
+      "dipole_latitude": 21.78,
+      "hours": 33006,
+      "corr lag 0 as specified": 0.5818,
+      "corr lag 0 cleaned": 0.6139,
+      "hours dropped as spikes": 8
+    },
+    "SJG": {
+      "dipole_latitude": 27.54,
+      "hours": 26189,
+      "corr lag 0 as specified": 0.0569,
+      "corr lag 0 cleaned": 0.4473,
+      "hours dropped as spikes": 16
+    },
+    "GUA": {
+      "dipole_latitude": 6.0,
+      "hours": 21604,
+      "corr lag 0 as specified": 0.0503,
+      "corr lag 0 cleaned": 0.5505,
+      "hours dropped as spikes": 93
+    }
+  },
+  "scales": {
+    "stations as specified": {
+      "fit 2017-2018, score 2019-2020": 0.0355,
+      "fit 2019-2020, score 2017-2018": 0.0046
+    },
+    "stations cleaned": {
+      "fit 2017-2018, score 2019-2020": 0.5767,
+      "fit 2019-2020, score 2017-2018": 0.5796
+    },
+    "ux3, in sample": 0.0198,
+    "ux3 cleaned, in sample": 0.4733
+  },
+  "input_error_vs_settled_dst": {
+    "stations as specified": {
+      "all": {
+        "n_hours": 34931,
+        "rmse": 3.507,
+        "bias": -0.001,
+        "sd": 3.507,
+        "lag1_autocorrelation": 0.294,
+        "abs_error_p95": 6.754
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 34569,
+        "rmse": 3.381,
+        "bias": -0.024,
+        "sd": 3.381
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 362,
+        "rmse": 9.768,
+        "bias": 2.19,
+        "sd": 9.532
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 35,
+        "rmse": 15.867,
+        "bias": 2.568,
+        "sd": 15.886
+      }
+    },
+    "stations cleaned": {
+      "all": {
+        "n_hours": 34890,
+        "rmse": 2.491,
+        "bias": -0.053,
+        "sd": 2.49,
+        "lag1_autocorrelation": 0.252,
+        "abs_error_p95": 4.792
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 34533,
+        "rmse": 2.384,
+        "bias": -0.067,
+        "sd": 2.383
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 357,
+        "rmse": 7.523,
+        "bias": 1.293,
+        "sd": 7.422
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 32,
+        "rmse": 11.647,
+        "bias": 1.175,
+        "sd": 11.773
+      }
+    },
+    "ux3, scale 1": {
+      "all": {
+        "n_hours": 8306,
+        "rmse": 17.895,
+        "bias": -0.004,
+        "sd": 17.896,
+        "lag1_autocorrelation": 0.418,
+        "abs_error_p95": 4.432
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 8281,
+        "rmse": 17.919,
+        "bias": -0.004,
+        "sd": 17.92
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 25,
+        "rmse": 5.869,
+        "bias": 0.002,
+        "sd": 5.99
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 0
+      }
+    },
+    "ux3, in sample scale": {
+      "all": {
+        "n_hours": 8306,
+        "rmse": 2.819,
+        "bias": -0.008,
+        "sd": 2.819,
+        "lag1_autocorrelation": 0.34,
+        "abs_error_p95": 5.881
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 8281,
+        "rmse": 2.801,
+        "bias": -0.014,
+        "sd": 2.801
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 25,
+        "rmse": 6.39,
+        "bias": 1.882,
+        "sd": 6.232
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 0
+      }
+    },
+    "ux3 cleaned, scale 1": {
+      "all": {
+        "n_hours": 8292,
+        "rmse": 2.957,
+        "bias": -0.018,
+        "sd": 2.957,
+        "lag1_autocorrelation": 0.209,
+        "abs_error_p95": 4.392
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 8267,
+        "rmse": 2.944,
+        "bias": -0.018,
+        "sd": 2.944
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 25,
+        "rmse": 5.869,
+        "bias": 0.002,
+        "sd": 5.99
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 0
+      }
+    },
+    "ux3 cleaned, in sample scale": {
+      "all": {
+        "n_hours": 8292,
+        "rmse": 2.285,
+        "bias": -0.012,
+        "sd": 2.285,
+        "lag1_autocorrelation": 0.299,
+        "abs_error_p95": 4.262
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 8267,
+        "rmse": 2.273,
+        "bias": -0.015,
+        "sd": 2.273
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 25,
+        "rmse": 4.84,
+        "bias": 1.012,
+        "sd": 4.831
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 0
+      }
+    },
+    "no ground change (Dst(t-1))": {
+      "all": {
+        "n_hours": 35063,
+        "rmse": 3.37,
+        "bias": -0.0,
+        "sd": 3.37,
+        "lag1_autocorrelation": 0.315,
+        "abs_error_p95": 7.0
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 34701,
+        "rmse": 3.236,
+        "bias": -0.023,
+        "sd": 3.236
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 362,
+        "rmse": 9.825,
+        "bias": 2.204,
+        "sd": 9.588
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 35,
+        "rmse": 15.955,
+        "bias": 2.571,
+        "sd": 15.977
+      }
+    },
+    "stations cleaned, by fold": {
+      "2017-2018": {
+        "all": {
+          "n_hours": 17448,
+          "rmse": 2.838,
+          "bias": -0.071,
+          "sd": 2.837,
+          "lag1_autocorrelation": 0.233,
+          "abs_error_p95": 5.446
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 17141,
+          "rmse": 2.662,
+          "bias": -0.096,
+          "sd": 2.661
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 307,
+          "rmse": 7.863,
+          "bias": 1.338,
+          "sd": 7.761
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 32,
+          "rmse": 11.647,
+          "bias": 1.175,
+          "sd": 11.773
+        }
+      },
+      "2019-2020": {
+        "all": {
+          "n_hours": 17442,
+          "rmse": 2.087,
+          "bias": -0.035,
+          "sd": 2.086,
+          "lag1_autocorrelation": 0.286,
+          "abs_error_p95": 4.049
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 17392,
+          "rmse": 2.073,
+          "bias": -0.038,
+          "sd": 2.072
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 50,
+          "rmse": 4.951,
+          "bias": 1.02,
+          "sd": 4.894
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 0
+        }
+      }
+    },
+    "stations cleaned, on the ux3 hours": {
+      "all": {
+        "n_hours": 8277,
+        "rmse": 1.932,
+        "bias": -0.046,
+        "sd": 1.932,
+        "lag1_autocorrelation": 0.323,
+        "abs_error_p95": 3.862
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 8252,
+        "rmse": 1.923,
+        "bias": -0.047,
+        "sd": 1.923
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 25,
+        "rmse": 3.836,
+        "bias": 0.152,
+        "sd": 3.912
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 0
+      }
+    },
+    "coverage": {
+      "hours": 35064,
+      "stations as specified": 34931,
+      "stations cleaned": 34890,
+      "ux3, scale 1": 8306,
+      "ux3, in sample scale": 8306,
+      "ux3 cleaned, scale 1": 8292,
+      "ux3 cleaned, in sample scale": 8292,
+      "no ground change (Dst(t-1))": 35063,
+      "ux3 first": "2019-01-01 01:00:00",
+      "ux3 last": "2020-10-18 21:00:00"
+    }
+  },
+  "input_error_note": "error of the rebuilt Dst_in(t) against the settled OMNI Dst(t), regimes by Dst(t); the issue 59 corrected input has RMSE 3.214 nT on the issue 30 copy (reports/experiments/59-anchor-correction.json)",
+  "input_gate": {
+    "rule": "issue 119, fixed before the run: stop and close as no-gain if the station variant RMSE is not clearly below the 3.214 nT of issue 59; 'clearly' is not quantified there, so only the necessary condition (RMSE below 3.214 nT) is checked here",
+    "variant": "stations as specified",
+    "pre_registered": true,
+    "station_rmse": 3.507,
+    "passed": false
+  },
+  "run": {
+    "ground_cache": "scratch, deleted after the run",
+    "cache_files_at_start": 0,
+    "download_and_input_seconds": 4412
+  },
+  "result": "no-gain: the pre-registered input gate failed, models not scored",
+  "seconds": 4412
+}
