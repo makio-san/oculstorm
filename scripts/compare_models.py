@@ -8,6 +8,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --live-replay-anchor [--out PATH]
        python scripts/compare_models.py --symh-trend [--out PATH]
        python scripts/compare_models.py --monitor-position [--out PATH]
+       python scripts/compare_models.py --hp30-driver [--no-realtime-copy] [--out PATH]
        python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
@@ -47,6 +48,13 @@ With --monitor-position (experiment, validation only, issue 135) it does the sam
 and off Sun-Earth line distance of the L1 monitor (oculstorm.monitor_position, from the same 5 minute
 files), scores every regime by distance bucket and on ACE IMF hours only, and scores the same fitted
 models on the issue 31 real-time ACE validation copy with ACE's own archived position.
+With --hp30-driver (experiment, validation only, issue 136) it streams the GFZ Hp30 series up to
+2020 (oculstorm.hp30, cached in data/hp30 and deleted afterwards) and fits the production XGBoost
+configuration with and without the Hp30 features of the half hours up to t:30 (variant A), and
+with --sw-noise-aug 1 --sw-noise-copies 2 with and without them (variant B), seeds 0, 1 and 2,
+validation predictions only. Each is scored on clean validation and, unless --no-realtime-copy,
+on the issue 31 copy with archived real-time ACE solar wind delayed 1 hour (downloaded into
+data/ace_rt and deleted), against the production configuration with the paired block bootstrap.
 With --ground-anchor (experiment, validation only, issue 119) the newest Dst hour of the same
 copies is instead rebuilt as the settled previous hour plus the hourly change of the USGS ground
 magnetometers (oculstorm.ground_dst), downloaded for the validation years into --ground-cache (by
@@ -1075,6 +1083,7 @@ def symh_experiment(out_path: Path, seeds=SYMH_SEEDS) -> None:
     print(json.dumps({k: v["all"] for k, v in comparisons.items()}, indent=1))
     print(f"wrote {out_path}")
 
+
 POSITION_SEEDS = (0, 1, 2)
 
 
@@ -1271,6 +1280,243 @@ def position_experiment(out_path: Path, seeds=POSITION_SEEDS) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(out, indent=1) + "\n")
     print(json.dumps({k: (v.get("all hours", v))["all"] for k, v in comparisons.items()}, indent=1))
+    print(f"wrote {out_path}")
+
+
+HP30_SEEDS = (0, 1, 2)
+HP30_NOISE = dict(level=1.0, copies=2, seed=0)  # --sw-noise-aug 1 --sw-noise-copies 2 of variant B
+
+
+def policy_passes(c: dict) -> bool:
+    """Retrain policy bar: overall MSE 2% lower, or storm 3% lower with overall at most 1% higher, interval excluding zero."""
+    overall, storm = c["all"], c["storm (Dst <= -50)"]
+    if overall["mse_change_pct"] <= -2 and overall["mse_change_pct_ci95"][1] < 0:
+        return True
+    return storm["mse_change_pct"] <= -3 and storm["mse_change_pct_ci95"][1] < 0 and overall["mse_change_pct"] <= 1
+
+
+def hp30_alignment(frame: pd.DataFrame, dst: pd.Series, lags=(-2, -1, 0, 1, 2)) -> dict:
+    """Correlation of hp30_last at t with the hourly Dst change dst(t+lag) - dst(t+lag-1)."""
+    last = frame["hp30_last"].reindex(dst.index)
+    change = dst.diff()
+    return {f"{lag:+d}" if lag else "0": round(float(last.corr(-change.shift(-lag))), 4) for lag in lags}
+
+
+def hp30_experiment(out_path: Path, seeds=HP30_SEEDS, realtime: bool = True) -> None:
+    """Issue 136 on validation: XGBoost with and without the GFZ Hp30 features, variants A and B."""
+    import importlib.util
+    import shutil
+
+    import xgboost as xgb
+
+    from oculstorm import hp30
+    from oculstorm import realtime_inputs as rt
+    from oculstorm.augment import train_copies
+    from oculstorm.data import TEST_START, VAL_START, load_hourly, split
+    from oculstorm.features import build_features
+    from oculstorm.metrics import paired_comparison, persistence
+
+    spec = importlib.util.spec_from_file_location("train_xgb", ROOT / "scripts" / "train_xgb.py")
+    train_xgb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(train_xgb)
+
+    started = time.time()
+    df = load_hourly()
+    df = df[df.index < TEST_START]  # nothing of the test years reaches a feature, a fit or a score
+    try:
+        frame = hp30.load()
+    finally:
+        hp30.clean()
+    assert frame.index.max() < pd.Timestamp(TEST_START)
+    download_seconds = round(time.time() - started)
+    coverage = hp30.coverage_by_year(frame, df.index)
+    alignment = hp30_alignment(frame, df["dst"])
+    print("Hp30 coverage per year:", coverage)
+    print("corr(hp30_last(t), -dDst(t+lag)):", alignment)
+
+    noise = train_copies(df, HP30_NOISE["level"], HP30_NOISE["copies"], HP30_NOISE["seed"])
+    designs = {  # name -> (features of build_features, noisy copies)
+        "baseline": ({}, False), "hp30": ({"hp30": frame}, False),
+        "swn": ({}, True), "swn_hp30": ({"hp30": frame}, True),
+    }
+    tables = {}
+    for kind, (features, noisy) in designs.items():
+        X, y = build_features(df, **features)
+        extra = [build_features(copy, **features) for copy in noise] if noisy else []
+        tables[kind] = (X, y, extra)
+    X_va, y_va = split(tables["baseline"][0])[1], split(tables["baseline"][1])[1]
+    for kind, (X, _, _) in tables.items():
+        assert split(X)[1].index.equals(X_va.index), kind
+    truth, reference = y_va.to_numpy(), persistence(X_va)
+
+    preds, models, runs = {}, {}, {}
+    fit_started = time.time()
+    for kind, (X, y, extra) in tables.items():
+        for s in seeds:
+            t0 = time.time()
+            model, val_pred, _ = train_xgb.fit(X, y, params=train_xgb.PARAMS | {"random_state": s}, test=False, extra=extra)
+            name = f"{kind}_s{s}"
+            preds[name], models[name] = val_pred, model
+            runs[name] = {"trees": train_xgb.n_trees(model), "seconds": round(time.time() - t0)}
+            if "hp30" in kind:
+                gain = pd.Series(model.get_booster().get_score(importance_type="total_gain"))
+                share = (gain / gain.sum()).sort_values(ascending=False)
+                runs[name]["gain_share_hp30"] = {c: round(float(share.get(c, 0.0)), 4) for c in hp30.FEATURES}
+                runs[name]["gain_rank_hp30"] = {c: int(share.index.get_loc(c)) + 1 if c in share.index else None for c in hp30.FEATURES}
+            print(name, runs[name], flush=True)
+    fit_seconds = round(time.time() - fit_started)
+
+    booster = xgb.XGBRegressor()
+    booster.load_model(ROOT / "models" / "xgb_dst_1h.ubj")
+    names = booster.get_booster().feature_names
+    production = X_va["dst_lag0"].to_numpy() + booster.predict(X_va[names])
+    same = float(np.max(np.abs(production - preds[f"baseline_s{seeds[0]}"])))
+
+    def seed_mean(kind: str, values: dict) -> np.ndarray:
+        return np.mean([values[f"{kind}_s{s}"] for s in seeds], axis=0)
+
+    def comparisons_for(y, ref, values: dict, prod: np.ndarray) -> dict:
+        def compare(baseline, candidate) -> dict:
+            return paired_comparison(y, ref, baseline, candidate)
+
+        out = {
+            "A_hp30_seed_mean_vs_baseline_seed_mean": compare(seed_mean("baseline", values), seed_mean("hp30", values)),
+            f"A_hp30_s{seeds[0]}_vs_production": compare(prod, values[f"hp30_s{seeds[0]}"]),
+            "B_swn_hp30_seed_mean_vs_swn_seed_mean": compare(seed_mean("swn", values), seed_mean("swn_hp30", values)),
+            "B_swn_hp30_seed_mean_vs_baseline_seed_mean": compare(seed_mean("baseline", values), seed_mean("swn_hp30", values)),
+            f"B_swn_hp30_s{seeds[0]}_vs_production": compare(prod, values[f"swn_hp30_s{seeds[0]}"]),
+            "swn_seed_mean_vs_baseline_seed_mean": compare(seed_mean("baseline", values), seed_mean("swn", values)),
+        }
+        for s in seeds:
+            out[f"A_hp30_s{s}_vs_baseline_s{s}"] = compare(values[f"baseline_s{s}"], values[f"hp30_s{s}"])
+            out[f"B_swn_hp30_s{s}_vs_swn_s{s}"] = compare(values[f"swn_s{s}"], values[f"swn_hp30_s{s}"])
+        return out
+
+    copies = {"clean_validation": {
+        "inputs": "OMNI solar wind and Dst, definitive Hp30",
+        "hours": int(len(truth)),
+        "comparisons": comparisons_for(truth, reference, preds, production),
+    }}
+
+    if realtime:
+        rt_started = time.time()
+        try:
+            rt.download(rt.CACHE)
+            ace = rt.load_ace(rt.CACHE)
+        finally:
+            shutil.rmtree(rt.CACHE, ignore_errors=True)
+        omni = rt.validation_table(df)
+        table = rt.with_solar_wind(omni, rt.delayed(ace, rt.DELAYS[0]))
+        X_rt, y_rt = build_features(table)
+        X_rt_hp30, _ = build_features(table, hp30=frame)
+        keep = rt.issue_mask(X_rt.index)
+        X_rt, y_rt, X_rt_hp30 = X_rt[keep], y_rt[keep], X_rt_hp30[keep]
+        assert X_rt.index.equals(X_rt_hp30.index) and X_rt.index.min() >= pd.Timestamp(VAL_START)
+        values = {}
+        for name, model in models.items():
+            X_use = X_rt_hp30 if "hp30" in name else X_rt
+            values[name] = X_use["dst_lag0"].to_numpy() + model.predict(X_use[model.get_booster().feature_names])
+        prod_rt = X_rt["dst_lag0"].to_numpy() + booster.predict(X_rt[names])
+        copies["realtime_ace_validation"] = {
+            "inputs": "issue 31 copy: archived real-time ACE solar wind delayed 1 hour in place of OMNI (gaps kept), "
+                      "OMNI Dst and F10.7, definitive Hp30",
+            "hours": int(len(y_rt)),
+            "first_hour": str(X_rt.index.min()),
+            "comparisons": comparisons_for(y_rt.to_numpy(), persistence(X_rt), values, prod_rt),
+        }
+        rt_seconds = round(time.time() - rt_started)
+    else:
+        rt_seconds = 0
+
+    bar = {copy: {name: policy_passes(c) for name, c in block["comparisons"].items()} for copy, block in copies.items()}
+    primary = {}
+    for copy, passed in bar.items():
+        a = passed["A_hp30_seed_mean_vs_baseline_seed_mean"] and passed[f"A_hp30_s{seeds[0]}_vs_production"]
+        b = (passed["B_swn_hp30_seed_mean_vs_swn_seed_mean"] and passed["B_swn_hp30_seed_mean_vs_baseline_seed_mean"]
+             and passed[f"B_swn_hp30_s{seeds[0]}_vs_production"])
+        primary[copy] = {"A": a, "B": b}
+    promising = any(v for block in primary.values() for v in block.values())
+    clean = copies["clean_validation"]["comparisons"]
+    worse = all(clean[n]["all"]["mse_change_pct_ci95"][0] > 0
+                for n in ("A_hp30_seed_mean_vs_baseline_seed_mean", "B_swn_hp30_seed_mean_vs_swn_seed_mean"))
+
+    def line(copy: str, name: str) -> str:
+        c = copies[copy]["comparisons"][name]
+        o, st = c["all"], c["storm (Dst <= -50)"]
+        return (f"{copy} {name}: overall MSE {o['mse_change_pct']:+.2f}% {o['mse_change_pct_ci95']}, "
+                f"storm {st['mse_change_pct']:+.2f}% {st['mse_change_pct_ci95']}")
+
+    headline = [line(copy, n) for copy in copies for n in ("A_hp30_seed_mean_vs_baseline_seed_mean", "B_swn_hp30_seed_mean_vs_swn_seed_mean")]
+    out = {
+        "issue": 136,
+        "title": "GFZ Hp30 ground activity index of the half hours up to t:30 as an XGBoost 1 hour input",
+        "result": "promising" if promising else "worse" if worse else "no-gain",
+        "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; the Hp30 file is parsed only up to "
+                 "2020-12-31 and the OMNI table is cut at 2021-01-01; no test hour is predicted or scored",
+        "horizon_hours": 1,
+        "reproduce": "OMP_NUM_THREADS=3 python scripts/compare_models.py --hp30-driver (needs data/kaggle/omni2_hourly.parquet)",
+        "configuration": {
+            "option": "build_features(hp30=frame), --hp30 in scripts/train_xgb.py (tag _hp30, needs --validation-only); default None, off",
+            "source": "GFZ Hp30_ap30_complete_series.txt (Hpo v3.0, https://doi.org/10.5880/Hpo.0003, CC BY 4.0), streamed and "
+                      "parsed line by line until the first 2021 row; only hourly features cached in data/hp30 and deleted",
+            "features": {
+                "hp30_last": "Hp30 of the half hour starting at t:00 (ends t:30)",
+                "hp30_max3": "maximum of the 6 half hours starting t-2:30 .. t:00",
+                "hp30_mean6": "mean of the 12 half hours starting t-5:30 .. t:00",
+            },
+            "causality": "row t uses only half hours that end at or before t:30, because the live forecast of row t runs at t+1:07 "
+                         "and the half hour t:30 .. t+1:00 is not reliably in the nowcast then; tests/test_hp30.py changes every "
+                         "half hour starting at t:30 or later and checks row t and earlier are unchanged",
+            "variants": {
+                "A": "production features plus the 3 Hp30 features, clean OMNI training",
+                "B": "the same plus --sw-noise-aug 1 --sw-noise-copies 2 (seed 0); compared against --sw-noise-aug 1 "
+                     "--sw-noise-copies 2 alone so the noise copies are not credited to Hp30; the noisy copies keep the "
+                     "unperturbed Hp30",
+            },
+            "xgboost_features": f"production {tables['baseline'][0].shape[1]} plus 3 ({tables['hp30'][0].shape[1]})",
+            "models": "production hyperparameters (PARAMS in scripts/train_xgb.py), storm weight 1, early stopping on clean "
+                      f"validation as in production, seeds {', '.join(map(str, seeds))}; production is models/xgb_dst_1h.ubj",
+            "gru": "not run; the issue and the assignment ask for XGBoost 1 hour",
+        },
+        "hp30_coverage_per_year": coverage,
+        "alignment_check": {"method": "correlation of hp30_last at t with -(dst(t+lag) - dst(t+lag-1)), 1995 .. 2020",
+                            "values": alignment},
+        "realtime_availability": {
+            "exists_in_real_time": True,
+            "source": "https://kp.gfz.de/app/files/Hp30_ap30_nowcast.txt, preliminary nowcast values that may change",
+            "observed_latency": "2026-12-08: at 16:43 UTC the file (modified 16:34) held the half hour starting 16:00 as its "
+                                "newest valid value, about 4 minutes after its end; the issue saw 10 to 20 minutes on 07:50 UTC",
+            "at_issue_time": "the live forecast of row t runs at t+1:07; the half hour starting t:00 has ended 37 minutes earlier "
+                             "and is available; the half hour starting t:30 ended 7 minutes earlier and is not reliably there, so "
+                             "it is not used",
+            "caveat": "validation uses definitive Hp30; the nowcast lacks the final quiet level correction and can differ, "
+                      "so validation flatters the live case; a live nowcast log against definitive values is needed before "
+                      "any owner decision",
+        },
+        "bootstrap": {
+            "method": "oculstorm.metrics.paired_comparison (block_bootstrap_rmse, paired)",
+            "block_hours": 168, "resamples": 2000, "seed": 0,
+            "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent",
+        },
+        "baseline_check": {"max_abs_difference_baseline_s0_vs_production_nT": round(same, 6),
+                           "trees_baseline_s0": runs[f"baseline_s{seeds[0]}"]["trees"]},
+        "runs": runs,
+        "copies": copies,
+        "meets_retrain_policy_bar": bar,
+        "primary_decision": {
+            "rule": "A passes when its seed mean against the baseline seed mean and its seed 0 against production both meet "
+                    "the bar; B passes when its seed mean meets the bar against the noise only seed mean and the baseline "
+                    "seed mean and its seed 0 against production; promising if A or B passes on either copy",
+            "passes": primary,
+        },
+        "headline": headline,
+        "run_time_seconds": {"hp30_download_and_features": download_seconds, "xgb_fits": fit_seconds,
+                             "realtime_copy": rt_seconds, "total": round(time.time() - started)},
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(out, indent=1) + "\n")
+    print("\n".join(headline))
+    print("primary:", primary)
     print(f"wrote {out_path}")
 
 
@@ -1580,6 +1826,8 @@ def main() -> None:
     parser.add_argument("--live-replay-anchor", action="store_true", help="validation pass-through of the newest Dst hour, then replay the issue 59 correction on the archived live log (issue 131)")
     parser.add_argument("--symh-trend", action="store_true", help="validation only: XGBoost with and without the end of hour SYM-H features, seeds 0 1 2 (issue 120)")
     parser.add_argument("--monitor-position", action="store_true", help="validation only: XGBoost with and without the L1 monitor position, seeds 0 1 2 (issue 135)")
+    parser.add_argument("--hp30-driver", action="store_true", help="validation only: XGBoost with and without the GFZ Hp30 features, variants A and B, seeds 0 1 2 (issue 136)")
+    parser.add_argument("--no-realtime-copy", action="store_true", help="with --hp30-driver: score clean validation only, skip the real-time ACE copy")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
     parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor in DIR (default: a scratch directory under data/raw/, deleted after the run)")
@@ -1605,6 +1853,9 @@ def main() -> None:
         return
     if args.monitor_position:
         position_experiment(args.out or REPORTS / "experiments" / "135-monitor-position.json")
+        return
+    if args.hp30_driver:
+        hp30_experiment(args.out or REPORTS / "experiments" / "136-hp30-ground-driver.json", realtime=not args.no_realtime_copy)
         return
     if args.ground_anchor:
         default = "127-ground-anchor-validation.json" if args.ground_variant == "cleaned" else "119-ground-anchor.json"
