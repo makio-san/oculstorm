@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from oculstorm import ground_dst
-from oculstorm.ground_dst import (clean_change, dipole_latitude, fit_scale, hourly_change, hourly_mean, inverse_variance_weight,
+from oculstorm.ground_dst import (clean_change, dipole_latitude, fit_scale, hourly_change, hourly_mean, inverse_variance_weight, kyoto_change,
                                   rebuild, remove_sq, station_change)
 
 
@@ -140,3 +140,74 @@ def test_parse_labels_offset_sample_times_with_their_minute():
     index = pd.date_range("2018-03-01", periods=60, freq="min")
     on_grid = series.reindex(index)
     assert on_grid.iloc[0] == 1.0 and np.isnan(on_grid.iloc[1]) and on_grid.iloc[59] == 3.0
+
+
+# Issue 140: Kyoto station set from INTERMAGNET GIN and the Kyoto normalisation.
+
+def test_hourly_mean_can_stop_at_an_earlier_minute():
+    m = minutes(2)
+    hourly = hourly_mean(m, last_minute=50)
+    assert hourly.iloc[0] == pytest.approx(m["2018-03-01 00:00":"2018-03-01 00:50"].mean())
+    late = m.copy()
+    late[late.index.minute > 50] += 1000.0
+    pd.testing.assert_series_equal(hourly_mean(late, last_minute=50), hourly)
+
+
+def test_kyoto_change_divides_the_mean_change_by_the_mean_cosine_of_the_stations_present():
+    hours = pd.date_range("2018-03-01", periods=3, freq="h")
+    changes = {"A": pd.Series([1.0, np.nan, 2.0], index=hours), "B": pd.Series([3.0, 4.0, np.nan], index=hours),
+               "C": pd.Series([np.nan, np.nan, np.nan], index=hours)}
+    out = kyoto_change(changes, {"A": 60.0, "B": 0.0, "C": 30.0})
+    np.testing.assert_allclose(out.to_numpy(), [(1.0 + 3.0) / 2 / ((0.5 + 1.0) / 2), 4.0 / 1.0, 2.0 / 0.5])
+    none = kyoto_change({"A": pd.Series([np.nan], index=hours[:1])}, {"A": 10.0})
+    assert np.isnan(none.iloc[0])
+
+
+def test_kyoto_rebuild_ignores_every_minute_after_its_end():
+    hours = pd.date_range("2018-03-01", periods=48, freq="h")
+    raw = {"KAK": minutes(48, 3), "HON": minutes(48, 4)}
+    latitudes = {"KAK": 28.0, "HON": 22.0}
+    settled = pd.Series(np.random.default_rng(5).normal(-10, 5, size=48), index=hours)
+
+    def rebuilt(series: dict) -> pd.Series:
+        last = {"KAK": 50, "HON": 59}
+        changes = {n: hourly_change(hourly_mean(s, last_minute=last[n])) for n, s in series.items()}
+        return rebuild(settled, kyoto_change(changes, latitudes), 1.0)
+
+    base = rebuilt(raw)
+    for t in (3, 30, 46):
+        end = hours[t] + pd.Timedelta(hours=1)
+        changed = {n: s.where(s.index < end, s + 700.0) for n, s in raw.items()}
+        assert rebuilt(changed).iloc[: t + 1].equals(base.iloc[: t + 1])
+        kak_late = dict(raw, KAK=raw["KAK"].copy())
+        kak_late["KAK"][hours[t] + pd.Timedelta(minutes=55)] += 900.0  # after t:50, unseen live
+        assert rebuilt(kak_late).iloc[: t + 1].equals(base.iloc[: t + 1])
+
+
+def test_parse_gin_builds_h_from_x_and_y_and_drops_missing_markers():
+    payload = {"datetime": ["2018-03-01T00:00:00.000Z", "2018-03-01T00:01:00.000Z", "2018-03-01T00:02:00.000Z"],
+               "X": [3.0, None, 99999.0], "Y": [4.0, 1.0, 1.0], "Z": [0.0, 0.0, 0.0]}
+    out = ground_dst._parse_gin(payload)
+    assert out.iloc[0] == pytest.approx(5.0) and out.iloc[1:].isna().all()
+    assert ground_dst._parse_gin({"datetime": payload["datetime"], "H": [7.0, 8.0, None]}).iloc[1] == 8.0
+
+
+def test_fetch_gin_month_reads_one_month_and_its_data_type(monkeypatch):
+    seen = []
+    times = [f"2018-02-01T00:0{i}:00.000Z" for i in range(3)]
+    payload = {"datetime": times, "@info": {"data_type": "definitive"}, "X": [3.0, 6.0, None], "Y": [4.0, 8.0, 1.0]}
+
+    def answer(request, timeout):
+        seen.append(request.full_url)
+        return io.BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(ground_dst.urllib.request, "urlopen", answer)
+    out, kind = ground_dst.fetch_gin_month("KAK", pd.Timestamp("2018-02-01"))
+    assert kind == "definitive" and len(out) == 28 * 24 * 60
+    assert out.iloc[0] == pytest.approx(5.0) and out.iloc[1] == pytest.approx(10.0) and out.iloc[2:].isna().all()
+    assert "observatoryIagaCode=KAK" in seen[0] and "dataStartDate=2018-02-01" in seen[0] and "dataDuration=28" in seen[0]
+
+
+def test_kyoto_stations_have_kyoto_dipole_latitudes():
+    lat = {name: dipole_latitude(*ground_dst.STATIONS_KYOTO[name]) for name in ground_dst.STATIONS_KYOTO}
+    assert 25 < lat["KAK"] < 31 and 18 < lat["HON"] < 25 and 25 < lat["SJG"] < 31 and -37 < lat["HER"] < -31
