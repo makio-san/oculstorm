@@ -180,6 +180,87 @@ def apply_calibration(rt_wind: pd.DataFrame, calibration: dict) -> pd.DataFrame:
     return derive(out)
 
 
+
+# Issue 144: a causal rolling log space map of the real-time plasma, refitted every day.
+LOG_MAPPED = ["proton_density", "proton_temp"]
+SPEED_SPLIT = 400.0  # km/s; one map below and one at or above, as OMNI does for the ACE density
+SPEED_BINS = ("slow", "fast")
+WINDOW_DAYS, LATENCY_DAYS, MIN_HOURS = 90, 28, 500
+
+
+def speed_bin(speed) -> np.ndarray:
+    """0 below SPEED_SPLIT, 1 at or above it, -1 where the real-time speed is missing."""
+    speed = np.asarray(speed, dtype=float)
+    return np.where(np.isfinite(speed), (speed >= SPEED_SPLIT).astype(int), -1)
+
+
+def rolling_log_map(rt_wind: pd.DataFrame, omni: pd.DataFrame, days, window_days: int = WINDOW_DAYS,
+                    latency_days: int = LATENCY_DAYS, min_hours: int = MIN_HOURS) -> pd.DataFrame:
+    """Per day d of `days`, the least squares fit log x_omni = a + b log x_rt for each of LOG_MAPPED
+    and speed bin, on the hours of [d - latency_days - window_days, d - latency_days).
+
+    Only hours where the real-time value, the OMNI value and the real-time speed are observed and
+    both values are above 0 enter. With fewer than `min_hours` such hours the map is the identity
+    (a = 0, b = 1, fitted False). The fit of day d reads nothing at or after d - latency_days, so
+    it only uses OMNI hours that were published at d. Columns: (variable, speed bin, a | b | hours | fitted).
+    """
+    if latency_days < 1 or window_days < 1:
+        raise ValueError("the map needs a positive window and a latency of at least one day")
+    days = pd.DatetimeIndex(days).floor("D")
+    if days.max() >= pd.Timestamp(TEST_START) or rt_wind.index.max() >= pd.Timestamp(TEST_START):
+        raise ValueError("nothing from the test years may be mapped or read")
+    target = omni.reindex(rt_wind.index)
+    first = min(rt_wind.index.min().floor("D"), days.min() - pd.Timedelta(days=latency_days + window_days))
+    axis = pd.date_range(first, days.max(), freq="D")
+    start = axis.searchsorted(days - pd.Timedelta(days=latency_days + window_days))
+    stop = axis.searchsorted(days - pd.Timedelta(days=latency_days))
+    which = speed_bin(rt_wind["flow_speed"])
+    hour_day = rt_wind.index.floor("D")
+    out = {}
+    for col in LOG_MAPPED:
+        x_all, y_all = rt_wind[col].to_numpy(dtype=float), target[col].to_numpy(dtype=float)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            usable = np.isfinite(x_all) & np.isfinite(y_all) & (x_all > 0) & (y_all > 0)
+            lx, ly = np.log(np.where(usable, x_all, 1.0)), np.log(np.where(usable, y_all, 1.0))
+        for k, label in enumerate(SPEED_BINS):
+            rows = usable & (which == k)
+            sums = pd.DataFrame({"n": rows.astype(float), "x": lx * rows, "y": ly * rows,
+                                 "xx": lx * lx * rows, "xy": lx * ly * rows}, index=rt_wind.index)
+            daily = sums.groupby(hour_day).sum().reindex(axis, fill_value=0.0).to_numpy()
+            cum = np.vstack([np.zeros((1, 5)), np.cumsum(daily, axis=0)])
+            n, sx, sy, sxx, sxy = (cum[stop] - cum[start]).T
+            denominator = n * sxx - sx * sx
+            fitted = (n >= min_hours) & (denominator > 1e-9 * np.maximum(n, 1) ** 2)
+            safe = np.where(fitted, denominator, 1.0)
+            b = np.where(fitted, (n * sxy - sx * sy) / safe, 1.0)
+            a = np.where(fitted, (sy - b * sx) / np.maximum(n, 1), 0.0)
+            out[(col, label, "a")], out[(col, label, "b")] = a, b
+            out[(col, label, "hours")], out[(col, label, "fitted")] = n.round().astype(int), fitted
+    return pd.DataFrame(out, index=days)
+
+
+def apply_rolling_log_map(rt_wind: pd.DataFrame, maps: pd.DataFrame) -> pd.DataFrame:
+    """`rt_wind` with the map of each hour's day and speed bin applied to LOG_MAPPED, pressure and
+    electric field recomputed. Hours without a speed or a value above 0 keep the real-time value;
+    NaN stays NaN; speed and the IMF are not changed. Every day of `rt_wind` needs a row of `maps`.
+    """
+    out = rt_wind[RAW_INPUTS].copy()
+    hour_day = out.index.floor("D")
+    if not hour_day.isin(maps.index).all():
+        raise ValueError("every day of the real-time table needs its map")
+    which = speed_bin(out["flow_speed"])
+    for col in LOG_MAPPED:
+        x = out[col].to_numpy(dtype=float)
+        mapped = x.copy()
+        for k, label in enumerate(SPEED_BINS):
+            a = maps[(col, label, "a")].reindex(hour_day).to_numpy()
+            b = maps[(col, label, "b")].reindex(hour_day).to_numpy()
+            rows = (which == k) & np.isfinite(x) & (x > 0)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                mapped = np.where(rows, np.exp(a + b * np.log(np.where(rows, x, 1.0))), mapped)
+        out[col] = mapped
+    return derive(out)
+
 def fit_all(omni_fit: pd.DataFrame, ace_fit: pd.DataFrame) -> dict:
     return {"cal_a_linear": fit_calibration(omni_fit, ace_fit, "linear"),
             "cal_b_binned": fit_calibration(omni_fit, ace_fit, "binned"),

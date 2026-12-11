@@ -7,7 +7,8 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
        [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
-       [--train-inputs {omni,ace_rt,omni+ace_rt}] [--symh-trend] [--hp30] [--relative-plasma {replace,add}]
+       [--train-inputs {omni,ace_rt,omni+ace_rt}] [--symh-trend] [--monitor-position] [--hp30]
+       [--relative-plasma {replace,add}]
        [--validation-only] [--backtest-shift S] [--fixed-trees N]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
@@ -49,6 +50,10 @@ Early stopping, validation and test keep OMNI inputs. The default omni changes n
 the end of hour SYM-H level relative to the hourly mean and the slope of the last 30 minutes of
 hour t, from the 5 minute OMNI files of 1995 to 2020 (oculstorm.symh, downloaded into data/symh
 and deleted afterwards), and the tag _symh.
+--monitor-position (issue 135, off by default, needs --validation-only) adds sc_x and sc_rperp,
+the upstream and off Sun-Earth line distance (GSE, Earth radii) of the L1 monitor behind the OMNI
+solar wind of hour t, from the same 5 minute files (oculstorm.monitor_position, downloaded into
+data/monitor_position and deleted afterwards), and the tag _pos.
 --hp30 (issue 136, off by default, needs --validation-only) adds hp30_last, hp30_max3 and hp30_mean6
 from the GFZ Hp30 half hours that start at or before t:00 (oculstorm.hp30, streamed from GFZ up to
 2020 only, cached in data/hp30 and deleted afterwards), and the tag _hp30.
@@ -327,6 +332,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="solar wind of the train years: omni (default), ace_rt (real-time ACE 2001 to 2016, issue 50) or omni+ace_rt")
     parser.add_argument("--symh-trend", action="store_true",
                         help="add the end of hour SYM-H level and 30 minute slope of hour t (issue 120, needs --validation-only); off by default")
+    parser.add_argument("--monitor-position", action="store_true",
+                        help="add the upstream and off Sun-Earth line distance of the L1 monitor of hour t (issue 135, needs --validation-only); off by default")
     parser.add_argument("--hp30", action="store_true",
                         help="add the GFZ Hp30 ground activity index of the half hours up to t:30 (issue 136, needs --validation-only); off by default")
     parser.add_argument("--relative-plasma", choices=RELATIVE_VARIANTS, default=None,
@@ -370,6 +377,10 @@ def main() -> None:
         parser.error("--symh-trend needs --validation-only; SYM-H is only fetched for the train and validation years")
     if args.symh_trend and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
         parser.error("--symh-trend cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
+    if args.monitor_position and not args.validation_only:
+        parser.error("--monitor-position needs --validation-only; the monitor positions are only fetched for the train and validation years")
+    if args.monitor_position and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.train_inputs != "omni"):
+        parser.error("--monitor-position cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --train-inputs")
     if args.hp30 and not args.validation_only:
         parser.error("--hp30 needs --validation-only; Hp30 is only read for the train and validation years")
     if args.hp30 and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.train_inputs != "omni"):
@@ -403,6 +414,7 @@ def main() -> None:
     variant += {None: "", "add": "_tr", "replace": "_trr"}[timing]
     variant += TRAIN_INPUTS[args.train_inputs]
     variant += "_symh" if args.symh_trend else ""
+    variant += "_pos" if args.monitor_position else ""
     variant += "_hp30" if args.hp30 else ""
     variant += {None: "", "replace": "_rpr", "add": "_rpa"}[args.relative_plasma]
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
@@ -417,6 +429,13 @@ def main() -> None:
             features["symh"] = symh.hourly_features()
         finally:
             symh.clean()
+    if args.monitor_position:
+        from oculstorm import monitor_position
+
+        try:
+            features["monitor_position"] = monitor_position.hourly_features()
+        finally:
+            monitor_position.clean()
     if args.hp30:
         from oculstorm import hp30
 
