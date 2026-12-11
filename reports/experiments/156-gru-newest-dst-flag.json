@@ -1,0 +1,2102 @@
+{
+  "issue": 156,
+  "experiment": "GRU trained with an extra flag channel for an unsettled newest Dst hour: half the training batches carry the issue 30 quick-look error on the Dst channel of the newest timestep with the flag set to 1 there, targets clean",
+  "horizon_hours": 1,
+  "data": "train 1995 to 2016, validation 2017 to 2020 (early stopping and scoring); the table is cut at 2021-01-01, the test years are never read",
+  "variants": {
+    "N": "scripts/train_gru.py --validation-only --dst-newest-flag 1: new GRU (production hyperparameters, 19 channels), early stopping on clean validation (flag 0), seeds 0 1 2",
+    "F": "scripts/train_gru.py --validation-only --dst-newest-flag 1 --fine-tune: start from models/gru_dst_1h_seed{0,1,2}.pt with zero input weights for the flag (epoch 0 equals production), 3 epochs at LR / 10 on the same mixed batches, last state kept"
+  },
+  "training_error": "oculstorm.augment.newest_hour_error seed 0 (mean -3 nT, sd 4 nT, coefficient 0.6) over the hourly grid of the train years, added to the scaled Dst channel of the newest timestep of a batch with probability 0.5 per batch",
+  "scored_inputs": {
+    "clean": "validation as it is, flag 0",
+    "issue 30 copy": "oculstorm.augment.newest_hour_error seed 12345 on the newest Dst hour of every validation forecast (the copy of compare_models.py --anchor-correct), flag 1 for the candidates; persistence is the perturbed newest hour"
+  },
+  "references": {
+    "gru production": "mean of models/gru_dst_1h_seed*.pt via compare_models.validation_predictions",
+    "gru #59 A": "issue 59 revision corrected newest hour (compare_models.py --anchor-correct, 'gru corrected'), copy only",
+    "gru #59 B": "issue 59 corrected blend, k cross-fitted on the two halves of validation ('gru corrected blend'), copy only; RMSE 4.0813 matches reports/experiments/59-anchor-correction.json"
+  },
+  "bootstrap": {
+    "method": "compare_models.score (oculstorm.metrics.block_bootstrap_rmse), paired",
+    "block_hours": 168,
+    "resamples": 2000,
+    "seed": 0
+  },
+  "runs": {
+    "F": [
+      {
+        "seed": 0,
+        "epochs": 3,
+        "seconds": 79
+      },
+      {
+        "seed": 1,
+        "epochs": 3,
+        "seconds": 76
+      },
+      {
+        "seed": 2,
+        "epochs": 3,
+        "seconds": 62
+      }
+    ],
+    "N": [
+      {
+        "seed": 0,
+        "epochs": 21,
+        "best_epoch": 15,
+        "best_val_rmse": 2.6442,
+        "seconds": 175
+      },
+      {
+        "seed": 1,
+        "epochs": 15,
+        "best_epoch": 9,
+        "best_val_rmse": 2.656,
+        "seconds": 126
+      },
+      {
+        "seed": 2,
+        "epochs": 26,
+        "best_epoch": 20,
+        "best_val_rmse": 2.6435,
+        "seconds": 199
+      }
+    ]
+  },
+  "results": {
+    "clean": {
+      "vs gru production": {
+        "all": {
+          "n_hours": 35063,
+          "rmse": {
+            "persistence": {
+              "value": 3.3704,
+              "ci95": [
+                3.21,
+                3.544
+              ]
+            },
+            "gru production": {
+              "value": 2.6205,
+              "ci95": [
+                2.509,
+                2.738
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 2.6329,
+              "ci95": [
+                2.521,
+                2.753
+              ]
+            },
+            "gru N seed0": {
+              "value": 2.6442,
+              "ci95": [
+                2.531,
+                2.763
+              ]
+            },
+            "gru N seed1": {
+              "value": 2.656,
+              "ci95": [
+                2.542,
+                2.776
+              ]
+            },
+            "gru N seed2": {
+              "value": 2.6436,
+              "ci95": [
+                2.53,
+                2.766
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 2.6293,
+              "ci95": [
+                2.517,
+                2.746
+              ]
+            },
+            "gru F seed0": {
+              "value": 2.6507,
+              "ci95": [
+                2.536,
+                2.772
+              ]
+            },
+            "gru F seed1": {
+              "value": 2.6467,
+              "ci95": [
+                2.533,
+                2.763
+              ]
+            },
+            "gru F seed2": {
+              "value": 2.6373,
+              "ci95": [
+                2.524,
+                2.758
+              ]
+            }
+          },
+          "differences": {
+            "gru N (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.0123,
+              "rmse_ci95": [
+                0.006,
+                0.019
+              ],
+              "mse_change_percent": 0.94,
+              "mse_change_percent_ci95": [
+                0.46,
+                1.44
+              ],
+              "significant": true
+            },
+            "gru N seed0 minus gru production": {
+              "rmse_value": 0.0237,
+              "rmse_ci95": [
+                0.015,
+                0.032
+              ],
+              "mse_change_percent": 1.81,
+              "mse_change_percent_ci95": [
+                1.19,
+                2.48
+              ],
+              "significant": true
+            },
+            "gru N seed1 minus gru production": {
+              "rmse_value": 0.0355,
+              "rmse_ci95": [
+                0.028,
+                0.044
+              ],
+              "mse_change_percent": 2.73,
+              "mse_change_percent_ci95": [
+                2.15,
+                3.37
+              ],
+              "significant": true
+            },
+            "gru N seed2 minus gru production": {
+              "rmse_value": 0.023,
+              "rmse_ci95": [
+                0.016,
+                0.03
+              ],
+              "mse_change_percent": 1.76,
+              "mse_change_percent_ci95": [
+                1.23,
+                2.29
+              ],
+              "significant": true
+            },
+            "gru F (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.0087,
+              "rmse_ci95": [
+                0.005,
+                0.013
+              ],
+              "mse_change_percent": 0.67,
+              "mse_change_percent_ci95": [
+                0.37,
+                0.99
+              ],
+              "significant": true
+            },
+            "gru F seed0 minus gru production": {
+              "rmse_value": 0.0302,
+              "rmse_ci95": [
+                0.02,
+                0.043
+              ],
+              "mse_change_percent": 2.31,
+              "mse_change_percent_ci95": [
+                1.56,
+                3.27
+              ],
+              "significant": true
+            },
+            "gru F seed1 minus gru production": {
+              "rmse_value": 0.0261,
+              "rmse_ci95": [
+                0.019,
+                0.034
+              ],
+              "mse_change_percent": 2.0,
+              "mse_change_percent_ci95": [
+                1.44,
+                2.62
+              ],
+              "significant": true
+            },
+            "gru F seed2 minus gru production": {
+              "rmse_value": 0.0167,
+              "rmse_ci95": [
+                0.008,
+                0.026
+              ],
+              "mse_change_percent": 1.28,
+              "mse_change_percent_ci95": [
+                0.62,
+                1.98
+              ],
+              "significant": true
+            }
+          }
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34701,
+          "rmse": {
+            "persistence": {
+              "value": 3.2359,
+              "ci95": [
+                3.113,
+                3.363
+              ]
+            },
+            "gru production": {
+              "value": 2.5325,
+              "ci95": [
+                2.443,
+                2.624
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 2.5461,
+              "ci95": [
+                2.455,
+                2.638
+              ]
+            },
+            "gru N seed0": {
+              "value": 2.5586,
+              "ci95": [
+                2.468,
+                2.65
+              ]
+            },
+            "gru N seed1": {
+              "value": 2.5651,
+              "ci95": [
+                2.473,
+                2.658
+              ]
+            },
+            "gru N seed2": {
+              "value": 2.5545,
+              "ci95": [
+                2.463,
+                2.649
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 2.5408,
+              "ci95": [
+                2.451,
+                2.633
+              ]
+            },
+            "gru F seed0": {
+              "value": 2.5561,
+              "ci95": [
+                2.465,
+                2.651
+              ]
+            },
+            "gru F seed1": {
+              "value": 2.556,
+              "ci95": [
+                2.465,
+                2.649
+              ]
+            },
+            "gru F seed2": {
+              "value": 2.5488,
+              "ci95": [
+                2.459,
+                2.641
+              ]
+            }
+          },
+          "differences": {
+            "gru N (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.0137,
+              "rmse_ci95": [
+                0.009,
+                0.019
+              ],
+              "mse_change_percent": 1.08,
+              "mse_change_percent_ci95": [
+                0.72,
+                1.5
+              ],
+              "significant": true
+            },
+            "gru N seed0 minus gru production": {
+              "rmse_value": 0.0261,
+              "rmse_ci95": [
+                0.02,
+                0.033
+              ],
+              "mse_change_percent": 2.07,
+              "mse_change_percent_ci95": [
+                1.58,
+                2.65
+              ],
+              "significant": true
+            },
+            "gru N seed1 minus gru production": {
+              "rmse_value": 0.0326,
+              "rmse_ci95": [
+                0.026,
+                0.04
+              ],
+              "mse_change_percent": 2.59,
+              "mse_change_percent_ci95": [
+                2.07,
+                3.14
+              ],
+              "significant": true
+            },
+            "gru N seed2 minus gru production": {
+              "rmse_value": 0.022,
+              "rmse_ci95": [
+                0.016,
+                0.028
+              ],
+              "mse_change_percent": 1.75,
+              "mse_change_percent_ci95": [
+                1.28,
+                2.22
+              ],
+              "significant": true
+            },
+            "gru F (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.0083,
+              "rmse_ci95": [
+                0.005,
+                0.012
+              ],
+              "mse_change_percent": 0.66,
+              "mse_change_percent_ci95": [
+                0.36,
+                0.95
+              ],
+              "significant": true
+            },
+            "gru F seed0 minus gru production": {
+              "rmse_value": 0.0236,
+              "rmse_ci95": [
+                0.018,
+                0.03
+              ],
+              "mse_change_percent": 1.87,
+              "mse_change_percent_ci95": [
+                1.39,
+                2.39
+              ],
+              "significant": true
+            },
+            "gru F seed1 minus gru production": {
+              "rmse_value": 0.0235,
+              "rmse_ci95": [
+                0.018,
+                0.029
+              ],
+              "mse_change_percent": 1.86,
+              "mse_change_percent_ci95": [
+                1.44,
+                2.27
+              ],
+              "significant": true
+            },
+            "gru F seed2 minus gru production": {
+              "rmse_value": 0.0163,
+              "rmse_ci95": [
+                0.01,
+                0.022
+              ],
+              "mse_change_percent": 1.29,
+              "mse_change_percent_ci95": [
+                0.81,
+                1.76
+              ],
+              "significant": true
+            }
+          }
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": {
+            "persistence": {
+              "value": 9.8253,
+              "ci95": [
+                8.406,
+                11.053
+              ]
+            },
+            "gru production": {
+              "value": 7.0968,
+              "ci95": [
+                6.279,
+                7.852
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 7.0705,
+              "ci95": [
+                6.207,
+                7.889
+              ]
+            },
+            "gru N seed0": {
+              "value": 7.0478,
+              "ci95": [
+                6.164,
+                7.905
+              ]
+            },
+            "gru N seed1": {
+              "value": 7.2509,
+              "ci95": [
+                6.344,
+                8.106
+              ]
+            },
+            "gru N seed2": {
+              "value": 7.1662,
+              "ci95": [
+                6.299,
+                8.001
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 7.1254,
+              "ci95": [
+                6.292,
+                7.894
+              ]
+            },
+            "gru F seed0": {
+              "value": 7.3657,
+              "ci95": [
+                6.434,
+                8.199
+              ]
+            },
+            "gru F seed1": {
+              "value": 7.2274,
+              "ci95": [
+                6.454,
+                7.984
+              ]
+            },
+            "gru F seed2": {
+              "value": 7.1388,
+              "ci95": [
+                6.223,
+                8.007
+              ]
+            }
+          },
+          "differences": {
+            "gru N (mean of 3 seeds) minus gru production": {
+              "rmse_value": -0.0263,
+              "rmse_ci95": [
+                -0.184,
+                0.111
+              ],
+              "mse_change_percent": -0.74,
+              "mse_change_percent_ci95": [
+                -5.39,
+                3.02
+              ],
+              "significant": false
+            },
+            "gru N seed0 minus gru production": {
+              "rmse_value": -0.049,
+              "rmse_ci95": [
+                -0.278,
+                0.135
+              ],
+              "mse_change_percent": -1.38,
+              "mse_change_percent_ci95": [
+                -7.92,
+                3.67
+              ],
+              "significant": false
+            },
+            "gru N seed1 minus gru production": {
+              "rmse_value": 0.1541,
+              "rmse_ci95": [
+                -0.045,
+                0.332
+              ],
+              "mse_change_percent": 4.39,
+              "mse_change_percent_ci95": [
+                -1.35,
+                9.1
+              ],
+              "significant": false
+            },
+            "gru N seed2 minus gru production": {
+              "rmse_value": 0.0694,
+              "rmse_ci95": [
+                -0.105,
+                0.226
+              ],
+              "mse_change_percent": 1.97,
+              "mse_change_percent_ci95": [
+                -3.11,
+                6.26
+              ],
+              "significant": false
+            },
+            "gru F (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.0287,
+              "rmse_ci95": [
+                -0.059,
+                0.11
+              ],
+              "mse_change_percent": 0.81,
+              "mse_change_percent_ci95": [
+                -1.71,
+                3.17
+              ],
+              "significant": false
+            },
+            "gru F seed0 minus gru production": {
+              "rmse_value": 0.2689,
+              "rmse_ci95": [
+                -0.023,
+                0.582
+              ],
+              "mse_change_percent": 7.72,
+              "mse_change_percent_ci95": [
+                -0.67,
+                17.42
+              ],
+              "significant": false
+            },
+            "gru F seed1 minus gru production": {
+              "rmse_value": 0.1307,
+              "rmse_ci95": [
+                -0.039,
+                0.329
+              ],
+              "mse_change_percent": 3.72,
+              "mse_change_percent_ci95": [
+                -1.05,
+                9.78
+              ],
+              "significant": false
+            },
+            "gru F seed2 minus gru production": {
+              "rmse_value": 0.042,
+              "rmse_ci95": [
+                -0.206,
+                0.272
+              ],
+              "mse_change_percent": 1.19,
+              "mse_change_percent_ci95": [
+                -5.86,
+                7.46
+              ],
+              "significant": false
+            }
+          }
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": {
+            "persistence": {
+              "value": 15.9553,
+              "ci95": [
+                12.895,
+                18.319
+              ]
+            },
+            "gru production": {
+              "value": 10.5678,
+              "ci95": [
+                9.319,
+                11.712
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 10.334,
+              "ci95": [
+                8.91,
+                10.853
+              ]
+            },
+            "gru N seed0": {
+              "value": 10.4952,
+              "ci95": [
+                9.115,
+                11.123
+              ]
+            },
+            "gru N seed1": {
+              "value": 10.8476,
+              "ci95": [
+                9.623,
+                11.47
+              ]
+            },
+            "gru N seed2": {
+              "value": 10.4561,
+              "ci95": [
+                8.485,
+                11.127
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 10.7752,
+              "ci95": [
+                9.925,
+                11.721
+              ]
+            },
+            "gru F seed0": {
+              "value": 11.7923,
+              "ci95": [
+                10.731,
+                12.898
+              ]
+            },
+            "gru F seed1": {
+              "value": 10.7093,
+              "ci95": [
+                8.577,
+                12.724
+              ]
+            },
+            "gru F seed2": {
+              "value": 10.7343,
+              "ci95": [
+                9.26,
+                11.444
+              ]
+            }
+          },
+          "differences": {
+            "gru N (mean of 3 seeds) minus gru production": {
+              "rmse_value": -0.2338,
+              "rmse_ci95": [
+                -0.955,
+                0.254
+              ],
+              "mse_change_percent": -4.38,
+              "mse_change_percent_ci95": [
+                -15.64,
+                4.96
+              ],
+              "significant": false
+            },
+            "gru N seed0 minus gru production": {
+              "rmse_value": -0.0726,
+              "rmse_ci95": [
+                -1.439,
+                0.779
+              ],
+              "mse_change_percent": -1.37,
+              "mse_change_percent_ci95": [
+                -23.07,
+                15.84
+              ],
+              "significant": false
+            },
+            "gru N seed1 minus gru production": {
+              "rmse_value": 0.2798,
+              "rmse_ci95": [
+                -0.264,
+                0.759
+              ],
+              "mse_change_percent": 5.36,
+              "mse_change_percent_ci95": [
+                -4.46,
+                15.48
+              ],
+              "significant": false
+            },
+            "gru N seed2 minus gru production": {
+              "rmse_value": -0.1117,
+              "rmse_ci95": [
+                -0.937,
+                0.57
+              ],
+              "mse_change_percent": -2.1,
+              "mse_change_percent_ci95": [
+                -17.1,
+                11.32
+              ],
+              "significant": false
+            },
+            "gru F (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.2074,
+              "rmse_ci95": [
+                -0.051,
+                0.607
+              ],
+              "mse_change_percent": 3.96,
+              "mse_change_percent_ci95": [
+                -0.9,
+                13.45
+              ],
+              "significant": false
+            },
+            "gru F seed0 minus gru production": {
+              "rmse_value": 1.2245,
+              "rmse_ci95": [
+                0.24,
+                3.346
+              ],
+              "mse_change_percent": 24.52,
+              "mse_change_percent_ci95": [
+                4.54,
+                84.72
+              ],
+              "significant": true
+            },
+            "gru F seed1 minus gru production": {
+              "rmse_value": 0.1415,
+              "rmse_ci95": [
+                -0.742,
+                1.011
+              ],
+              "mse_change_percent": 2.7,
+              "mse_change_percent_ci95": [
+                -15.29,
+                18.02
+              ],
+              "significant": false
+            },
+            "gru F seed2 minus gru production": {
+              "rmse_value": 0.1665,
+              "rmse_ci95": [
+                -1.343,
+                1.092
+              ],
+              "mse_change_percent": 3.18,
+              "mse_change_percent_ci95": [
+                -21.62,
+                22.21
+              ],
+              "significant": false
+            }
+          }
+        }
+      }
+    },
+    "issue 30 copy": {
+      "vs gru production": {
+        "all": {
+          "n_hours": 35063,
+          "rmse": {
+            "persistence": {
+              "value": 6.002,
+              "ci95": [
+                5.896,
+                6.105
+              ]
+            },
+            "gru production": {
+              "value": 6.3508,
+              "ci95": [
+                6.276,
+                6.42
+              ]
+            },
+            "gru #59 A": {
+              "value": 4.604,
+              "ci95": [
+                4.542,
+                4.667
+              ]
+            },
+            "gru #59 B": {
+              "value": 4.0813,
+              "ci95": [
+                4.001,
+                4.158
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 5.7813,
+              "ci95": [
+                5.704,
+                5.852
+              ]
+            },
+            "gru N seed0": {
+              "value": 5.7564,
+              "ci95": [
+                5.68,
+                5.828
+              ]
+            },
+            "gru N seed1": {
+              "value": 5.8295,
+              "ci95": [
+                5.752,
+                5.901
+              ]
+            },
+            "gru N seed2": {
+              "value": 5.7777,
+              "ci95": [
+                5.701,
+                5.849
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 5.8638,
+              "ci95": [
+                5.788,
+                5.932
+              ]
+            },
+            "gru F seed0": {
+              "value": 5.8689,
+              "ci95": [
+                5.793,
+                5.94
+              ]
+            },
+            "gru F seed1": {
+              "value": 5.8781,
+              "ci95": [
+                5.802,
+                5.947
+              ]
+            },
+            "gru F seed2": {
+              "value": 5.8661,
+              "ci95": [
+                5.79,
+                5.936
+              ]
+            }
+          },
+          "differences": {
+            "gru #59 A minus gru production": {
+              "rmse_value": -1.7468,
+              "rmse_ci95": [
+                -1.812,
+                -1.685
+              ],
+              "mse_change_percent": -47.45,
+              "mse_change_percent_ci95": [
+                -48.66,
+                -46.22
+              ],
+              "significant": true
+            },
+            "gru #59 B minus gru production": {
+              "rmse_value": -2.2695,
+              "rmse_ci95": [
+                -2.345,
+                -2.198
+              ],
+              "mse_change_percent": -58.7,
+              "mse_change_percent_ci95": [
+                -60.03,
+                -57.4
+              ],
+              "significant": true
+            },
+            "gru N (mean of 3 seeds) minus gru production": {
+              "rmse_value": -0.5695,
+              "rmse_ci95": [
+                -0.594,
+                -0.547
+              ],
+              "mse_change_percent": -17.13,
+              "mse_change_percent_ci95": [
+                -17.83,
+                -16.48
+              ],
+              "significant": true
+            },
+            "gru N seed0 minus gru production": {
+              "rmse_value": -0.5944,
+              "rmse_ci95": [
+                -0.621,
+                -0.569
+              ],
+              "mse_change_percent": -17.84,
+              "mse_change_percent_ci95": [
+                -18.62,
+                -17.1
+              ],
+              "significant": true
+            },
+            "gru N seed1 minus gru production": {
+              "rmse_value": -0.5213,
+              "rmse_ci95": [
+                -0.546,
+                -0.499
+              ],
+              "mse_change_percent": -15.74,
+              "mse_change_percent_ci95": [
+                -16.45,
+                -15.09
+              ],
+              "significant": true
+            },
+            "gru N seed2 minus gru production": {
+              "rmse_value": -0.5731,
+              "rmse_ci95": [
+                -0.596,
+                -0.551
+              ],
+              "mse_change_percent": -17.24,
+              "mse_change_percent_ci95": [
+                -17.91,
+                -16.57
+              ],
+              "significant": true
+            },
+            "gru F (mean of 3 seeds) minus gru production": {
+              "rmse_value": -0.487,
+              "rmse_ci95": [
+                -0.505,
+                -0.47
+              ],
+              "mse_change_percent": -14.75,
+              "mse_change_percent_ci95": [
+                -15.28,
+                -14.25
+              ],
+              "significant": true
+            },
+            "gru F seed0 minus gru production": {
+              "rmse_value": -0.4819,
+              "rmse_ci95": [
+                -0.505,
+                -0.46
+              ],
+              "mse_change_percent": -14.6,
+              "mse_change_percent_ci95": [
+                -15.27,
+                -13.96
+              ],
+              "significant": true
+            },
+            "gru F seed1 minus gru production": {
+              "rmse_value": -0.4728,
+              "rmse_ci95": [
+                -0.492,
+                -0.455
+              ],
+              "mse_change_percent": -14.33,
+              "mse_change_percent_ci95": [
+                -14.89,
+                -13.82
+              ],
+              "significant": true
+            },
+            "gru F seed2 minus gru production": {
+              "rmse_value": -0.4848,
+              "rmse_ci95": [
+                -0.503,
+                -0.467
+              ],
+              "mse_change_percent": -14.68,
+              "mse_change_percent_ci95": [
+                -15.22,
+                -14.17
+              ],
+              "significant": true
+            }
+          }
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34701,
+          "rmse": {
+            "persistence": {
+              "value": 5.9387,
+              "ci95": [
+                5.85,
+                6.023
+              ]
+            },
+            "gru production": {
+              "value": 6.3334,
+              "ci95": [
+                6.26,
+                6.404
+              ]
+            },
+            "gru #59 A": {
+              "value": 4.562,
+              "ci95": [
+                4.509,
+                4.615
+              ]
+            },
+            "gru #59 B": {
+              "value": 4.0223,
+              "ci95": [
+                3.958,
+                4.081
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 5.7553,
+              "ci95": [
+                5.681,
+                5.822
+              ]
+            },
+            "gru N seed0": {
+              "value": 5.7301,
+              "ci95": [
+                5.655,
+                5.797
+              ]
+            },
+            "gru N seed1": {
+              "value": 5.8017,
+              "ci95": [
+                5.727,
+                5.869
+              ]
+            },
+            "gru N seed2": {
+              "value": 5.7511,
+              "ci95": [
+                5.678,
+                5.818
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 5.8388,
+              "ci95": [
+                5.766,
+                5.905
+              ]
+            },
+            "gru F seed0": {
+              "value": 5.84,
+              "ci95": [
+                5.766,
+                5.908
+              ]
+            },
+            "gru F seed1": {
+              "value": 5.852,
+              "ci95": [
+                5.779,
+                5.917
+              ]
+            },
+            "gru F seed2": {
+              "value": 5.8416,
+              "ci95": [
+                5.769,
+                5.907
+              ]
+            }
+          },
+          "differences": {
+            "gru #59 A minus gru production": {
+              "rmse_value": -1.7714,
+              "rmse_ci95": [
+                -1.835,
+                -1.711
+              ],
+              "mse_change_percent": -48.12,
+              "mse_change_percent_ci95": [
+                -49.27,
+                -47.04
+              ],
+              "significant": true
+            },
+            "gru #59 B minus gru production": {
+              "rmse_value": -2.3111,
+              "rmse_ci95": [
+                -2.38,
+                -2.25
+              ],
+              "mse_change_percent": -59.67,
+              "mse_change_percent_ci95": [
+                -60.77,
+                -58.61
+              ],
+              "significant": true
+            },
+            "gru N (mean of 3 seeds) minus gru production": {
+              "rmse_value": -0.5781,
+              "rmse_ci95": [
+                -0.601,
+                -0.558
+              ],
+              "mse_change_percent": -17.42,
+              "mse_change_percent_ci95": [
+                -18.05,
+                -16.85
+              ],
+              "significant": true
+            },
+            "gru N seed0 minus gru production": {
+              "rmse_value": -0.6033,
+              "rmse_ci95": [
+                -0.629,
+                -0.58
+              ],
+              "mse_change_percent": -18.14,
+              "mse_change_percent_ci95": [
+                -18.86,
+                -17.47
+              ],
+              "significant": true
+            },
+            "gru N seed1 minus gru production": {
+              "rmse_value": -0.5317,
+              "rmse_ci95": [
+                -0.554,
+                -0.512
+              ],
+              "mse_change_percent": -16.09,
+              "mse_change_percent_ci95": [
+                -16.73,
+                -15.53
+              ],
+              "significant": true
+            },
+            "gru N seed2 minus gru production": {
+              "rmse_value": -0.5823,
+              "rmse_ci95": [
+                -0.603,
+                -0.562
+              ],
+              "mse_change_percent": -17.54,
+              "mse_change_percent_ci95": [
+                -18.14,
+                -16.96
+              ],
+              "significant": true
+            },
+            "gru F (mean of 3 seeds) minus gru production": {
+              "rmse_value": -0.4946,
+              "rmse_ci95": [
+                -0.512,
+                -0.479
+              ],
+              "mse_change_percent": -15.01,
+              "mse_change_percent_ci95": [
+                -15.48,
+                -14.57
+              ],
+              "significant": true
+            },
+            "gru F seed0 minus gru production": {
+              "rmse_value": -0.4934,
+              "rmse_ci95": [
+                -0.514,
+                -0.475
+              ],
+              "mse_change_percent": -14.97,
+              "mse_change_percent_ci95": [
+                -15.55,
+                -14.45
+              ],
+              "significant": true
+            },
+            "gru F seed1 minus gru production": {
+              "rmse_value": -0.4814,
+              "rmse_ci95": [
+                -0.499,
+                -0.466
+              ],
+              "mse_change_percent": -14.62,
+              "mse_change_percent_ci95": [
+                -15.11,
+                -14.18
+              ],
+              "significant": true
+            },
+            "gru F seed2 minus gru production": {
+              "rmse_value": -0.4918,
+              "rmse_ci95": [
+                -0.509,
+                -0.476
+              ],
+              "mse_change_percent": -14.93,
+              "mse_change_percent_ci95": [
+                -15.41,
+                -14.48
+              ],
+              "significant": true
+            }
+          }
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": {
+            "persistence": {
+              "value": 10.4153,
+              "ci95": [
+                8.911,
+                11.516
+              ]
+            },
+            "gru production": {
+              "value": 7.8455,
+              "ci95": [
+                6.958,
+                8.586
+              ]
+            },
+            "gru #59 A": {
+              "value": 7.6241,
+              "ci95": [
+                6.844,
+                8.307
+              ]
+            },
+            "gru #59 B": {
+              "value": 7.9075,
+              "ci95": [
+                7.065,
+                8.653
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 7.8837,
+              "ci95": [
+                6.944,
+                8.689
+              ]
+            },
+            "gru N seed0": {
+              "value": 7.8831,
+              "ci95": [
+                6.917,
+                8.73
+              ]
+            },
+            "gru N seed1": {
+              "value": 8.0675,
+              "ci95": [
+                7.082,
+                8.865
+              ]
+            },
+            "gru N seed2": {
+              "value": 7.9224,
+              "ci95": [
+                6.949,
+                8.76
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 7.903,
+              "ci95": [
+                6.975,
+                8.664
+              ]
+            },
+            "gru F seed0": {
+              "value": 8.1802,
+              "ci95": [
+                7.211,
+                8.982
+              ]
+            },
+            "gru F seed1": {
+              "value": 7.9922,
+              "ci95": [
+                7.119,
+                8.767
+              ]
+            },
+            "gru F seed2": {
+              "value": 7.8647,
+              "ci95": [
+                6.875,
+                8.719
+              ]
+            }
+          },
+          "differences": {
+            "gru #59 A minus gru production": {
+              "rmse_value": -0.2215,
+              "rmse_ci95": [
+                -0.522,
+                0.131
+              ],
+              "mse_change_percent": -5.57,
+              "mse_change_percent_ci95": [
+                -12.54,
+                3.61
+              ],
+              "significant": false
+            },
+            "gru #59 B minus gru production": {
+              "rmse_value": 0.062,
+              "rmse_ci95": [
+                -0.313,
+                0.491
+              ],
+              "mse_change_percent": 1.59,
+              "mse_change_percent_ci95": [
+                -7.64,
+                13.61
+              ],
+              "significant": false
+            },
+            "gru N (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.0381,
+              "rmse_ci95": [
+                -0.138,
+                0.205
+              ],
+              "mse_change_percent": 0.97,
+              "mse_change_percent_ci95": [
+                -3.58,
+                5.03
+              ],
+              "significant": false
+            },
+            "gru N seed0 minus gru production": {
+              "rmse_value": 0.0376,
+              "rmse_ci95": [
+                -0.188,
+                0.245
+              ],
+              "mse_change_percent": 0.96,
+              "mse_change_percent_ci95": [
+                -4.96,
+                6.07
+              ],
+              "significant": false
+            },
+            "gru N seed1 minus gru production": {
+              "rmse_value": 0.222,
+              "rmse_ci95": [
+                -0.009,
+                0.44
+              ],
+              "mse_change_percent": 5.74,
+              "mse_change_percent_ci95": [
+                -0.24,
+                11.11
+              ],
+              "significant": false
+            },
+            "gru N seed2 minus gru production": {
+              "rmse_value": 0.0768,
+              "rmse_ci95": [
+                -0.117,
+                0.261
+              ],
+              "mse_change_percent": 1.97,
+              "mse_change_percent_ci95": [
+                -3.05,
+                6.55
+              ],
+              "significant": false
+            },
+            "gru F (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.0575,
+              "rmse_ci95": [
+                -0.012,
+                0.125
+              ],
+              "mse_change_percent": 1.47,
+              "mse_change_percent_ci95": [
+                -0.33,
+                3.15
+              ],
+              "significant": false
+            },
+            "gru F seed0 minus gru production": {
+              "rmse_value": 0.3346,
+              "rmse_ci95": [
+                0.076,
+                0.588
+              ],
+              "mse_change_percent": 8.71,
+              "mse_change_percent_ci95": [
+                1.99,
+                15.35
+              ],
+              "significant": true
+            },
+            "gru F seed1 minus gru production": {
+              "rmse_value": 0.1467,
+              "rmse_ci95": [
+                0.004,
+                0.302
+              ],
+              "mse_change_percent": 3.77,
+              "mse_change_percent_ci95": [
+                0.1,
+                8.01
+              ],
+              "significant": true
+            },
+            "gru F seed2 minus gru production": {
+              "rmse_value": 0.0192,
+              "rmse_ci95": [
+                -0.195,
+                0.217
+              ],
+              "mse_change_percent": 0.49,
+              "mse_change_percent_ci95": [
+                -5.05,
+                5.42
+              ],
+              "significant": false
+            }
+          }
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": {
+            "persistence": {
+              "value": 15.7988,
+              "ci95": [
+                11.18,
+                18.334
+              ]
+            },
+            "gru production": {
+              "value": 10.5083,
+              "ci95": [
+                8.911,
+                11.923
+              ]
+            },
+            "gru #59 A": {
+              "value": 10.9259,
+              "ci95": [
+                9.481,
+                12.801
+              ]
+            },
+            "gru #59 B": {
+              "value": 11.3338,
+              "ci95": [
+                9.913,
+                13.643
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 10.5665,
+              "ci95": [
+                8.518,
+                11.251
+              ]
+            },
+            "gru N seed0": {
+              "value": 10.6742,
+              "ci95": [
+                8.788,
+                11.546
+              ]
+            },
+            "gru N seed1": {
+              "value": 10.9672,
+              "ci95": [
+                8.716,
+                11.736
+              ]
+            },
+            "gru N seed2": {
+              "value": 10.8136,
+              "ci95": [
+                8.541,
+                11.546
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 10.8129,
+              "ci95": [
+                9.307,
+                11.971
+              ]
+            },
+            "gru F seed0": {
+              "value": 11.7219,
+              "ci95": [
+                10.559,
+                12.693
+              ]
+            },
+            "gru F seed1": {
+              "value": 10.8873,
+              "ci95": [
+                8.131,
+                12.86
+              ]
+            },
+            "gru F seed2": {
+              "value": 10.7609,
+              "ci95": [
+                9.865,
+                11.218
+              ]
+            }
+          },
+          "differences": {
+            "gru #59 A minus gru production": {
+              "rmse_value": 0.4176,
+              "rmse_ci95": [
+                -0.049,
+                0.882
+              ],
+              "mse_change_percent": 8.11,
+              "mse_change_percent_ci95": [
+                -0.97,
+                17.03
+              ],
+              "significant": false
+            },
+            "gru #59 B minus gru production": {
+              "rmse_value": 0.8255,
+              "rmse_ci95": [
+                -0.035,
+                1.749
+              ],
+              "mse_change_percent": 16.33,
+              "mse_change_percent_ci95": [
+                -0.68,
+                36.73
+              ],
+              "significant": false
+            },
+            "gru N (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.0582,
+              "rmse_ci95": [
+                -1.067,
+                0.869
+              ],
+              "mse_change_percent": 1.11,
+              "mse_change_percent_ci95": [
+                -17.09,
+                17.69
+              ],
+              "significant": false
+            },
+            "gru N seed0 minus gru production": {
+              "rmse_value": 0.166,
+              "rmse_ci95": [
+                -1.57,
+                1.307
+              ],
+              "mse_change_percent": 3.18,
+              "mse_change_percent_ci95": [
+                -24.6,
+                26.96
+              ],
+              "significant": false
+            },
+            "gru N seed1 minus gru production": {
+              "rmse_value": 0.4589,
+              "rmse_ci95": [
+                -0.355,
+                1.172
+              ],
+              "mse_change_percent": 8.93,
+              "mse_change_percent_ci95": [
+                -6.4,
+                24.46
+              ],
+              "significant": false
+            },
+            "gru N seed2 minus gru production": {
+              "rmse_value": 0.3053,
+              "rmse_ci95": [
+                -1.049,
+                1.306
+              ],
+              "mse_change_percent": 5.9,
+              "mse_change_percent_ci95": [
+                -16.83,
+                27.15
+              ],
+              "significant": false
+            },
+            "gru F (mean of 3 seeds) minus gru production": {
+              "rmse_value": 0.3047,
+              "rmse_ci95": [
+                0.0,
+                0.591
+              ],
+              "mse_change_percent": 5.88,
+              "mse_change_percent_ci95": [
+                0.0,
+                12.51
+              ],
+              "significant": false
+            },
+            "gru F seed0 minus gru production": {
+              "rmse_value": 1.2136,
+              "rmse_ci95": [
+                0.353,
+                2.118
+              ],
+              "mse_change_percent": 24.43,
+              "mse_change_percent_ci95": [
+                5.6,
+                53.17
+              ],
+              "significant": true
+            },
+            "gru F seed1 minus gru production": {
+              "rmse_value": 0.3791,
+              "rmse_ci95": [
+                -0.781,
+                0.937
+              ],
+              "mse_change_percent": 7.34,
+              "mse_change_percent_ci95": [
+                -16.75,
+                16.34
+              ],
+              "significant": false
+            },
+            "gru F seed2 minus gru production": {
+              "rmse_value": 0.2526,
+              "rmse_ci95": [
+                -1.103,
+                0.954
+              ],
+              "mse_change_percent": 4.87,
+              "mse_change_percent_ci95": [
+                -17.64,
+                22.56
+              ],
+              "significant": false
+            }
+          }
+        }
+      },
+      "vs gru #59 B": {
+        "all": {
+          "n_hours": 35063,
+          "rmse": {
+            "persistence": {
+              "value": 6.002,
+              "ci95": [
+                5.896,
+                6.105
+              ]
+            },
+            "gru production": {
+              "value": 6.3508,
+              "ci95": [
+                6.276,
+                6.42
+              ]
+            },
+            "gru #59 A": {
+              "value": 4.604,
+              "ci95": [
+                4.542,
+                4.667
+              ]
+            },
+            "gru #59 B": {
+              "value": 4.0813,
+              "ci95": [
+                4.001,
+                4.158
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 5.7813,
+              "ci95": [
+                5.704,
+                5.852
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 5.8638,
+              "ci95": [
+                5.788,
+                5.932
+              ]
+            }
+          },
+          "differences": {
+            "gru production minus gru #59 B": {
+              "rmse_value": 2.2695,
+              "rmse_ci95": [
+                2.198,
+                2.345
+              ],
+              "mse_change_percent": 142.14,
+              "mse_change_percent_ci95": [
+                134.75,
+                150.22
+              ],
+              "significant": true
+            },
+            "gru #59 A minus gru #59 B": {
+              "rmse_value": 0.5227,
+              "rmse_ci95": [
+                0.5,
+                0.547
+              ],
+              "mse_change_percent": 27.25,
+              "mse_change_percent_ci95": [
+                25.64,
+                29.06
+              ],
+              "significant": true
+            },
+            "gru N (mean of 3 seeds) minus gru #59 B": {
+              "rmse_value": 1.7,
+              "rmse_ci95": [
+                1.641,
+                1.758
+              ],
+              "mse_change_percent": 100.66,
+              "mse_change_percent_ci95": [
+                95.46,
+                106.16
+              ],
+              "significant": true
+            },
+            "gru F (mean of 3 seeds) minus gru #59 B": {
+              "rmse_value": 1.7825,
+              "rmse_ci95": [
+                1.724,
+                1.843
+              ],
+              "mse_change_percent": 106.42,
+              "mse_change_percent_ci95": [
+                100.97,
+                112.35
+              ],
+              "significant": true
+            }
+          }
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34701,
+          "rmse": {
+            "persistence": {
+              "value": 5.9387,
+              "ci95": [
+                5.85,
+                6.023
+              ]
+            },
+            "gru production": {
+              "value": 6.3334,
+              "ci95": [
+                6.26,
+                6.404
+              ]
+            },
+            "gru #59 A": {
+              "value": 4.562,
+              "ci95": [
+                4.509,
+                4.615
+              ]
+            },
+            "gru #59 B": {
+              "value": 4.0223,
+              "ci95": [
+                3.958,
+                4.081
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 5.7553,
+              "ci95": [
+                5.681,
+                5.822
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 5.8388,
+              "ci95": [
+                5.766,
+                5.905
+              ]
+            }
+          },
+          "differences": {
+            "gru production minus gru #59 B": {
+              "rmse_value": 2.3111,
+              "rmse_ci95": [
+                2.25,
+                2.38
+              ],
+              "mse_change_percent": 147.93,
+              "mse_change_percent_ci95": [
+                141.61,
+                154.89
+              ],
+              "significant": true
+            },
+            "gru #59 A minus gru #59 B": {
+              "rmse_value": 0.5397,
+              "rmse_ci95": [
+                0.521,
+                0.561
+              ],
+              "mse_change_percent": 28.64,
+              "mse_change_percent_ci95": [
+                27.29,
+                30.17
+              ],
+              "significant": true
+            },
+            "gru N (mean of 3 seeds) minus gru #59 B": {
+              "rmse_value": 1.7331,
+              "rmse_ci95": [
+                1.679,
+                1.789
+              ],
+              "mse_change_percent": 104.74,
+              "mse_change_percent_ci95": [
+                100.26,
+                109.53
+              ],
+              "significant": true
+            },
+            "gru F (mean of 3 seeds) minus gru #59 B": {
+              "rmse_value": 1.8165,
+              "rmse_ci95": [
+                1.763,
+                1.874
+              ],
+              "mse_change_percent": 110.72,
+              "mse_change_percent_ci95": [
+                106.05,
+                115.86
+              ],
+              "significant": true
+            }
+          }
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": {
+            "persistence": {
+              "value": 10.4153,
+              "ci95": [
+                8.911,
+                11.516
+              ]
+            },
+            "gru production": {
+              "value": 7.8455,
+              "ci95": [
+                6.958,
+                8.586
+              ]
+            },
+            "gru #59 A": {
+              "value": 7.6241,
+              "ci95": [
+                6.844,
+                8.307
+              ]
+            },
+            "gru #59 B": {
+              "value": 7.9075,
+              "ci95": [
+                7.065,
+                8.653
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 7.8837,
+              "ci95": [
+                6.944,
+                8.689
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 7.903,
+              "ci95": [
+                6.975,
+                8.664
+              ]
+            }
+          },
+          "differences": {
+            "gru production minus gru #59 B": {
+              "rmse_value": -0.062,
+              "rmse_ci95": [
+                -0.491,
+                0.313
+              ],
+              "mse_change_percent": -1.56,
+              "mse_change_percent_ci95": [
+                -11.98,
+                8.27
+              ],
+              "significant": false
+            },
+            "gru #59 A minus gru #59 B": {
+              "rmse_value": -0.2834,
+              "rmse_ci95": [
+                -0.561,
+                -0.029
+              ],
+              "mse_change_percent": -7.04,
+              "mse_change_percent_ci95": [
+                -13.36,
+                -0.79
+              ],
+              "significant": true
+            },
+            "gru N (mean of 3 seeds) minus gru #59 B": {
+              "rmse_value": -0.0238,
+              "rmse_ci95": [
+                -0.502,
+                0.372
+              ],
+              "mse_change_percent": -0.6,
+              "mse_change_percent_ci95": [
+                -12.32,
+                9.87
+              ],
+              "significant": false
+            },
+            "gru F (mean of 3 seeds) minus gru #59 B": {
+              "rmse_value": -0.0045,
+              "rmse_ci95": [
+                -0.435,
+                0.363
+              ],
+              "mse_change_percent": -0.11,
+              "mse_change_percent_ci95": [
+                -10.69,
+                9.57
+              ],
+              "significant": false
+            }
+          }
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": {
+            "persistence": {
+              "value": 15.7988,
+              "ci95": [
+                11.18,
+                18.334
+              ]
+            },
+            "gru production": {
+              "value": 10.5083,
+              "ci95": [
+                8.911,
+                11.923
+              ]
+            },
+            "gru #59 A": {
+              "value": 10.9259,
+              "ci95": [
+                9.481,
+                12.801
+              ]
+            },
+            "gru #59 B": {
+              "value": 11.3338,
+              "ci95": [
+                9.913,
+                13.643
+              ]
+            },
+            "gru N (mean of 3 seeds)": {
+              "value": 10.5665,
+              "ci95": [
+                8.518,
+                11.251
+              ]
+            },
+            "gru F (mean of 3 seeds)": {
+              "value": 10.8129,
+              "ci95": [
+                9.307,
+                11.971
+              ]
+            }
+          },
+          "differences": {
+            "gru production minus gru #59 B": {
+              "rmse_value": -0.8255,
+              "rmse_ci95": [
+                -1.749,
+                0.035
+              ],
+              "mse_change_percent": -14.04,
+              "mse_change_percent_ci95": [
+                -26.86,
+                0.68
+              ],
+              "significant": false
+            },
+            "gru #59 A minus gru #59 B": {
+              "rmse_value": -0.4079,
+              "rmse_ci95": [
+                -1.148,
+                0.289
+              ],
+              "mse_change_percent": -7.07,
+              "mse_change_percent_ci95": [
+                -18.21,
+                5.81
+              ],
+              "significant": false
+            },
+            "gru N (mean of 3 seeds) minus gru #59 B": {
+              "rmse_value": -0.7673,
+              "rmse_ci95": [
+                -2.787,
+                0.904
+              ],
+              "mse_change_percent": -13.08,
+              "mse_change_percent_ci95": [
+                -37.26,
+                18.5
+              ],
+              "significant": false
+            },
+            "gru F (mean of 3 seeds) minus gru #59 B": {
+              "rmse_value": -0.5209,
+              "rmse_ci95": [
+                -1.672,
+                0.474
+              ],
+              "mse_change_percent": -8.98,
+              "mse_change_percent_ci95": [
+                -23.55,
+                9.51
+              ],
+              "significant": false
+            }
+          }
+        }
+      }
+    }
+  },
+  "bars": {
+    "retrain policy (clean, against production)": "not met by either variant: clean all MSE +0.94% (N) and +0.67% (F), both intervals above zero; storm changes not significant",
+    "issue bar (clean all MSE interval inside +1%, copy all MSE below GRU #59 B)": "F meets the clean part ([+0.37, +0.99]%), N does not ([+0.46, +1.44]%); neither meets the copy part: copy all MSE +100.7% (N) and +106.4% (F) above GRU #59 B"
+  },
+  "label": "result:no-gain",
+  "conclusion": "The flag lets the GRU learn part of the reversion (copy all MSE 17% (N) and 15% (F) below production, quiet RMSE 6.33 to 5.76 nT), far short of the 3.4 nT expected and of the issue 59 input correction (4.02 nT quiet), which uses the revision history the flag alone does not carry; on clean inputs both variants cost a small but significant amount.",
+  "seconds": {
+    "training_F": 217,
+    "training_N": 500
+  }
+}

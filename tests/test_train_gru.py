@@ -91,3 +91,50 @@ def test_fixed_epochs_ignore_validation_and_replay_the_schedule():
         assert torch.equal(a, b)
     other, _ = train_gru.train_one(0, windows, {"train": parts["train"]}, scale, fixed_epochs=2)
     assert any(not torch.equal(a, b) for a, b in zip(model.state_dict().values(), other.state_dict().values()))
+
+
+def test_newest_flag_batch_moves_only_the_newest_dst_hour_and_sets_its_flag():
+    windows, parts, _ = _small_parts()
+    before = windows.copy()
+    rows = parts["train"]["row"].to_numpy()[:5]
+    shift = np.arange(1, 6, dtype="float32")
+    clean = train_gru.batch_inputs(windows, rows, flag=True).numpy()
+    moved = train_gru.batch_inputs(windows, rows, flag=True, newest_shift=shift).numpy()
+    np.testing.assert_array_equal(windows, before)  # the shared view is never written to
+    assert clean.shape == (5, windows.shape[1], windows.shape[2] + 1)
+    np.testing.assert_array_equal(clean[..., :-1], windows[rows])
+    assert not clean[..., -1].any()
+    np.testing.assert_array_equal(moved[:, :-1], clean[:, :-1])  # older hours stay clean
+    np.testing.assert_allclose(moved[:, -1, 0], clean[:, -1, 0] + shift)
+    np.testing.assert_array_equal(moved[:, -1, 1:-1], clean[:, -1, 1:-1])
+    assert (moved[:, -1, -1] == 1).all()
+
+
+def test_widened_production_state_gives_the_same_forecast_with_the_flag_off():
+    windows, parts, _ = _small_parts()
+    torch.manual_seed(0)
+    model = train_gru.DstGRU(windows.shape[2], train_gru.HIDDEN)
+    wide = train_gru.DstGRU(windows.shape[2] + 1, train_gru.HIDDEN)
+    wide.load_state_dict(train_gru.widen_state(model.state_dict()))
+    rows = parts["val"]["row"].to_numpy()
+    np.testing.assert_allclose(train_gru.predict(wide, windows, rows, flag=True), train_gru.predict(model, windows, rows), atol=1e-6)
+
+
+def test_newest_flag_training_keeps_targets_clean_and_the_default_unchanged():
+    windows, parts, scale = _small_parts()
+    error = np.full(len(parts["train"]), 0.5, dtype="float32")
+    flagged, info = train_gru.train_one(0, windows, {"train": parts["train"]}, scale, fixed_epochs=1, newest_error=error)
+    assert flagged.gru.input_size == windows.shape[2] + 1 and info["epochs"] == 1
+    plain, _ = train_gru.train_one(0, windows, {"train": parts["train"]}, scale, fixed_epochs=1)
+    again, _ = train_gru.train_one(0, windows, {"train": parts["train"]}, scale, fixed_epochs=1)
+    for a, b in zip(plain.state_dict().values(), again.state_dict().values()):
+        assert torch.equal(a, b)
+
+
+def test_newest_flag_errors_cover_fit_and_scored_rows_only():
+    df = _table("2016-10-01", "2021-02-01")
+    windows, parts = train_gru.backtest_parts(df)
+    train, copy, shift = train_gru.newest_flag_errors(df, parts)
+    assert len(train) == len(parts["train"]) and len(copy) == len(shift) == len(parts["score"])
+    assert np.isfinite(train).all() and np.isfinite(copy).all()
+    np.testing.assert_allclose(shift * channel_stats(df)["std"]["dst"], copy, rtol=1e-5)

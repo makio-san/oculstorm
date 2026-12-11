@@ -4,6 +4,7 @@ Usage: python scripts/train_gru.py [--horizon H] [--storm-weight K] [--ring-curr
        [--sw-noise-aug LEVEL] [--sw-noise-copies K] [--sw-noise-seed S]
        [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S]
        [--validation-only] [--backtest-shift S] [--fixed-epochs N [--lr-drops E ...]] [--seeds S ...]
+       [--validation-only --dst-newest-flag 1 [--fine-tune] [--val-predictions PATH]]
 Writes: models/gru_dst_{H}h{_swK}{_rc}{_mem}_seed*.pt, models/gru_channels{_rc}{_mem}.json,
 reports/gru_baseline{_Hh}{_swK}{_rc}{_mem}.json, reports/gru_test_predictions{_Hh}{_swK}{_rc}{_mem}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -17,7 +18,11 @@ _gapK (_gapK_rR when the rate R is not 1) last;
 scaling statistics, validation and test stay those of the clean table;
 --validation-only, --backtest-shift S and --fixed-epochs N [--lr-drops E ...] write nothing and
 never read the test years: the refit backtest of issue 44 fits up to S years before validation
-and early stops on those S years, or trains all train years N epochs with a replayed schedule)
+and early stops on those S years, or trains all train years N epochs with a replayed schedule;
+--dst-newest-flag 1 (experiment, issue 156, validation only, off at 0) adds a flag channel and
+trains on mixed batches: half clean, half with the issue 30 quick-look error on the newest Dst
+hour and the flag set on that timestep; --fine-tune starts from the production seeds instead;
+--val-predictions writes the clean and issue 30 copy validation forecasts of every seed)
 """
 import argparse
 import json
@@ -33,7 +38,7 @@ from torch import nn
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from oculstorm.augment import gap_copies, train_copies  # noqa: E402
+from oculstorm.augment import gap_copies, newest_hour_error, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import HORIZON, HORIZONS, MEMORY_TAUS, suffix, weight_tag  # noqa: E402
 from oculstorm.gru import DstGRU  # noqa: E402
@@ -46,20 +51,55 @@ BATCH = 512
 LR = 2e-3
 MAX_EPOCHS = 40
 PATIENCE = 6
+FINE_TUNE_EPOCHS = 3  # variant F of issue 156: epochs from the production weights at LR / 10
+FLAG_TRAIN_SEED = 0  # seed of the newest hour error drawn over the training hours (issue 156)
+FLAG_VALIDATION_SEED = 12345  # the issue 30 validation copy of scripts/compare_models.py
 
 
-def predict(model: nn.Module, windows: np.ndarray, rows: np.ndarray) -> np.ndarray:
+def batch_inputs(windows: np.ndarray, rows: np.ndarray, flag: bool = False, newest_shift: np.ndarray | None = None) -> torch.Tensor:
+    """Windows of `rows` as a tensor; with `flag` one more channel, 0 everywhere (issue 156).
+
+    With `newest_shift` (scaled Dst units, one per row) the Dst channel of the newest timestep
+    is moved by it and the flag of that timestep is set to 1: the input a forecast sees when its
+    newest quick-look hour is not settled. Older timesteps stay clean. `windows` is never changed.
+    """
+    x = windows[rows]  # fancy indexing copies, so the shared sliding window view stays clean
+    if flag:
+        x = np.concatenate([x, np.zeros(x.shape[:2] + (1,), dtype=x.dtype)], axis=2)
+        if newest_shift is not None:
+            x[:, -1, 0] += newest_shift.astype(x.dtype)
+            x[:, -1, -1] = 1.0
+    elif newest_shift is not None:
+        raise ValueError("newest_shift needs the flag channel")
+    return torch.from_numpy(np.ascontiguousarray(x))
+
+
+def predict(model: nn.Module, windows: np.ndarray, rows: np.ndarray, flag: bool = False, newest_shift: np.ndarray | None = None) -> np.ndarray:
     model.eval()
     out = []
     with torch.no_grad():
         for start in range(0, len(rows), 4096):
-            out.append(model(torch.from_numpy(windows[rows[start : start + 4096]])).numpy())
+            shift = None if newest_shift is None else newest_shift[start : start + 4096]
+            out.append(model(batch_inputs(windows, rows[start : start + 4096], flag, shift)).numpy())
     return np.concatenate(out)
+
+
+def widen_state(state: dict) -> dict:
+    """Production GRU weights with a zero input weight column for the flag channel (variant F, issue 156).
+
+    The flag enters only through gru.weight_ih_l0, so with the flag 0 the widened model gives
+    exactly the production forecast.
+    """
+    out = {k: v.clone() for k, v in state.items()}
+    w = out["gru.weight_ih_l0"]
+    out["gru.weight_ih_l0"] = torch.cat([w, torch.zeros(w.shape[0], 1, dtype=w.dtype)], dim=1)
+    return out
 
 
 def train_one(
     seed: int, windows: np.ndarray, parts: dict[str, pd.DataFrame], scale: float, peak: float = 1.0,
     fixed_epochs: int | None = None, lr_drops: tuple[int, ...] = (),
+    newest_error: np.ndarray | None = None, init_state: dict | None = None, lr: float = LR,
 ) -> tuple[nn.Module, dict]:
     """Train one seed with early stopping on validation RMSE. Targets are delta / scale.
 
@@ -69,11 +109,18 @@ def train_one(
     With `fixed_epochs` N (issue 44) the model trains exactly N epochs without looking at
     parts["val"] (which may be absent), halves the learning rate after each epoch in `lr_drops`
     (the schedule replayed from an early stopped run) and keeps the last state.
+    With `newest_error` (issue 156; scaled Dst units, one per train row) the model gets a flag
+    channel and every batch is, with probability one half, shifted on its newest Dst hour by the
+    row's error with the flag set; targets and validation stay clean (flag 0). `init_state`
+    starts from given weights, `lr` sets the learning rate.
     """
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    model = DstGRU(windows.shape[2], HIDDEN)
-    optimiser = torch.optim.Adam(model.parameters(), lr=LR)
+    flag = newest_error is not None
+    model = DstGRU(windows.shape[2] + flag, HIDDEN)
+    if init_state is not None:
+        model.load_state_dict(init_state)
+    optimiser = torch.optim.Adam(model.parameters(), lr=lr)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimiser, factor=0.5, patience=2)
     loss_fn = nn.HuberLoss(delta=3.0, reduction="none")  # robust to the rare, very large storm-time jumps
 
@@ -88,7 +135,8 @@ def train_one(
         order = rng.permutation(len(tr_rows))
         for start in range(0, len(order), BATCH):
             idx = order[start : start + BATCH]
-            x = torch.from_numpy(windows[tr_rows[idx]])
+            shift = newest_error[idx] if flag and rng.random() < 0.5 else None
+            x = batch_inputs(windows, tr_rows[idx], flag, shift)
             w = torch.from_numpy(tr_weight[idx])
             loss = (loss_fn(model(x), torch.from_numpy(tr_target[idx])) * w).sum() / w.sum()
             optimiser.zero_grad()
@@ -102,7 +150,7 @@ def train_one(
             continue
         va = parts["val"]
         va_weight = storm_weights(va["dst_target"], peak)
-        val_error = (va["dst_target"] - va["dst_lag0"]).to_numpy() - predict(model, windows, va["row"].to_numpy()) * scale
+        val_error = (va["dst_target"] - va["dst_lag0"]).to_numpy() - predict(model, windows, va["row"].to_numpy(), flag) * scale
         val_rmse = float(np.sqrt(np.average(val_error**2, weights=va_weight)))
         lr = optimiser.param_groups[0]["lr"]
         scheduler.step(val_rmse)
@@ -177,17 +225,58 @@ def validation_run(args: argparse.Namespace, df: pd.DataFrame) -> list[np.ndarra
     print(f"validation only: fit {parts['train'].index.min():%Y-%m-%d} .. {parts['train'].index.max():%Y-%m-%d}, "
           + ("no early stopping" if args.fixed_epochs else f"early stopping {parts['val'].index.min():%Y-%m-%d} .. {parts['val'].index.max():%Y-%m-%d}")
           + f", scored {sc.index.min():%Y-%m-%d} .. {sc.index.max():%Y-%m-%d}")
-    preds = []
+    flag = bool(args.dst_newest_flag)
+    train_error = copy_error = copy_shift = None
+    if flag:
+        train_error, copy_error, copy_shift = newest_flag_errors(df, parts, memory)
+    preds, copy_preds, saved = [], [], {}
     for seed in args.seeds:
         started = time.time()
-        model, info = train_one(seed, windows, parts, scale, peak, args.fixed_epochs or None, tuple(args.lr_drops))
-        preds.append(sc_lag0 + predict(model, windows, sc_rows) * scale)
+        init, lr, epochs, seed_scale = None, LR, args.fixed_epochs or None, scale
+        if args.fine_tune:
+            checkpoint = torch.load(ROOT / "models" / f"gru_dst_{h}h_seed{seed}.pt", weights_only=True)
+            init, lr, epochs, seed_scale = widen_state(checkpoint["state_dict"]), LR / 10, FINE_TUNE_EPOCHS, checkpoint["scale"]
+        model, info = train_one(seed, windows, parts, seed_scale, peak, epochs, tuple(args.lr_drops),
+                                newest_error=train_error,
+                                init_state=init, lr=lr)
+        preds.append(sc_lag0 + predict(model, windows, sc_rows, flag) * seed_scale)
+        saved[f"seed{seed} clean"] = preds[-1]
+        if flag:
+            copy_preds.append(sc_lag0 + copy_error + predict(model, windows, sc_rows, flag, copy_shift) * seed_scale)
+            saved[f"seed{seed} copy"] = copy_preds[-1]
         info["seconds"] = round(time.time() - started)
         print({k: v for k, v in info.items() if k != "val_rmse_history"})
     scores = evaluate(sc["dst_target"], {"persistence": sc_lag0, f"gru (mean of {len(preds)} seeds)": np.mean(preds, axis=0)})
     print("\nValidation:")
     print(scores.round(4).to_string(index=False))
+    if flag:
+        copy_scores = evaluate(sc["dst_target"], {"persistence": sc_lag0 + copy_error, f"gru (mean of {len(preds)} seeds)": np.mean(copy_preds, axis=0)})
+        print("\nValidation, issue 30 copy (newest hour unsettled, flag 1):")
+        print(copy_scores.round(4).to_string(index=False))
+    if args.val_predictions:
+        frame = pd.DataFrame({"observed": sc["dst_target"], "dst_lag0": sc_lag0, **saved}, index=sc.index)
+        if flag:
+            frame["newest_error"] = copy_error
+        args.val_predictions.parent.mkdir(parents=True, exist_ok=True)
+        frame.to_parquet(args.val_predictions)
     return preds
+
+
+def newest_flag_errors(df: pd.DataFrame, parts: dict[str, pd.DataFrame], memory: tuple[float, ...] = ()) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Newest hour errors of issue 156: train rows (scaled), scored rows in nT and scaled.
+
+    The train error is the issue 30 AR(1) draw (seed FLAG_TRAIN_SEED) over the hourly grid of the
+    fit years only; the scored error is the issue 30 validation copy (seed FLAG_VALIDATION_SEED)
+    over the hours of 2017 to 2020, as in compare_models.py --anchor-correct. Both are divided
+    by the standard deviation of the Dst channel, the training scaling.
+    """
+    end = parts["train"].index.max() + pd.Timedelta(hours=1)
+    std = channel_stats(df, memory=memory, end=end)["std"]["dst"]
+    fit_hours = pd.date_range(df.index.min(), end, freq="h", inclusive="left")
+    train = newest_hour_error(fit_hours, FLAG_TRAIN_SEED).reindex(parts["train"].index).to_numpy()
+    val_hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    copy = newest_hour_error(val_hours, FLAG_VALIDATION_SEED).reindex(parts["score"].index).to_numpy()
+    return (train / std).astype("float32"), copy, (copy / std).astype("float32")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -214,6 +303,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lr-drops", type=int, nargs="*", default=[], metavar="E",
                         help="with --fixed-epochs: halve the learning rate after these epochs")
     parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS, help="seeds of a validation only run")
+    parser.add_argument("--dst-newest-flag", type=int, default=0, choices=[0, 1],
+                        help="experiment, issue 156, with --validation-only: flag channel and half the batches with an unsettled newest Dst hour; 0 (default) is off")
+    parser.add_argument("--fine-tune", action="store_true",
+                        help=f"with --dst-newest-flag 1: start from the production seeds, flag weights 0, {FINE_TUNE_EPOCHS} epochs at LR / 10 (variant F)")
+    parser.add_argument("--val-predictions", type=Path, metavar="PATH", help="validation only: write the validation forecasts of every seed here")
     return parser
 
 
@@ -224,6 +318,10 @@ def main() -> None:
         parser.error("--backtest-shift and --fixed-epochs are separate runs")
     if args.lr_drops and not args.fixed_epochs:
         parser.error("--lr-drops needs --fixed-epochs")
+    if args.dst_newest_flag and (args.backtest_shift or args.fixed_epochs or args.ring_current or not args.validation_only):
+        parser.error("--dst-newest-flag is a plain --validation-only run (no shift, fixed epochs or ring current channels)")
+    if args.fine_tune and (not args.dst_newest_flag or args.driver_memory or args.storm_weight != 1):
+        parser.error("--fine-tune needs --dst-newest-flag 1 and the production configuration")
     if args.backtest_shift or args.fixed_epochs or args.validation_only:
         if args.sw_noise_aug or args.gap_aug:
             parser.error("a validation only run takes no augmentation")
