@@ -67,3 +67,16 @@ def test_paired_comparison_reports_an_empty_regime_as_zero_hours():
     out = paired_comparison(y, y + 1, y + 0.5, y + 0.2, n_boot=50, block=20)
     assert out["storm (Dst <= -50)"] == {"n_hours": 0}
     assert out["all"]["n_hours"] == 500
+
+
+def test_paired_comparison_rows_limit_every_regime():
+    rng = np.random.default_rng(3)
+    y = rng.normal(-20, 30, 2000)
+    baseline, candidate = y + rng.normal(scale=2.0, size=len(y)), y + rng.normal(scale=1.0, size=len(y))
+    rows = np.arange(len(y)) < 700
+    out = paired_comparison(y, y + 3, baseline, candidate, n_boot=100, block=50, rows=rows)
+    assert out["all"]["n_hours"] == 700
+    assert out["storm (Dst <= -50)"]["n_hours"] == int(((y <= -50) & rows).sum())
+    assert out["all"]["rmse_baseline"] == round(rmse(y[rows], baseline[rows]), 4)
+    full = paired_comparison(y, y + 3, baseline, candidate, n_boot=100, block=50)
+    assert full == paired_comparison(y, y + 3, baseline, candidate, n_boot=100, block=50, rows=np.ones(len(y), dtype=bool))
