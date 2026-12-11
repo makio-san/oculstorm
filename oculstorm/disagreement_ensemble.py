@@ -135,7 +135,7 @@ def run_copy(name: str, omni: pd.DataFrame, raw: pd.DataFrame, l1: pd.DataFrame,
     persistence = omni["dst"]
 
     def members(copies):
-        return {m: ie.ensemble_forecasts(omni, copies, fn) for m, fn in predict.items()}
+        return {m: ie.ensemble_forecasts(omni, copies, fn).reindex(index) for m, fn in predict.items()}
 
     def stats(ms):
         return {m: (x.mean(axis=1).to_numpy(), x.var(axis=1).to_numpy()) for m, x in ms.items()}
@@ -174,7 +174,7 @@ def run_copy(name: str, omni: pd.DataFrame, raw: pd.DataFrame, l1: pd.DataFrame,
     out = {"d50_nT": round(d50, 3), "tercile_edges_nT": [round(e, 3) for e in edges],
            "db_fits": fits, "delays_drawn": chosen_delays, "models": {}}
     for model, fn in predict.items():
-        frame = pd.DataFrame({"observed": target, "persistence": persistence, "raw": fn(rt.with_solar_wind(omni, raw))})
+        frame = pd.DataFrame({"observed": target, "persistence": persistence, "raw": fn(rt.with_solar_wind(omni, raw)).reindex(index)})
         for v in ("a", "b", "d", "dj", "db", "dbj"):
             frame[v] = ens[v][model].mean(axis=1)
         # S: cross fitted alpha per tercile on the raw forecast of this model.
