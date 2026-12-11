@@ -7,6 +7,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --anchor-correct [--out PATH]
        python scripts/compare_models.py --live-replay-anchor [--out PATH]
        python scripts/compare_models.py --symh-trend [--out PATH]
+       python scripts/compare_models.py --monitor-position [--out PATH]
        python scripts/compare_models.py --hp30-driver [--no-realtime-copy] [--out PATH]
        python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
        python scripts/compare_models.py --kyoto-anchor [--ground-cache DIR] [--out PATH]
@@ -44,6 +45,10 @@ dst, fits the production XGBoost configuration with and without the end of hour 
 for the seeds 0, 1 and 2 (validation predictions only, the test years are never predicted), and
 compares each seed, the seed means and the candidate seed 0 against models/xgb_dst_1h.ubj with
 the paired block bootstrap of oculstorm.metrics.paired_comparison.
+With --monitor-position (experiment, validation only, issue 135) it does the same with the upstream
+and off Sun-Earth line distance of the L1 monitor (oculstorm.monitor_position, from the same 5 minute
+files), scores every regime by distance bucket and on ACE IMF hours only, and scores the same fitted
+models on the issue 31 real-time ACE validation copy with ACE's own archived position.
 With --hp30-driver (experiment, validation only, issue 136) it streams the GFZ Hp30 series up to
 2020 (oculstorm.hp30, cached in data/hp30 and deleted afterwards) and fits the production XGBoost
 configuration with and without the Hp30 features of the half hours up to t:30 (variant A), and
@@ -1084,6 +1089,205 @@ def symh_experiment(out_path: Path, seeds=SYMH_SEEDS) -> None:
     print(f"wrote {out_path}")
 
 
+POSITION_SEEDS = (0, 1, 2)
+
+
+def position_experiment(out_path: Path, seeds=POSITION_SEEDS) -> None:
+    """Issue 135 on validation: XGBoost with and without the L1 monitor position, scored by regime and distance bucket."""
+    import importlib.util
+    import shutil
+
+    import xgboost as xgb
+
+    from oculstorm import monitor_position as mp
+    from oculstorm import realtime_inputs as rt
+    from oculstorm.data import TEST_START, VAL_START, load_hourly, split
+    from oculstorm.features import build_features
+    from oculstorm.metrics import paired_comparison, persistence
+
+    spec = importlib.util.spec_from_file_location("train_xgb", ROOT / "scripts" / "train_xgb.py")
+    train_xgb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(train_xgb)
+
+    started = time.time()
+    df = load_hourly()
+    try:
+        frame = mp.hourly_features()
+    finally:
+        mp.clean()
+    assert frame.index.max() < pd.Timestamp(TEST_START)
+    download_seconds = round(time.time() - started)
+
+    X_base, y = build_features(df)
+    X_pos, _ = build_features(df, monitor_position=frame)
+    (X_tr, X_va, _), y_va = split(X_base), split(y)[1]
+    assert X_va.index.equals(split(X_pos)[1].index)
+    truth, reference = y_va.to_numpy(), persistence(X_va)
+
+    def positions(index: pd.DatetimeIndex) -> pd.DataFrame:
+        return frame.reindex(index)
+
+    def bucket_counts(index: pd.DatetimeIndex, target: np.ndarray | None = None) -> dict:
+        pos = positions(index)
+        out = {}
+        for name, mask in mp.bucket_masks(pos["sc_rperp"]).items():
+            ace = mask & (pos["imf_spacecraft"] == mp.ACE).to_numpy()
+            out[name] = {"hours": int(mask.sum()), "ace_hours": int(ace.sum())}
+            if target is not None:
+                out[name]["storm_hours"] = int((mask & (target <= -50)).sum())
+                out[name]["intense_hours"] = int((mask & (target <= -100)).sum())
+        out["no position"] = int(pos["sc_rperp"].isna().sum())
+        return out
+
+    counts = {"train": bucket_counts(X_tr.index), "validation": bucket_counts(X_va.index, truth)}
+    spacecraft = {split_name: {str(int(k)) if np.isfinite(k) else "none": int(v)
+                               for k, v in positions(idx)["imf_spacecraft"].value_counts(dropna=False).items()}
+                  for split_name, idx in (("train", X_tr.index), ("validation", X_va.index))}
+    print("bucket hours:", json.dumps(counts))
+
+    preds, runs, models = {}, {}, {}
+    fit_started = time.time()
+    for kind, X in (("baseline", X_base), ("position", X_pos)):
+        for s in seeds:
+            t0 = time.time()
+            model, val_pred, _ = train_xgb.fit(X, y, params=train_xgb.PARAMS | {"random_state": s}, test=False)
+            name = f"{kind}_s{s}"
+            preds[name], models[name] = val_pred, model
+            runs[name] = {"trees": train_xgb.n_trees(model), "seconds": round(time.time() - t0)}
+            if kind == "position":
+                gain = pd.Series(model.get_booster().get_score(importance_type="total_gain"))
+                share = (gain / gain.sum()).sort_values(ascending=False)
+                runs[name]["gain_share"] = {c: round(float(share.get(c, 0.0)), 4) for c in mp.FEATURES}
+                runs[name]["gain_rank"] = {c: int(share.index.get_loc(c)) + 1 if c in share else None for c in mp.FEATURES}
+                runs[name]["n_features"] = len(X.columns)
+            print(name, runs[name], flush=True)
+    fit_seconds = round(time.time() - fit_started)
+
+    booster = xgb.XGBRegressor()
+    booster.load_model(ROOT / "models" / "xgb_dst_1h.ubj")
+    names = booster.get_booster().feature_names
+    production = X_va["dst_lag0"].to_numpy() + booster.predict(X_va[names])
+    same = float(np.max(np.abs(production - preds[f"baseline_s{seeds[0]}"])))
+    mean_base = np.mean([preds[f"baseline_s{s}"] for s in seeds], axis=0)
+    mean_pos = np.mean([preds[f"position_s{s}"] for s in seeds], axis=0)
+
+    def by_subset(y_true, ref, base, cand, pos: pd.DataFrame) -> dict:
+        """Paired comparison on every distance bucket, on ACE hours only and on ACE hours by bucket."""
+        buckets = mp.bucket_masks(pos["sc_rperp"])
+        ace = (pos["imf_spacecraft"] == mp.ACE).to_numpy() if "imf_spacecraft" in pos else None
+        out = {"all hours": paired_comparison(y_true, ref, base, cand)}
+        out |= {name: paired_comparison(y_true, ref, base, cand, rows=mask) for name, mask in buckets.items()}
+        if ace is not None:
+            out["ACE IMF hours"] = paired_comparison(y_true, ref, base, cand, rows=ace)
+            out |= {f"ACE IMF hours, {name}": paired_comparison(y_true, ref, base, cand, rows=mask & ace) for name, mask in buckets.items()}
+        return out
+
+    val_pos = positions(X_va.index)
+    comparisons = {f"position_s{s}_vs_baseline_s{s}": paired_comparison(truth, reference, preds[f"baseline_s{s}"], preds[f"position_s{s}"])
+                   for s in seeds}
+    comparisons["position_seed_mean_vs_baseline_seed_mean"] = by_subset(truth, reference, mean_base, mean_pos, val_pos)
+    comparisons[f"position_s{seeds[0]}_vs_production"] = by_subset(truth, reference, production, preds[f"position_s{seeds[0]}"], val_pos)
+
+    def passes(c: dict) -> bool:
+        """Retrain policy bar: overall MSE 2% lower, or storm 3% lower with overall at most 1% higher, interval excluding zero."""
+        c = c.get("all hours", c)
+        overall, storm = c["all"], c["storm (Dst <= -50)"]
+        if overall["mse_change_pct"] <= -2 and overall["mse_change_pct_ci95"][1] < 0:
+            return True
+        return storm["mse_change_pct"] <= -3 and storm["mse_change_pct_ci95"][1] < 0 and overall["mse_change_pct"] <= 1
+
+    bar = {name: passes(c) for name, c in comparisons.items()}
+
+    # The same models on the archived real-time ACE validation copy of issue 31; the position is ACE's own.
+    rt_started = time.time()
+    cache = ROOT / "data" / "ace_rt_position"
+    try:
+        rt.download(cache, kinds=(*rt.KINDS, "loc"))
+        ace, loc = rt.load_ace(cache), rt.load_position(cache)
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
+    lead = rt.DELAYS[0]
+    table = rt.with_solar_wind(rt.validation_table(df), rt.delayed(ace, lead))
+    ace_pos = mp.from_gse(rt.delayed(loc, lead))
+    X_rt, y_rt = build_features(table, monitor_position=ace_pos)
+    keep = rt.issue_mask(X_rt.index, lead)
+    X_rt, y_rt = X_rt[keep], y_rt[keep]
+    assert X_rt.index.max() < pd.Timestamp(TEST_START) and X_rt.index.min() >= pd.Timestamp(VAL_START)
+    rt_truth, rt_ref = y_rt.to_numpy(), persistence(X_rt)
+
+    def predict(model, X: pd.DataFrame) -> np.ndarray:
+        cols = model.get_booster().feature_names
+        return X["dst_lag0"].to_numpy() + model.predict(X[cols])
+
+    rt_base = np.mean([predict(models[f"baseline_s{s}"], X_rt) for s in seeds], axis=0)
+    rt_cand = np.mean([predict(models[f"position_s{s}"], X_rt) for s in seeds], axis=0)
+    rt_prod = X_rt["dst_lag0"].to_numpy() + booster.predict(X_rt[names])
+    rt_rows = ace_pos.reindex(X_rt.index)
+    realtime = {
+        "position_seed_mean_vs_baseline_seed_mean": by_subset(rt_truth, rt_ref, rt_base, rt_cand, rt_rows),
+        f"position_s{seeds[0]}_vs_production": by_subset(rt_truth, rt_ref, rt_prod, predict(models[f"position_s{seeds[0]}"], X_rt), rt_rows),
+    }
+    rt_counts = {name: int(mask.sum()) for name, mask in mp.bucket_masks(rt_rows["sc_rperp"]).items()}
+    rt_seconds = round(time.time() - rt_started)
+
+    mean = comparisons["position_seed_mean_vs_baseline_seed_mean"]["all hours"]
+    out = {
+        "issue": 135,
+        "title": "L1 monitor off Sun-Earth line distance as an input for trusting the solar wind drivers",
+        "result": "promising" if all(bar.values()) else "no-gain",
+        "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; test years not downloaded, predicted or scored",
+        "horizon_hours": 1,
+        "reproduce": "OMP_NUM_THREADS=3 python scripts/compare_models.py --monitor-position (needs data/kaggle/omni2_hourly.parquet)",
+        "configuration": {
+            "option": "build_features(monitor_position=frame), --monitor-position in scripts/train_xgb.py (tag _pos, needs "
+                      "--validation-only); default None, off",
+            "source": "OMNI high resolution 5 minute files omni_5min1995.asc .. omni_5min2020.asc, X(s/c), Y(s/c), Z(s/c) GSE "
+                      "and the IMF spacecraft ID (hroformat.txt), fetched year by year into data/monitor_position and deleted",
+            "features": {
+                "sc_x": "mean X (GSE, Earth radii) of the source spacecraft over the 5 minute records starting in hour t",
+                "sc_rperp": "mean sqrt(Y^2 + Z^2) (GSE, Earth radii) over the same records; NaN where bz_gsm of hour t is missing",
+            },
+            "causality": "row t uses only 5 minute records that start inside hour t; tests/test_monitor_position.py changes every "
+                         "record after the end of hour t and checks the features of row t and earlier are unchanged",
+            "xgboost_features": f"production {X_base.shape[1]} plus sc_x and sc_rperp at lag 0 ({X_pos.shape[1]})",
+            "models": "production hyperparameters (PARAMS in scripts/train_xgb.py), storm weight 1, early stopping on validation "
+                      f"as in production, seeds {', '.join(map(str, seeds))} for baseline and candidate; production is "
+                      "models/xgb_dst_1h.ubj",
+            "buckets": "sc_rperp below 45 Re, 45 to 70 Re, above 70 Re (Milan et al. 2022); ACE IMF hours are hours whose most "
+                       "frequent OMNI IMF spacecraft ID is 71",
+            "realtime_copy": "issue 31 copy: validation OMNI table with the eight solar wind columns from the archived real-time "
+                             f"ACE hourly files delayed {lead} hour, sc_x and sc_rperp from YYYYMM_ace_loc_1h.txt delayed the same "
+                             "hour; first issue hours dropped as in oculstorm.realtime_inputs.issue_mask; same fitted models",
+            "gru": "not run; the GRU would need the two features as sequence channels in oculstorm/sequences.py",
+        },
+        "bucket_hours": counts,
+        "imf_spacecraft_hours": spacecraft,
+        "bootstrap": {
+            "method": "oculstorm.metrics.paired_comparison (block_bootstrap_rmse, paired); buckets and ACE subsets use its rows mask, "
+                      "blocks drawn on the full validation axis",
+            "block_hours": 168, "resamples": 2000, "seed": 0,
+            "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent; resamples with no hour of the "
+                         "subset are dropped (valid_resamples)",
+        },
+        "baseline_check": {"max_abs_difference_baseline_s0_vs_production_nT": round(same, 6),
+                           "trees_baseline_s0": runs[f"baseline_s{seeds[0]}"]["trees"]},
+        "runs": runs,
+        "comparisons": comparisons,
+        "meets_retrain_policy_bar": bar,
+        "realtime_ace_copy": {"hours": int(len(X_rt)), "bucket_hours": rt_counts, "comparisons": realtime},
+        "summary": (f"XGBoost seed mean: overall validation MSE {mean['all']['mse_change_pct']:+.2f}% "
+                    f"(95% interval {mean['all']['mse_change_pct_ci95'][0]} to {mean['all']['mse_change_pct_ci95'][1]}), "
+                    f"storm {mean['storm (Dst <= -50)']['mse_change_pct']:+.2f}% "
+                    f"({mean['storm (Dst <= -50)']['mse_change_pct_ci95'][0]} to {mean['storm (Dst <= -50)']['mse_change_pct_ci95'][1]})."),
+        "run_time_seconds": {"position_download_and_features": download_seconds, "xgb_fits": fit_seconds,
+                             "realtime_copy": rt_seconds, "total": round(time.time() - started)},
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(out, indent=1) + "\n")
+    print(json.dumps({k: (v.get("all hours", v))["all"] for k, v in comparisons.items()}, indent=1))
+    print(f"wrote {out_path}")
+
+
 HP30_SEEDS = (0, 1, 2)
 HP30_NOISE = dict(level=1.0, copies=2, seed=0)  # --sw-noise-aug 1 --sw-noise-copies 2 of variant B
 
@@ -1830,13 +2034,14 @@ def main() -> None:
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
     parser.add_argument("--live-replay-anchor", action="store_true", help="validation pass-through of the newest Dst hour, then replay the issue 59 correction on the archived live log (issue 131)")
     parser.add_argument("--symh-trend", action="store_true", help="validation only: XGBoost with and without the end of hour SYM-H features, seeds 0 1 2 (issue 120)")
+    parser.add_argument("--monitor-position", action="store_true", help="validation only: XGBoost with and without the L1 monitor position, seeds 0 1 2 (issue 135)")
     parser.add_argument("--hp30-driver", action="store_true", help="validation only: XGBoost with and without the GFZ Hp30 features, variants A and B, seeds 0 1 2 (issue 136)")
     parser.add_argument("--no-realtime-copy", action="store_true", help="with --hp30-driver: score clean validation only, skip the real-time ACE copy")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
     parser.add_argument("--kyoto-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the Kyoto stations of INTERMAGNET with scale 1 at 1 hour (issue 140)")
     parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor or --kyoto-anchor in DIR (default: a scratch directory under data/raw/, deleted after the run)")
-    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json or 119-ground-anchor.json)")
+    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend, --monitor-position, --kyoto-anchor or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json, 135-monitor-position.json, 140-kyoto-stations-anchor.json or 119-ground-anchor.json)")
     args = parser.parse_args()
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
@@ -1855,6 +2060,9 @@ def main() -> None:
         return
     if args.symh_trend:
         symh_experiment(args.out or REPORTS / "experiments" / "120-symh-trend.json")
+        return
+    if args.monitor_position:
+        position_experiment(args.out or REPORTS / "experiments" / "135-monitor-position.json")
         return
     if args.hp30_driver:
         hp30_experiment(args.out or REPORTS / "experiments" / "136-hp30-ground-driver.json", realtime=not args.no_realtime_copy)
