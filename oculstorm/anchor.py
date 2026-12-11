@@ -86,3 +86,16 @@ def replay(log: pd.DataFrame, b: dict, window: int = WINDOW, min_hours: int = MI
     for column, coef in b.items():
         out[column] = log[column].to_numpy(dtype=float) - float(coef) * e_row
     return out
+
+
+def quiet_gated(inside: pd.Series, outside: pd.Series, gate: pd.Series) -> pd.Series:
+    """Newest hour input error of a remedy used only in the hours of `gate` (issue 157).
+
+    `inside` is the error of the remedy, `outside` the error of the input used elsewhere, both nT
+    indexed by hour; `gate` is True in the hours where `inside` is wanted, computed from values
+    known at t (oculstorm.shrink.quiet_condition). Where the gate is False or missing, or where
+    `inside` has no value, the `outside` error is kept. Each hour depends on that hour only.
+    """
+    gate = gate.reindex(outside.index).eq(True)
+    inside = inside.reindex(outside.index)
+    return inside.where(gate & inside.notna(), outside)

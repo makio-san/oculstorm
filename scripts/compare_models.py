@@ -4,7 +4,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --ensemble [--out PATH]
        python scripts/compare_models.py --shrink [--out PATH]
        python scripts/compare_models.py --bias-correct [--out PATH]
-       python scripts/compare_models.py --anchor-correct [--out PATH]
+       python scripts/compare_models.py --anchor-correct [--gate quiet [--ground-cache DIR]] [--out PATH]
        python scripts/compare_models.py --live-replay-anchor [--out PATH]
        python scripts/compare_models.py --symh-trend [--out PATH]
        python scripts/compare_models.py --monitor-position [--out PATH]
@@ -30,7 +30,11 @@ the two halves of validation and scores it on clean and quick-look like perturbe
 With --anchor-correct (experiment, validation only, issue 59) the newest Dst hour fed to the same
 production models is corrected by the error predicted from the known revision of the previous
 hour (oculstorm.anchor), on clean validation and on copies whose newest hour carries simulated
-quick-look errors; persistence stays the uncorrected quick-look value.
+quick-look errors; persistence stays the uncorrected quick-look value. With --gate quiet (issue 157)
+the issue 127 cleaned ground rebuild and the issue 59 B blend replace the newest hour only in the
+hours of the causal quiet condition of issue 32 (oculstorm.shrink.quiet_condition), and the raw or
+the issue 59 A corrected quick-look hour is kept elsewhere; USGS ground data is downloaded as for
+--ground-anchor.
 
 With --live-replay-anchor (experiment, issue 131) it measures on validation 2017 to 2020 only how
 much the same production forecasts move per nT of the newest Dst hour (the pass-through b). Only if
@@ -1815,6 +1819,185 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None, variant: str = 
         print(f"  meets bar {block['meets_policy_bar']}")
 
 
+GATES = ("none", "quiet")  # --gate of --anchor-correct: none is the issue 59 run, quiet the issue 157 run
+GATE_BAR_OVERALL = -50.0  # issue 157: overall copy MSE change against production at or below this, in percent
+
+
+def gated_anchor_experiment(out_path: Path, cache: Path | None) -> None:
+    """Validation only, issue 157: newest Dst hour remedies used only in the hours of the causal quiet condition.
+
+    The gate is oculstorm.shrink.quiet_condition of the inputs as the production models see them at t (on a copy,
+    of the perturbed quick-look dst_lag0 and dst_min24, and vbs_mean3); nothing is fitted on it. Inside the gate the
+    remedy of the variant replaces the newest hour, outside it the raw quick-look hour (G1) or the issue 59 A
+    correction (G2, G3) is kept. Scored on clean validation and the issue 30 copy against production (the
+    uncorrected input) and against the ungated remedy.
+    """
+    import shutil
+    import tempfile
+    from oculstorm.anchor import blend, blend_weight, quiet_gated, revision_correction
+    from oculstorm.augment import NEWEST_ERROR, newest_hour_error
+    from oculstorm.data import TEST_START, VAL_START, load_hourly
+    from oculstorm.shrink import QUIET_DST, QUIET_MIN24, QUIET_VBS, quiet_condition
+
+    started = time.time()
+    seed = 12345  # the issue 30 validation copy
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    settled = load_hourly()["dst"].reindex(hours).astype(float)
+    scratch = cache is None
+    if scratch:
+        (ROOT / "data" / "raw").mkdir(parents=True, exist_ok=True)
+        cache = Path(tempfile.mkdtemp(prefix="ground_dst_", dir=ROOT / "data" / "raw"))
+    cached_at_start = len(list(cache.glob("*"))) if cache.exists() else 0
+    try:
+        ground = ground_inputs(hours, settled, cache)
+    finally:
+        if scratch:
+            shutil.rmtree(cache, ignore_errors=True)
+    download_seconds = round(time.time() - started)
+    ground_error = ground["rebuilt"][GROUND_VARIANTS["cleaned"]] - settled  # the issue 127 cleaned rebuild
+
+    families = ["gru", "xgboost"]
+    halves = [("2017-2018", hours < "2019-01-01"), ("2019-2020", hours >= "2019-01-01")]
+    folds = [(halves[0], halves[1]), (halves[1], halves[0])]
+    copies = {"clean": pd.Series(0.0, index=hours), "issue 30 copy": newest_hour_error(hours, seed)}
+    production = validation_predictions()
+    inside_name, outside_name = "inside the gate (causal quiet condition)", "outside the gate"
+    results = {}
+    for copy_name, error in copies.items():
+        assert error.index.equals(hours)
+        raw = production if copy_name == "clean" else validation_predictions(error)
+        gate = pd.Series(quiet_condition(raw["dst_lag0"], raw["dst_min24"], raw["vbs_mean3"]), index=raw.index)
+        gate = gate.reindex(hours).eq(True)
+        anchor_error = error - revision_correction(error)["e_hat"]  # issue 59, variant A
+        ground_input_error = ground_error.where(ground_error.notna(), error)  # issue 127 as run: raw QL where no ground change
+        inputs = {"anchor 59": anchor_error, "ground": ground_input_error,
+                  "G1": quiet_gated(ground_error, error, gate), "G2": quiet_gated(ground_error, anchor_error, gate)}
+        runs = {name: validation_predictions(e) for name, e in inputs.items()}
+
+        anchor_input = settled + anchor_error
+        blend_errors, ks, b59, g3 = {}, {}, {}, {}
+        for m in families:  # issue 59 variant B per family, k cross-fitted on the halves as in the issue 59 run
+            previous = runs["anchor 59"][m].reindex(hours).shift(1)
+            k_of_hour = pd.Series(np.nan, index=hours)
+            ks[m] = {}
+            for (fit_name, fit_mask), (score_name, score_mask) in folds:
+                k = blend_weight(settled[fit_mask], anchor_input[fit_mask], previous[fit_mask])
+                k_of_hour[score_mask] = k
+                ks[m][f"fit {fit_name}, score {score_name}"] = round(k, 4)
+            blend_errors[m] = pd.Series(blend(anchor_input, previous, k_of_hour.to_numpy()), index=hours) - settled
+            b59[m] = validation_predictions(blend_errors[m])[m]
+            g3[m] = validation_predictions(quiet_gated(blend_errors[m], anchor_error, gate))[m]
+
+        frame = pd.DataFrame({"observed": raw["observed"], "persistence": raw["persistence"]})
+        for m in families:
+            frame[m] = raw[m]
+            frame[f"{m} anchor 59"] = runs["anchor 59"][m]
+            frame[f"{m} anchor 59 blend"] = b59[m]
+            frame[f"{m} ground"] = runs["ground"][m]
+            frame[f"{m} G1"] = runs["G1"][m]
+            frame[f"{m} G2"] = runs["G2"][m]
+            frame[f"{m} G3"] = g3[m]
+            frame[f"{m} oracle"] = production[m]
+        frame = frame.dropna()
+        assert frame.index.max() < pd.Timestamp(TEST_START)
+        inside = gate.reindex(frame.index).to_numpy()
+        extra = {inside_name: inside, outside_name: ~inside}
+
+        rms = lambda e: round(float(np.sqrt(np.nanmean(e.reindex(frame.index) ** 2))), 3)  # noqa: E731
+        input_errors = {"uncorrected": error, **inputs, **{f"anchor 59 blend, {m}": blend_errors[m] for m in families},
+                        **{f"G3, {m}": quiet_gated(blend_errors[m], anchor_error, gate) for m in families}}
+        block = {
+            "n_hours": len(frame),
+            "n_hours_inside_gate": int(inside.sum()),
+            "gate_hours_by_regime": {r: int((inside & f(frame["observed"].to_numpy())).sum()) for r, f in REGIMES.items()},
+            "rmse_newest_input": {name: rms(e) for name, e in input_errors.items()},
+            "rmse_newest_input_inside_gate": {name: rms(e.where(gate)) for name, e in input_errors.items()},
+            "anchor_59_blend_k": ks,
+            "scores_vs_production": {}, "scores_vs_ungated": {}, "scores_vs_anchor_59": {},
+            "meets_policy_bar_vs_production": {}, "meets_issue_bar": {},
+        }
+        for m in families:
+            variants = [m, f"{m} anchor 59", f"{m} anchor 59 blend", f"{m} ground", f"{m} G1", f"{m} G2", f"{m} G3", f"{m} oracle"]
+            vs_prod = score(frame, ["persistence", *variants], reference=m, extra=extra)
+            block["scores_vs_production"][m] = vs_prod
+            block["scores_vs_anchor_59"][m] = score(frame, ["persistence", *variants], reference=f"{m} anchor 59", extra=extra)
+            block["scores_vs_ungated"][m] = {
+                "G1 and G2 vs ground": score(frame, [f"{m} ground", f"{m} G1", f"{m} G2"], reference=f"{m} ground", extra=extra),
+                "G3 vs anchor 59 blend": score(frame, [f"{m} anchor 59 blend", f"{m} G3"], reference=f"{m} anchor 59 blend", extra=extra),
+            }
+            for v in variants[1:7]:
+                d = {r: vs_prod[r]["differences"][f"{v} minus {m}"] for r in ("all", "storm (Dst <= -50)", "intense (Dst <= -100)")
+                     if vs_prod[r].get("n_hours")}
+                overall = d["all"]["mse_change_percent"] <= -2 and d["all"]["rmse_ci95"][1] < 0
+                storm = (d["storm (Dst <= -50)"]["mse_change_percent"] <= -3 and d["storm (Dst <= -50)"]["rmse_ci95"][1] < 0
+                         and d["all"]["mse_change_percent"] <= 1)
+                block["meets_policy_bar_vs_production"][v] = bool(overall or storm)
+                block["meets_issue_bar"][v] = bool(d["all"]["mse_change_percent"] <= GATE_BAR_OVERALL and all(
+                    d[r]["mse_change_percent_ci95"][0] <= 0 for r in ("storm (Dst <= -50)", "intense (Dst <= -100)") if r in d))
+        results[copy_name] = block
+
+    report = {
+        "issue": 157,
+        "experiment": "newest Dst hour remedies used only in the hours of the causal quiet condition, the raw or issue 59 A "
+                      "corrected quick-look hour elsewhere",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used; ground data from the "
+                "USGS geomagnetism web service for 2017 to 2020 only, deleted after the run",
+        "gate": f"oculstorm.shrink.quiet_condition: dst_lag0 > {QUIET_DST:g}, dst_min24 > {QUIET_MIN24:g} and vbs_mean3 < "
+                f"{QUIET_VBS:g}, from the inputs the production models see at t (on the copy the perturbed quick-look dst_lag0 "
+                "and dst_min24), never from the target; a missing value is not quiet; fixed in issue 32, nothing fitted here",
+        "variants": {
+            "anchor 59": "issue 59 variant A everywhere: Dst_in(t) = QL(t) - e_hat(t) (oculstorm.anchor.revision_correction)",
+            "anchor 59 blend": "issue 59 variant B everywhere: (1 - k) * anchor 59 + k * F(t | t-1), F the same family's anchor 59 "
+                               "forecast issued at t-1, k cross-fitted on the halves",
+            "ground": "issue 127 cleaned ground rebuild everywhere: Dst(t-1) + s * (G(t) - G(t-1)), raw QL(t) where the ground "
+                      "change is missing (as in reports/experiments/127-ground-anchor-validation.json)",
+            "G1": "ground rebuild inside the gate, raw QL(t) outside; raw QL(t) inside where the ground change is missing",
+            "G2": "ground rebuild inside the gate, anchor 59 outside; anchor 59 inside where the ground change is missing",
+            "G3": "anchor 59 blend inside the gate, anchor 59 outside (F(t | t-1) is the ungated anchor 59 forecast)",
+            "oracle": "the settled Dst(t): the ceiling",
+        },
+        "inputs": {
+            "clean": "validation as it is; anchor 59 is then exactly the production input, the ground rebuild and the blend are not",
+            "issue 30 copy": f"oculstorm.augment.newest_hour_error, seed {seed}, mean {NEWEST_ERROR[0]:g} nT, sd {NEWEST_ERROR[1]:g} "
+                             f"nT, coefficient {NEWEST_ERROR[2]:g}",
+        },
+        "production": "the production models fed the uncorrected newest hour of the input (QL(t) on the copy)",
+        "persistence": "the uncorrected newest hour of the input",
+        "scoring_regimes": "by the clean target Dst(t+1), as in oculstorm.metrics.REGIMES, plus inside and outside the gate",
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired on the same input", "block_hours": 168,
+                      "resamples": 2000, "seed": 0},
+        "issue_bar": f"on the issue 30 copy: overall MSE change against production at or below {GATE_BAR_OVERALL:g}% and no storm "
+                     "or intense MSE change interval above zero",
+        "promising_bar": "retrain policy against production: overall MSE at least 2% lower, or storm MSE at least 3% lower with "
+                         "overall at most 1% higher, intervals excluding zero",
+        "run": {"ground_cache": "scratch, deleted after the run" if scratch else "given by --ground-cache",
+                "cache_files_at_start": cached_at_start, "download_and_input_seconds": download_seconds},
+        "results": results,
+    }
+    report["seconds"] = round(time.time() - started)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+
+    for copy_name, block in results.items():
+        print(f"\n== {copy_name}: {block['n_hours']:,} hours, {block['n_hours_inside_gate']:,} inside the gate "
+              f"{block['gate_hours_by_regime']}\n  input rmse {block['rmse_newest_input']}")
+        for m in families:
+            for regime, result in block["scores_vs_production"][m].items():
+                if not result["n_hours"]:
+                    continue
+                print(f"  {regime} ({result['n_hours']:,} h)")
+                for d, v in result["differences"].items():
+                    print(f"    {d:<36} MSE {v['mse_change_percent']:+8.2f}% {v['mse_change_percent_ci95']}")
+            for name, scores in block["scores_vs_ungated"][m].items():
+                for regime, result in scores.items():
+                    if result["n_hours"]:
+                        print(f"  {name} {regime}: " + "  ".join(f"{d} {v['mse_change_percent']:+.2f}% {v['mse_change_percent_ci95']}"
+                                                                 for d, v in result["differences"].items()))
+        print(f"  policy bar {block['meets_policy_bar_vs_production']}\n  issue bar {block['meets_issue_bar']}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -1823,6 +2006,7 @@ def main() -> None:
     parser.add_argument("--shrink", action="store_true", help="validation only: cross-fit a shrink factor for the predicted change in quiet conditions at 1 hour")
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
+    parser.add_argument("--gate", choices=GATES, default="none", help="with --anchor-correct: quiet uses the newest hour remedies only in the causal quiet condition of issue 32 (issue 157, validation only, downloads USGS ground data)")
     parser.add_argument("--live-replay-anchor", action="store_true", help="validation pass-through of the newest Dst hour, then replay the issue 59 correction on the archived live log (issue 131)")
     parser.add_argument("--symh-trend", action="store_true", help="validation only: XGBoost with and without the end of hour SYM-H features, seeds 0 1 2 (issue 120)")
     parser.add_argument("--monitor-position", action="store_true", help="validation only: XGBoost with and without the L1 monitor position, seeds 0 1 2 (issue 135)")
@@ -1830,7 +2014,7 @@ def main() -> None:
     parser.add_argument("--no-realtime-copy", action="store_true", help="with --hp30-driver: score clean validation only, skip the real-time ACE copy")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
-    parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor in DIR (default: a scratch directory under data/raw/, deleted after the run)")
+    parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor or --anchor-correct --gate quiet in DIR (default: a scratch directory under data/raw/, deleted after the run)")
     parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend, --monitor-position or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json, 135-monitor-position.json or 119-ground-anchor.json)")
     args = parser.parse_args()
     if args.ensemble:
@@ -1841,6 +2025,9 @@ def main() -> None:
         return
     if args.bias_correct:
         bias_experiment(args.out or REPORTS / "experiments" / "60-decaying-bias.json")
+        return
+    if args.anchor_correct and args.gate == "quiet":
+        gated_anchor_experiment(args.out or REPORTS / "experiments" / "157-quiet-gated-anchor.json", args.ground_cache)
         return
     if args.anchor_correct:
         anchor_experiment(args.out or REPORTS / "experiments" / "59-anchor-correction.json")
