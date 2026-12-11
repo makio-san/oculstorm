@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from oculstorm.anchor import MIN_HOURS, WINDOW, blend, blend_weight, log_revisions, replay, revision_correction
+from oculstorm.anchor import MIN_HOURS, WINDOW, blend, blend_weight, log_revisions, quiet_gated, replay, revision_correction
 from oculstorm.augment import newest_hour_error
 
 SPEC = importlib.util.spec_from_file_location("compare_models_anchor", Path(__file__).resolve().parent.parent / "scripts" / "compare_models.py")
@@ -149,3 +149,25 @@ def test_observed_at_first_use_keeps_the_value_seen_two_rows_later(tmp_path):
     # 12:00 is fixed by the commit that adds 14:00 (value 2), 13:00 by the one that adds 15:00 (value 6);
     # the last commit adds no target, so its revisions are never used.
     assert known.to_dict() == {pd.Timestamp("2026-11-14 12:00"): 2.0, pd.Timestamp("2026-11-14 13:00"): 6.0}
+
+
+def test_quiet_gated_uses_the_remedy_only_in_gate_hours_with_a_value():
+    hours = pd.date_range("2018-01-01", periods=5, freq="h")
+    inside = pd.Series([1.0, 2.0, np.nan, 4.0, 5.0], index=hours)
+    outside = pd.Series([-1.0, -2.0, -3.0, -4.0, -5.0], index=hours)
+    gate = pd.Series([True, False, True, True], index=hours[:4])  # the last hour has no gate value: not gated
+    assert quiet_gated(inside, outside, gate).tolist() == [1.0, -2.0, -3.0, 4.0, -5.0]
+
+
+def test_quiet_gated_hour_depends_on_that_hour_only():
+    rng = np.random.default_rng(0)
+    inside, outside = (pd.Series(rng.normal(size=len(HOURS)), index=HOURS) for _ in range(2))
+    gate = pd.Series(rng.random(len(HOURS)) < 0.6, index=HOURS)
+    base = quiet_gated(inside, outside, gate)
+    t = 1000
+    changed_inside, changed_gate = inside.copy(), gate.copy()
+    changed_inside.iloc[t:] += 50.0
+    changed_gate.iloc[t:] = ~changed_gate.iloc[t:]
+    moved = quiet_gated(changed_inside, outside, changed_gate)
+    assert moved.iloc[:t].equals(base.iloc[:t])
+
