@@ -18,6 +18,10 @@ TIMING_VARIANTS = ("add", "replace")  # replace also drops the lag 0 of TIMING_D
 BOYNTON_VARIANTS = ("a", "b")  # a: with the pressure factor, b: without it (issue 66)
 BZ_SPREAD_VARIANTS = ("bz", "b")  # within hour Bz spread from sigma_bz, or from sigma_b / sqrt(3) (issue 95)
 BZ_SPREAD_FLOOR = 0.1  # nT; smaller spreads are raised to this before the expected rectified field
+RELATIVE_PLASMA = ("proton_density", "flow_pressure", "proton_temp", "sqrt_pressure")  # issue 139
+RELATIVE_VARIANTS = ("replace", "add")  # replace drops the plasma levels (variant A), add keeps them (variant B)
+RELATIVE_WINDOW = 24  # hours t-23 .. t of the trailing median
+RELATIVE_MIN_HOURS = 12  # observed hours the trailing median needs, else NaN
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -99,6 +103,18 @@ def bz_spread_terms(df: pd.DataFrame, variant: str = "bz") -> pd.DataFrame:
     return out
 
 
+def relative_terms(x: pd.Series, window: int = RELATIVE_WINDOW, min_hours: int = RELATIVE_MIN_HOURS) -> pd.DataFrame:
+    """Calibration invariant terms of a positive plasma series (issue 139), from hours t-window+1 .. t only.
+
+    rel24 = log(x(t) / median(x(t-window+1) .. x(t))), NaN with fewer than `min_hours` observed
+    hours in the window, and dlog1 = log(x(t) / x(t-1)). A constant factor on x (a monitor that
+    reads 40% high) cancels in both. Values at or below zero count as missing.
+    """
+    x = x.where(x > 0)
+    median = x.rolling(window, min_periods=min_hours).median()
+    return pd.DataFrame({"rel24": np.log(x / median), "dlog1": np.log(x / x.shift(1))}, index=x.index)
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -138,7 +154,7 @@ def build_features(
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
-    hp30: pd.DataFrame | None = None,
+    hp30: pd.DataFrame | None = None, relative_plasma: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -192,7 +208,17 @@ def build_features(
     hp30_mean6 of oculstorm.hp30.hourly_features, built from GFZ Hp30 half hours that start at or
     before t:00 only; all three are added as they are, and hours the frame does not cover get
     NaN. None, the default, adds nothing.
+    relative_plasma (issue 139) adds, for each of RELATIVE_PLASMA, {name}_rel24 with lags
+    0 .. n_lags-1 and {name}_dlog1 at lag 0 (relative_terms: log ratio to the trailing 24 hour
+    median and the 1 hour log change), which do not move when a monitor reads a constant factor
+    too high or too low. "replace" also drops the {name}_lag columns of those four (variant A),
+    "add" keeps them (variant B). Not available with ring_current or boynton "a", which use the
+    pressure level. None, the default, adds nothing (needs the solar wind).
     """
+    if relative_plasma is not None and relative_plasma not in RELATIVE_VARIANTS:
+        raise ValueError(f"relative_plasma must be one of {RELATIVE_VARIANTS} or None")
+    if relative_plasma is not None and (ring_current or boynton == "a"):
+        raise ValueError("relative_plasma cannot be combined with ring_current or boynton 'a'; they use the pressure level")
     if bz_spread is not None and bz_spread not in BZ_SPREAD_VARIANTS:
         raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
     if boynton is not None and boynton not in BOYNTON_VARIANTS:
@@ -259,6 +285,15 @@ def build_features(
                 cols[f"{name}_mean2"] = drivers[name].rolling(2, min_periods=1).mean()
                 if timing_robust == "replace":
                     del cols[f"{name}_lag0"]
+        if relative_plasma is not None:
+            for name in RELATIVE_PLASMA:
+                terms = relative_terms(drivers[name])
+                for lag in range(n_lags):
+                    cols[f"{name}_rel24_lag{lag}"] = terms["rel24"].shift(lag)
+                cols[f"{name}_dlog1"] = terms["dlog1"]
+                if relative_plasma == "replace":
+                    for lag in range(n_lags):
+                        del cols[f"{name}_lag{lag}"]
         cols["f107"] = df["f107"]
         if monitor_position is not None:
             observed = df["bz_gsm"].notna()
