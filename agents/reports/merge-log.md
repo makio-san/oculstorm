@@ -171,3 +171,9 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-10T16:47Z | #146 | agents/experimenter-2026-12-09 | 5000fe0 | skipped | still conflicts with main 652a71a (scripts/compare_models.py); commented |
 | 2026-12-10T16:47Z | #117 | agents/experimenter-2026-12-06-2 | 6484284 | skipped | still conflicts with main 652a71a (scripts/train_xgb.py); commented |
 | 2026-12-10T16:47Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | not a candidate: label agents:rejected, newest verdict is reject for this head |
+| 2026-12-11T10:24Z | #117 | agents/experimenter-2026-12-06-2 | 45d2224 | merged | approved head, gates hold, 329 tests pass on merged result |
+| 2026-12-11T10:25Z | #146 | agents/experimenter-2026-12-09 | 480c2cf | merged | approved head, gates hold, 335 tests pass, live forecast finite, live run 48763511912 success |
+| 2026-12-11T10:27Z | #147 | agents/experimenter-2026-12-09-2 | b882dfd | skipped | conflicts with main 779d0d7 (scripts/train_xgb.py) after #117; commented |
+| 2026-12-11T10:28Z | #161 | agents/experimenter-2026-12-11 | 00f6c7b | merged | approved head, gates hold, 340 tests pass, live forecast finite, live run 48763913217 success |
+| 2026-12-11T10:29Z | #162 | agents/experimenter-2026-12-11-2 | a22bdb3 | merged | approved head, gates hold, 344 tests pass on merged result |
+| 2026-12-11T10:30Z | #163 | agents/experimenter-2026-12-11-3 | cbf3062 | skipped | conflicts with main 9c2aaf7 (oculstorm/anchor.py, scripts/compare_models.py) after #161; commented |
