@@ -10,6 +10,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --monitor-position [--out PATH]
        python scripts/compare_models.py --hp30-driver [--no-realtime-copy] [--out PATH]
        python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
+       python scripts/compare_models.py --kyoto-anchor [--ground-cache DIR] [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -60,6 +61,10 @@ copies is instead rebuilt as the settled previous hour plus the hourly change of
 magnetometers (oculstorm.ground_dst), downloaded for the validation years into --ground-cache (by
 default a scratch directory under data/raw/ that is deleted at the end). The input gate of the issue
 is applied to the chosen ground variant before any model is scored.
+With --kyoto-anchor (experiment, validation only, issue 140) the newest Dst hour of the issue 30
+copy is rebuilt from the Kyoto station set (KAK, HON, SJG and, for the offline bound, HER) of the
+INTERMAGNET GIN service with the Kyoto mean cosine normalisation and the scale fixed at 1, and the
+production models fed it are compared with the same models fed the uncorrected copy.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -1815,6 +1820,210 @@ def ground_anchor_experiment(out_path: Path, cache: Path | None, variant: str = 
         print(f"  meets bar {block['meets_policy_bar']}")
 
 
+KYOTO_SETS = {"kyoto3": ("KAK", "HON", "SJG"), "kyoto4": ("KAK", "HON", "SJG", "HER")}
+
+
+def kyoto_ground(hours: pd.DatetimeIndex, settled: pd.Series, cache: Path) -> dict:
+    """Kyoto station rebuilds of the newest Dst hour on `hours` and the checks of their input error (issue 140)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from oculstorm.ground_dst import (SQ_DAYS, STATIONS_KYOTO, clean_change, dipole_latitude, fit_scale, gin_hourly_series,
+                                      hourly_change, kyoto_change, rebuild, remove_sq)
+    from oculstorm.ground_input_check import error_stats
+
+    warmup = (hours[0] - pd.Timedelta(days=SQ_DAYS + 8)).strftime("%Y-%m-01")  # Sq days and the previous hour of the first hour
+    end = str(hours[-1] + pd.Timedelta(hours=1))
+    assert pd.Timestamp(end) <= pd.Timestamp("2021-01-01"), "issue 140 reads the validation years only"
+    latitudes = {name: dipole_latitude(*STATIONS_KYOTO[name]) for name in STATIONS_KYOTO}
+    with ThreadPoolExecutor(len(STATIONS_KYOTO)) as pool:  # one station per thread, months in order
+        fetched = dict(zip(STATIONS_KYOTO, pool.map(lambda n: gin_hourly_series(n, warmup, end, cache), STATIONS_KYOTO)))
+    hourly = {name: series for name, (series, _) in fetched.items()}
+    data_types = {name: kinds for name, (_, kinds) in fetched.items()}
+    cleaned = {}
+    for name in STATIONS_KYOTO:  # issue 127 cleaning, unchanged: spikes and Sq on the cosine scaled change
+        cosine = np.cos(np.radians(latitudes[name]))
+        cleaned[name] = (remove_sq(clean_change(hourly_change(hourly[name]) / cosine)) * cosine).reindex(hours)
+    target_change = settled - settled.shift(1)
+    halves = [("2017-2018", hours < "2019-01-01"), ("2019-2020", hours >= "2019-01-01")]
+
+    ground, rebuilt, scales = {}, {}, {}
+    for set_name, names in KYOTO_SETS.items():
+        g = kyoto_change({n: cleaned[n] for n in names}, latitudes)
+        ground[set_name] = g
+        rebuilt[f"{set_name}, scale 1"] = rebuild(settled, g, 1.0)
+        scale = pd.Series(np.nan, index=hours)
+        scales[set_name] = {}
+        for (fit_name, fit_mask), (score_name, score_mask) in [(halves[0], halves[1]), (halves[1], halves[0])]:
+            s = fit_scale(target_change[fit_mask], g[fit_mask])
+            scale[score_mask] = s
+            scales[set_name][f"fit {fit_name}, score {score_name}"] = round(s, 4)
+        rebuilt[f"{set_name}, fitted scale"] = rebuild(settled, g, scale.to_numpy())
+    rebuilt["no ground change (Dst(t-1))"] = settled.shift(1)
+
+    errors = {name: r - settled for name, r in rebuilt.items()}
+    common = errors["kyoto3, scale 1"].notna()
+    checks = {name: error_stats(e, settled) for name, e in errors.items()}
+    checks["no ground change (Dst(t-1)), on the kyoto3 hours"] = error_stats(errors["no ground change (Dst(t-1))"].where(common), settled)
+    checks["kyoto4, scale 1, on the kyoto3 hours"] = error_stats(errors["kyoto4, scale 1"].where(common), settled)
+    in_hours = lambda x: x.reindex(hours)  # noqa: E731
+    per_station = {name: {"dipole_latitude": round(latitudes[name], 2),
+                          "hourly_means": int(in_hours(hourly[name]).notna().sum()),
+                          "changes_after_cleaning": int(cleaned[name].notna().sum()),
+                          "corr_cleaned_with_dst_change": round(float(cleaned[name].corr(target_change)), 4),
+                          "data_types": sorted(set(data_types[name].values())),
+                          "months_without_data": [m for m, c in in_hours(hourly[name]).groupby(hours.to_period("M")).count().items()
+                                                  if c == 0]}
+                   for name in STATIONS_KYOTO}
+    for name in per_station:
+        per_station[name]["months_without_data"] = [str(m) for m in per_station[name]["months_without_data"]]
+    stations_per_hour = pd.DataFrame({n: cleaned[n] for n in KYOTO_SETS["kyoto4"]}).notna().sum(axis=1)
+    alignment = {name: {f"lag {lag}": round(float(g.corr(target_change.shift(-lag))), 4) for lag in (-1, 0, 1)}
+                 for name, g in ground.items()}
+    return {"rebuilt": rebuilt, "scales": scales, "alignment": alignment, "per_station": per_station, "checks": checks,
+            "stations_per_hour": {str(k): int(v) for k, v in stations_per_hour.value_counts().sort_index().items()},
+            "coverage": {"hours": len(hours), **{name: int(r.notna().sum()) for name, r in rebuilt.items()}}}
+
+
+def kyoto_anchor_experiment(out_path: Path, cache: Path | None) -> None:
+    """Validation only: production models fed the newest Dst hour rebuilt from the Kyoto stations (issue 140).
+
+    Baseline is production as it runs live: the same models fed the uncorrected quick-look copy of issue 30.
+    Candidates are the same models fed Dst_in(t) = Dst(t-1) + s * G(t), G the Kyoto normalised, issue 127
+    cleaned change of KAK, HON, SJG (kyoto3, live feasible) or plus HER (kyoto4, offline bound), s = 1 as the
+    issue fixes it; the fitted scale is reported for the input only. Where no station has the hour, the
+    uncorrected quick-look value is kept.
+    """
+    import shutil
+    import tempfile
+    from oculstorm.anchor import revision_correction
+    from oculstorm.augment import NEWEST_ERROR, newest_hour_error
+    from oculstorm.data import TEST_START, VAL_START, load_hourly
+    from oculstorm.metrics import paired_comparison
+
+    started = time.time()
+    seed = 12345  # the issue 30 validation copy
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    settled = load_hourly()["dst"].reindex(hours).astype(float)
+    scratch = cache is None
+    if scratch:
+        (ROOT / "data" / "raw").mkdir(parents=True, exist_ok=True)
+        cache = Path(tempfile.mkdtemp(prefix="ground_kyoto_", dir=ROOT / "data" / "raw"))
+    try:
+        ground = kyoto_ground(hours, settled, cache)
+    finally:
+        if scratch:
+            shutil.rmtree(cache, ignore_errors=True)
+    download_seconds = round(time.time() - started)
+    for name, check in ground["checks"].items():
+        print(f"{name}: {check}")
+    print(f"scales {ground['scales']}\nalignment {ground['alignment']}\nper station {ground['per_station']}")
+
+    error = newest_hour_error(hours, seed)
+    inputs = {"anchor 59": error - revision_correction(error)["e_hat"]}
+    for set_name in KYOTO_SETS:
+        e = ground["rebuilt"][f"{set_name}, scale 1"] - settled
+        inputs[f"{set_name} s1"] = e.where(e.notna(), error)
+    families = ["gru", "xgboost"]
+    raw = validation_predictions(error)
+    oracle = validation_predictions()
+    runs = {name: validation_predictions(e) for name, e in inputs.items()}
+    frame = pd.DataFrame({"observed": raw["observed"], "persistence": raw["persistence"]})
+    for m in families:
+        frame[m] = raw[m]
+        frame[f"{m} oracle"] = oracle[m]
+        for name in inputs:
+            frame[f"{m} {name}"] = runs[name][m]
+    frame = frame.dropna()
+    assert frame.index.max() < pd.Timestamp(TEST_START)
+
+    y = frame["observed"].to_numpy()
+    comparisons, bar = {}, {}
+    for m in families:
+        comparisons[m] = {}
+        for name in [*inputs, "oracle"]:
+            c = paired_comparison(y, frame["persistence"], frame[m], frame[f"{m} {name}"])
+            comparisons[m][name] = c
+            if name in ("anchor 59", "oracle"):
+                continue
+            d_all, d_storm = c["all"], c["storm (Dst <= -50)"]
+            overall = d_all["mse_change_pct"] <= -2 and d_all["rmse_difference_ci95"][1] < 0
+            storm = (d_storm["mse_change_pct"] <= -3 and d_storm["rmse_difference_ci95"][1] < 0
+                     and d_all["mse_change_pct"] <= 1)
+            bar[f"{m} {name}"] = {"overall": bool(overall), "storm": bool(storm), "passes": bool(overall or storm)}
+
+    def regression(m: str, name: str, regime: str) -> bool:
+        """The interval of the MSE change excludes zero on the worse side."""
+        return comparisons[m][name][regime]["mse_change_pct_ci95"][0] > 0
+
+    storm_guard = {f"{m} {name}": {"storm regression": regression(m, name, "storm (Dst <= -50)"),
+                                   "intense regression": regression(m, name, "intense (Dst <= -100)")}
+                   for m in families for name in inputs if name != "anchor 59"}
+    passed = {k for k, v in bar.items() if v["passes"]}
+    primary = [f"{m} kyoto3 s1" for m in families]
+    promising = any(k in passed and not any(storm_guard[k].values()) for k in primary)
+    if promising:
+        result = "promising"
+    elif any(k in passed for k in primary):  # as issue 127: the bar is met overall, but storm or intense hours regress
+        result = "needs-human: kyoto3 meets the retrain policy bar overall, but storm or intense hours regress with intervals excluding zero"
+    else:
+        result = "no-gain"
+    report = {
+        "issue": 140,
+        "title": "Rebuild the newest Dst hour from the Kyoto station set with the Kyoto normalisation and scale 1",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used; ground data from "
+                "the INTERMAGNET GIN web service at BGS (publicationState best-avail, which is definitive for these years, not "
+                "the first reported real-time minutes), downloaded for 2016-11 to 2020-12 only and deleted after the run",
+        "scope": "validation 2017 to 2020 only, as assigned; the issue's step 1 input gate on 2010 to 2016 was not run",
+        "recipe": {
+            "ground change": "per station the change of the hourly mean H (sqrt(X^2 + Y^2)), issue 127 cleaning unchanged "
+                             "(changes above 50 nT after the cosine dropped, minus the median change at the same UT hour of "
+                             "the previous 27 days), then G(t) = mean_i(dH_i(t)) / mean_i(cos(dipole latitude_i)) over the "
+                             "stations that have hour t (oculstorm.ground_dst.kyoto_change)",
+            "kyoto3": "KAK, HON, SJG: the set the real-time service has today",
+            "kyoto4": "KAK, HON, SJG, HER: offline upper bound, HER is not on the real-time service now",
+            "kakioka minutes": "KAK hourly mean of t:00 to t:50 only, what the live run at about t+1:08 can see",
+            "rebuild": "Dst_in(t) = Dst(t-1) + s * G(t) with s = 1; where no station has the hour the uncorrected quick-look "
+                       "value of the copy is kept",
+            "fitted scale": "s fitted through the origin on one half of validation and applied to the other, input check only",
+            "hour convention": "G(t) from the minutes t:00 to t:59 (t:50 for KAK), the OMNI hour labelled t; 45 valid minutes",
+        },
+        "baseline": f"production: the same models fed the uncorrected issue 30 copy (oculstorm.augment.newest_hour_error, seed "
+                    f"{seed}, mean {NEWEST_ERROR[0]:g} nT, sd {NEWEST_ERROR[1]:g} nT, coefficient {NEWEST_ERROR[2]:g}); "
+                    "persistence is the uncorrected quick-look value",
+        "references": {"anchor 59": "issue 59 variant A correction of the same copy",
+                       "oracle": "the settled Dst(t): the ceiling",
+                       "issue 127 cleaned (USGS HON, SJG, GUA, fitted scale)": "reports/experiments/127-ground-anchor-validation.json"},
+        "per_station": ground["per_station"],
+        "stations_per_hour_kyoto4": ground["stations_per_hour"],
+        "coverage": ground["coverage"],
+        "alignment": ground["alignment"],
+        "fitted_scales": ground["scales"],
+        "input_error_vs_settled_dst": ground["checks"],
+        "rmse_newest_input": {name: round(float(np.sqrt(np.nanmean(e**2))), 3) for name, e in {"uncorrected": error, **inputs}.items()},
+        "n_hours": len(frame),
+        "comparisons_vs_production": comparisons,
+        "bootstrap": {"method": "oculstorm.metrics.paired_comparison", "block_hours": 168, "resamples": 2000, "seed": 0},
+        "promising_bar": "retrain policy against production: overall MSE at least 2% lower, or storm MSE at least 3% lower with "
+                         "overall at most 1% higher, intervals excluding zero; the issue adds that storm and intense hours must "
+                         "not regress with an interval excluding zero (storm_guard), otherwise agents:needs-human as issue 127",
+        "meets_retrain_policy_bar": bar,
+        "storm_guard": storm_guard,
+        "result": result,
+    }
+    report["seconds"] = {"download_and_inputs": download_seconds, "total": round(time.time() - started)}
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+
+    print(f"input rmse {report['rmse_newest_input']}")
+    for m in families:
+        for name, c in comparisons[m].items():
+            print(f"{m} {name}: " + "  ".join(f"{r} {v['mse_change_pct']:+.2f}% {v['mse_change_pct_ci95']}" for r, v in c.items()
+                                              if v.get("n_hours")))
+    print(f"bar {bar}\nstorm guard {storm_guard}\nresult {report['result']}\nwrote {out_path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -1830,8 +2039,9 @@ def main() -> None:
     parser.add_argument("--no-realtime-copy", action="store_true", help="with --hp30-driver: score clean validation only, skip the real-time ACE copy")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
-    parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor in DIR (default: a scratch directory under data/raw/, deleted after the run)")
-    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend, --monitor-position or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json, 135-monitor-position.json or 119-ground-anchor.json)")
+    parser.add_argument("--kyoto-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the Kyoto stations of INTERMAGNET with scale 1 at 1 hour (issue 140)")
+    parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor or --kyoto-anchor in DIR (default: a scratch directory under data/raw/, deleted after the run)")
+    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend, --monitor-position, --kyoto-anchor or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json, 135-monitor-position.json, 140-kyoto-stations-anchor.json or 119-ground-anchor.json)")
     args = parser.parse_args()
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
@@ -1856,6 +2066,9 @@ def main() -> None:
         return
     if args.hp30_driver:
         hp30_experiment(args.out or REPORTS / "experiments" / "136-hp30-ground-driver.json", realtime=not args.no_realtime_copy)
+        return
+    if args.kyoto_anchor:
+        kyoto_anchor_experiment(args.out or REPORTS / "experiments" / "140-kyoto-stations-anchor.json", args.ground_cache)
         return
     if args.ground_anchor:
         default = "127-ground-anchor-validation.json" if args.ground_variant == "cleaned" else "119-ground-anchor.json"
