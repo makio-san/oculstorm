@@ -207,3 +207,57 @@ def test_newest_flag_refuses_options_it_does_not_combine_with(extra, monkeypatch
     monkeypatch.setattr("sys.argv", ["train_xgb.py", "--dst-newest-flag", "1", *extra])
     with pytest.raises(SystemExit):
         train_xgb.main()
+
+
+def test_revision_inputs_are_off_by_default_and_zero_on_clean_rows():
+    from oculstorm.anchor import revision_inputs
+
+    args = train_xgb.build_parser().parse_args([])
+    assert args.revision_inputs is None
+    df = _table()
+    X, _ = build_features(df, newest_flag=0.0)
+    Xr, _ = build_features(df, newest_flag=0.0, revision=revision_inputs(pd.Series(0.0, index=df.index[:0]), "both"))
+    assert Xr.drop(columns=["dst_prev_revision", "dst_revision_mean"]).equals(X)
+    assert (Xr[["dst_prev_revision", "dst_revision_mean"]] == 0).all().all()
+    zeros = revision_inputs(pd.Series(0.0, index=df.index), "both")
+    assert (zeros == 0).all().all()
+    assert list(revision_inputs(pd.Series(0.0, index=df.index), "prev").columns) == ["dst_prev_revision"]
+
+
+@NEGATIVE_PRESSURE
+def test_prev_revision_of_row_t_does_not_see_the_error_of_hour_t():
+    """Issue 158: shifting the copy error of hour t (and later) leaves the revision inputs of row t unchanged."""
+    from oculstorm.anchor import MIN_HOURS, revision_inputs
+
+    df = _table()
+    error = newest_hour_error(df.index, seed=7)
+    t = df.index[500]
+    base = revision_inputs(error, "both")
+    assert base.loc[t, "dst_prev_revision"] == pytest.approx(error.iloc[499])
+    assert (base.iloc[:MIN_HOURS] == 0).all().all()
+    shifted = error.copy()
+    shifted[shifted.index >= t] += 50.0
+    moved = revision_inputs(shifted, "both")
+    assert moved.loc[:t].equals(base.loc[:t])
+    assert moved.iloc[501]["dst_prev_revision"] != base.iloc[501]["dst_prev_revision"]
+    Xb, _ = build_features(df, newest_dst_error=error, newest_flag=1.0, revision=base, require_target=False)
+    Xc, _ = build_features(_corrupt_after(df, t), newest_dst_error=shifted, newest_flag=1.0, revision=moved, require_target=False)
+    cols = ["dst_prev_revision", "dst_revision_mean"]
+    assert Xb.loc[:t, cols].equals(Xc.loc[:t, cols])
+
+
+def test_revised_copies_carry_the_error_of_the_previous_hour():
+    df = _table()
+    X, y = train_xgb.noisy_copies(df, copies=1, horizon=1, flag=True, revision="both")
+    X_flag, y_flag = train_xgb.noisy_copies(df, copies=1, horizon=1, flag=True)
+    assert y.equals(y_flag) and X.drop(columns=["dst_prev_revision", "dst_revision_mean"]).equals(X_flag)
+    late = X.index[X.index > df.index[100]]
+    expected = newest_hour_error(df.index, seed=1).shift(1).reindex(late)
+    assert np.allclose(X.loc[late, "dst_prev_revision"], expected, atol=1e-4)
+
+
+@pytest.mark.parametrize("argv", [["--revision-inputs", "both"], ["--revision-inputs", "prev", "--dst-newest-noise", "1"]])
+def test_revision_inputs_need_the_flag(argv, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["train_xgb.py", *argv])
+    with pytest.raises(SystemExit):
+        train_xgb.main()
