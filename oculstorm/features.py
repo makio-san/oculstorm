@@ -138,7 +138,7 @@ def build_features(
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
-    hp30: pd.DataFrame | None = None,
+    hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -168,6 +168,10 @@ def build_features(
     on clean rows, the error level on rows built with newest_dst_error, so the model can be
     told whether the newest Dst hour is settled. It is known at issue time and depends on no
     data. None, the default, adds no column.
+    revision (issue 158) is a frame indexed by hour with the columns of
+    oculstorm.anchor.revision_inputs (dst_prev_revision, and dst_revision_mean with variant
+    "both"), built from the revisions of hours t-1 and earlier; they are added as they are and
+    hours the frame does not cover get 0 (clean, settled rows). None, the default, adds nothing.
     boynton (issue 66) adds the Boynton et al. (2011) coupling function with lags 0 .. n_lags-1
     and 3 and 12 hour means, like newell: "a" is p^(1/2) V^(4/3) BT sin^6(theta/2) with p the
     flow pressure, "b" leaves out p^(1/2). None, the default, adds nothing (needs the solar wind).
@@ -236,6 +240,9 @@ def build_features(
             cols[name] = hp30[name].reindex(df.index).astype("float64")
     if newest_flag is not None:
         cols["dst_newest_unsettled"] = pd.Series(float(newest_flag), index=df.index)
+    if revision is not None:
+        for name in revision.columns:
+            cols[name] = revision[name].reindex(df.index).astype("float64").fillna(0.0)
 
     if use_solar_wind:
         drivers = pd.concat([df[SOLAR_WIND], _coupling(df, boynton)]
