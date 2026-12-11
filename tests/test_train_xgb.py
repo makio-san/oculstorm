@@ -236,6 +236,54 @@ def test_ace_train_rows_downloads_the_train_years_and_keeps_only_training_rows(m
     assert not cache.exists()
 
 
+def test_monotone_is_off_by_default_and_adds_no_params():
+    args = train_xgb.build_parser().parse_args([])
+    assert args.monotone is None and args.max_bin == train_xgb.MAX_BIN
+    assert train_xgb.monotone_constraints(["vbs_lag0", "bz_gsm_lag0"], args.monotone) == {}
+
+
+def test_monotone_constraints_follow_the_physical_sign():
+    cols = ["dst_lag0", "dst_lag1", "dst_diff1", "vbs_lag0", "vbs_mean12", "vbs_ewm8", "newell_lag3", "electric_field_lag0",
+            "bz_gsm_lag0", "bz_gsm_mean3", "by_gsm_lag0", "flow_pressure_lag0", "flow_speed_lag0", "proton_density_lag0"]
+    drivers = train_xgb.monotone_constraints(cols, "drivers")
+    assert drivers == {"vbs_lag0": -1, "vbs_mean12": -1, "vbs_ewm8": -1, "newell_lag3": -1, "electric_field_lag0": -1,
+                       "bz_gsm_lag0": 1, "bz_gsm_mean3": 1}
+    assert train_xgb.monotone_constraints(cols, "drivers_dst") == {**drivers, "dst_lag0": -1}
+    with pytest.raises(ValueError):
+        train_xgb.monotone_constraints(cols, "everything")
+
+
+def test_monotone_fit_is_non_increasing_in_a_southward_driver():
+    X, y = _frame()
+    rng = np.random.default_rng(1)
+    X["vbs_lag0"] = rng.gamma(1.0, 1.0, len(X)).astype("float32")
+    y = y - 2 * X["vbs_lag0"] + np.where(X["vbs_lag0"] > 2, 3 * rng.normal(size=len(X)), 0)
+    keep = y.notna()
+    X, y = X[keep], y[keep]
+    params = {**train_xgb.PARAMS, "n_estimators": 50, "early_stopping_rounds": 10,
+              "monotone_constraints": train_xgb.monotone_constraints(X.columns, "drivers")}
+    model, _, _ = train_xgb.fit(X, y, params=params, test=False)
+    rows = train_xgb.split(X)[1].iloc[:200]
+    grid = np.linspace(0, 6, 13)
+    change = np.stack([model.predict(rows.assign(vbs_lag0=np.float32(v))) for v in grid], axis=1)
+    assert (np.diff(change, axis=1) <= 1e-6).all()
+
+
+def test_main_validation_only_runs_with_monotone(monkeypatch, capsys):
+    X, y = _frame()
+    keep = y.notna()
+    X, y = X[keep], y[keep]
+    X = X.assign(vbs_lag0=np.float32(0.5), bz_gsm_lag0=np.float32(-1.0))
+    monkeypatch.setitem(train_xgb.PARAMS, "n_estimators", 5)
+    monkeypatch.setitem(train_xgb.PARAMS, "early_stopping_rounds", 2)
+    monkeypatch.setattr(train_xgb, "load_hourly", lambda: None)
+    monkeypatch.setattr(train_xgb, "build_features", lambda *a, **k: (X, y))
+    monkeypatch.setattr(train_xgb.sys, "argv", ["train_xgb.py", "--validation-only", "--monotone", "drivers_dst", "--max-bin", "1024"])
+    train_xgb.main()
+    out = capsys.readouterr().out
+    assert "monotone_constraints" in out and "max_bin" in out and "Validation:" in out
+
+
 def test_symh_trend_is_off_by_default_and_needs_validation_only():
     parser = train_xgb.build_parser()
     assert not parser.parse_args([]).symh_trend
