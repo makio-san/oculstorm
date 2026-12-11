@@ -171,3 +171,8 @@ def test_quiet_gated_hour_depends_on_that_hour_only():
     moved = quiet_gated(changed_inside, outside, changed_gate)
     assert moved.iloc[:t].equals(base.iloc[:t])
 
+
+def test_gate_is_off_by_default():
+    source = Path(compare_models.__file__).read_text()
+    assert 'add_argument("--gate", choices=GATES, default="none"' in source
+    assert compare_models.GATES[0] == "none"
