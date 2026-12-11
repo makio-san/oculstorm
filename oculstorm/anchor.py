@@ -86,3 +86,25 @@ def replay(log: pd.DataFrame, b: dict, window: int = WINDOW, min_hours: int = MI
     for column, coef in b.items():
         out[column] = log[column].to_numpy(dtype=float) - float(coef) * e_row
     return out
+
+
+REVISION_INPUTS = ("both", "prev")  # issue 158: r(t-1) and m(t), or r(t-1) only (variant R0)
+
+
+def revision_inputs(revisions: pd.Series, variant: str = "both", window: int = WINDOW, min_hours: int = MIN_HOURS) -> pd.DataFrame:
+    """Model inputs known at issue time from the revisions of earlier newest hours (issue 158).
+
+    dst_prev_revision(t) is r(t-1), the revision of the previous newest hour, and with variant
+    "both" dst_revision_mean(t) is m(t) of revision_correction, the online mean of r(t-1) and
+    earlier. Both are 0 where fewer than `min_hours` past revisions exist (as e_hat) and where
+    r(t-1) is missing, so a series of zeros (clean rows) gives zeros. Row t never reads r(t) or
+    any later hour.
+    """
+    if variant not in REVISION_INPUTS:
+        raise ValueError(f"variant must be one of {REVISION_INPUTS}")
+    past = revisions.astype(float).shift(1)  # at row t: r(t-1)
+    enough = past.rolling(window, min_periods=1).count() >= min_hours
+    out = pd.DataFrame({"dst_prev_revision": past.where(enough, 0.0).fillna(0.0)}, index=revisions.index)
+    if variant == "both":
+        out["dst_revision_mean"] = revision_correction(revisions, window, min_hours)["m"].where(enough, 0.0)
+    return out

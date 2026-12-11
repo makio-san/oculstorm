@@ -5,7 +5,8 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--colsample-bytree C] [--n-estimators T] [--seed S] [--objective {squarederror,pseudohuber,absolute}]
        [--huber-slope D] [--dst-offset-aug K] [--sw-noise-aug LEVEL] [--sw-noise-copies K]
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
-       [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
+       [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--revision-inputs {both,prev}]
+       [--driver-block {all,imf,no-density}]
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
@@ -22,7 +23,10 @@ start from Dst(t-S), so the persistence rows are S+H hour persistence;
 --dst-newest-noise K trains on K extra copies of the train years whose newest Dst hour carries
 an AR(1) error and adds _nnK; --dst-newest-flag K trains on the same copies and adds the
 feature dst_newest_unsettled (0 on clean rows, the error level of the copy on noisy rows) and
-the tag _nfK.
+the tag _nfK. --revision-inputs both (issue 158, needs --dst-newest-flag) also adds
+dst_prev_revision, the error of the previous newest hour r(t-1), and dst_revision_mean, its online
+mean m(t) (oculstorm.anchor.revision_inputs), built from the error series of each noisy copy and 0
+on clean rows, and the tag _rvm; prev adds dst_prev_revision only and the tag _rv.
 --driver-block imf drops every feature that needs the plasma (speed, density, temperature and what is
 derived from them) and adds the tag _imf; no-density drops density, temperature and pressure only and
 adds _nodens (issue 65, see oculstorm/reduced.py); the default all is the production feature set.
@@ -80,6 +84,7 @@ import xgboost as xgb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from oculstorm.anchor import REVISION_INPUTS, revision_inputs  # noqa: E402
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import (  # noqa: E402
@@ -206,13 +211,15 @@ NOISE_LEVELS = (1.0, 0.5)  # share of the newest hour error in the first and the
 def noisy_copies(
     df: pd.DataFrame, copies: int, horizon: int, n_lags: int = N_LAGS, seed: int = 1,
     memory: tuple[float, ...] = (), gap_age: bool = False, flag: bool = False, boynton: str | None = None,
-    bz_spread: str | None = None, timing_robust: str | None = None,
+    bz_spread: str | None = None, timing_robust: str | None = None, revision: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Train years of `copies` copies whose newest Dst hour carries an AR(1) error (issue 30), features and target.
 
     Copy k uses NOISE_LEVELS[k] of the error. With flag=True (issue 49) every copy also gets
     the column dst_newest_unsettled set to its error level. Only the Dst(t) seen from row t is wrong; the
     older lags and the target are clean. Only rows before the validation years are returned.
+    With revision set to a variant of oculstorm.anchor.revision_inputs (issue 158) every copy
+    also gets the revision inputs of its own error series: row t sees the error of hour t-1.
     """
     if not 0 <= copies <= len(NOISE_LEVELS):
         raise ValueError(f"at most {len(NOISE_LEVELS)} noisy copies")
@@ -221,7 +228,8 @@ def noisy_copies(
         error = newest_hour_error(df.index, seed + k, NOISE_LEVELS[k])
         X_k, y_k = build_features(df, horizon=horizon, n_lags=n_lags, memory=memory, gap_age=gap_age, newest_dst_error=error,
                                   newest_flag=NOISE_LEVELS[k] if flag else None, boynton=boynton, bz_spread=bz_spread,
-                                  timing_robust=timing_robust)
+                                  timing_robust=timing_robust,
+                                  revision=revision_inputs(error, revision) if revision else None)
         parts.append((split(X_k)[0], split(y_k)[0]))
     return pd.concat([p[0] for p in parts]), pd.concat([p[1] for p in parts])
 
@@ -345,6 +353,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="train on K extra copies of the train years with an AR(1) error on the newest Dst hour (0 = off)")
     parser.add_argument("--dst-newest-flag", type=int, default=0, metavar="K", choices=range(len(NOISE_LEVELS) + 1),
                         help="as --dst-newest-noise K, plus the feature dst_newest_unsettled: 0 on clean rows, the error level on the copies (0 = off)")
+    parser.add_argument("--revision-inputs", choices=REVISION_INPUTS, default=None,
+                        help="with --dst-newest-flag, add the error of the previous newest hour (prev) and its online mean (both), "
+                             "0 on clean rows (issue 158); off by default")
     parser.add_argument("--driver-block", choices=list(DRIVER_BLOCKS), default="all",
                         help="solar wind features kept: all (default, production), imf (no plasma) or no-density")
     parser.add_argument("--boynton", choices=BOYNTON_VARIANTS, default=None,
@@ -392,6 +403,8 @@ def main() -> None:
         parser.error("--dst-newest-noise and --dst-newest-flag cannot be combined; the flag option adds the same copies")
     if args.dst_newest_flag and args.dst_offset_aug:
         parser.error("--dst-newest-flag cannot be combined with --dst-offset-aug")
+    if args.revision_inputs and not args.dst_newest_flag:
+        parser.error("--revision-inputs needs --dst-newest-flag; the revisions come from its noisy copies")
     if args.backtest_shift and args.fixed_trees:
         parser.error("--backtest-shift and --fixed-trees are separate runs")
     backtest = args.backtest_shift or args.fixed_trees
@@ -418,6 +431,9 @@ def main() -> None:
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
+    revision = args.revision_inputs
+    if revision:  # clean rows: every revision is 0
+        flag_feature["revision"] = revision_inputs(pd.Series(0.0, index=pd.DatetimeIndex([], name="time")), revision)
     h, peak, n_lags = args.horizon, args.storm_weight, args.n_lags
     params = {**PARAMS, **{name: getattr(args, name) for name in TUNABLE}, **objective_params(args.objective, args.huber_slope),
               **(quantile_params() if args.quantiles else {})}
@@ -432,6 +448,7 @@ def main() -> None:
     variant += "_age" if args.gap_age else ""
     variant += {"all": "", "imf": "_imf", "no-density": "_nodens"}[args.driver_block]
     variant += (f"_ds{skip}" if skip else "") + (f"_nf{flagged}" if flagged else f"_nn{newest}" if newest else "")
+    variant += {None: "", "both": "_rvm", "prev": "_rv"}[revision]
     variant += f"_by{args.boynton}" if args.boynton else ""
     variant += f"_bzs{args.bz_spread}" if args.bz_spread else ""
     timing = args.timing_robust
@@ -488,9 +505,11 @@ def main() -> None:
     if gapped:
         print(f"gap augmentation: rate {args.gap_aug_rate:g}, {len(gapped)} copies of the training years, {sum(len(x) for x, _ in gapped):,} extra rows")
     newest_rows = [noisy_copies(df, newest, h, n_lags, memory=memory, gap_age=args.gap_age, flag=bool(flagged),
-                                boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing)] if newest else []
+                                boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing,
+                                revision=revision)] if newest else []
     if newest_rows:
-        print(f"newest hour noise: {newest} copies, {len(newest_rows[0][0]):,} extra train rows" + (", flagged" if flagged else ""))
+        print(f"newest hour noise: {newest} copies, {len(newest_rows[0][0]):,} extra train rows" + (", flagged" if flagged else "")
+              + (f", revision inputs {revision}" if revision else ""))
     if skip:
         print(f"Dst history ends at t-{skip}: persistence below is Dst(t-{skip}), {skip + h} hours before the target")
     extra = offset + noisy + gapped + newest_rows
@@ -564,6 +583,7 @@ def main() -> None:
         "dst_skip": skip,
         "dst_newest_noise": args.dst_newest_noise,
         "dst_newest_flag": flagged,
+        "revision_inputs": revision,
         "driver_block": args.driver_block,
         "boynton": args.boynton,
         "bz_spread": args.bz_spread,
