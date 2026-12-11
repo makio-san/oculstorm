@@ -66,7 +66,16 @@ def fit_error_pool(omni: pd.DataFrame, realtime: pd.DataFrame, block: int = BLOC
     starts, cells = starts[keep], cells[keep]
     by_cell = {int(c): starts[cells == c] for c in np.unique(cells)}
     return {"residual": residual, "starts": starts, "by_cell": by_cell, "edges": edges, "block": block, "bins": bins,
-            "columns": list(RAW_INPUTS)}
+            "columns": list(RAW_INPUTS), "cell_mean": {c: block_mean(residual, s, block) for c, s in by_cell.items()},
+            "mean": block_mean(residual, starts, block)}
+
+
+def block_mean(residual: np.ndarray, starts: np.ndarray, block: int) -> np.ndarray:
+    """Mean residual per input over every hour of the blocks that begin at `starts` (issue 159 centering)."""
+    if not len(starts):
+        return np.zeros(residual.shape[1])
+    rows = (np.asarray(starts)[:, None] + np.arange(block)[None, :]).ravel()
+    return residual[rows].mean(axis=0)
 
 
 def cell_of(bz, speed, edges: dict, bins: int) -> np.ndarray:
@@ -76,13 +85,20 @@ def cell_of(bz, speed, edges: dict, bins: int) -> np.ndarray:
     return np.where(np.isfinite(bz) & np.isfinite(speed), cell, -1)
 
 
-def draw(realtime: pd.DataFrame, pool: dict, k: int, seed: int = 0, phase: bool = True) -> list[pd.DataFrame]:
+def draw(realtime: pd.DataFrame, pool: dict, k: int, seed: int = 0, phase: bool = True,
+         scale: float = 1.0, sign: int = 1, centered: bool = False) -> list[pd.DataFrame]:
     """K perturbed copies of `realtime` (raw inputs), pressure and electric field recomputed.
 
     For each block of `pool['block']` hours the residual block comes from the train year cell of
     the real-time Bz and speed at the first hour of the block, carried forward from earlier hours
     when missing (never from later hours), or from all blocks when nothing is known yet. Missing
     real-time values stay missing; density, temperature, speed and Bt are kept at or above 0.
+
+    The defaults add the residual r = OMNI - real-time once (issue 109). Issue 159 (SIMEX) adds
+    `sign * sqrt(scale) * (r - mean of r in its cell)` instead: `sign=-1` moves the input further
+    along the measurement error, `scale` is the error variance multiple lambda, `centered` removes
+    the train year cell mean. The random draws depend only on `seed`, so copies made with the
+    same seed at different `scale` share their residual blocks.
     """
     rng = np.random.default_rng(seed)
     block, residual = pool["block"], pool["residual"]
@@ -104,6 +120,10 @@ def draw(realtime: pd.DataFrame, pool: dict, k: int, seed: int = 0, phase: bool 
                 options = pool["starts"]
             start = int(options[rng.integers(0, len(options))])
             noise[head:stop] = residual[start:start + stop - head]
+            if centered:
+                noise[head:stop] -= pool["cell_mean"].get(int(cells[head]), pool["mean"])
+        if scale != 1.0 or sign != 1:
+            noise = sign * np.sqrt(scale) * noise
         perturbed = values + noise
         perturbed[:, positive] = np.where(np.isfinite(perturbed[:, positive]), np.maximum(perturbed[:, positive], 0.0), np.nan)
         copies.append(derive(pd.DataFrame(perturbed, index=raw.index, columns=RAW_INPUTS)))
