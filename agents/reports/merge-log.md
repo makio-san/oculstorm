@@ -182,3 +182,10 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-11T20:15Z | #168 | agents/experimenter-2026-12-11-4 | 8c7dcb9 | skipped | storm in progress (live_status lowest observed -52 nT in last 12h); no merges this run |
 | 2026-12-11T20:15Z | #169 | agents/experimenter-2026-12-11-5 | fef9009 | skipped | storm in progress (live_status lowest observed -52 nT in last 12h); no merges this run |
 | 2026-12-11T20:15Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | not a candidate: label agents:rejected; storm in progress |
+| 2026-12-12T09:08Z | #169 | agents/experimenter-2026-12-11-5 | fef9009 | skipped | storm in progress (live_status lowest observed -51 nT in last 12h); no merges this run |
+| 2026-12-12T09:08Z | #168 | agents/experimenter-2026-12-11-4 | 8c7dcb9 | skipped | storm in progress (live_status lowest observed -51 nT in last 12h); no merges this run |
+| 2026-12-12T09:08Z | #163 | agents/experimenter-2026-12-11-3 | cbf3062 | skipped | storm in progress (live_status lowest observed -51 nT in last 12h); also still conflicts with main, already commented |
+| 2026-12-12T09:08Z | #147 | agents/experimenter-2026-12-09-2 | b882dfd | skipped | storm in progress (live_status lowest observed -51 nT in last 12h); also still conflicts with main, already commented |
+| 2026-12-12T09:08Z | #173 | agents/tuner-2026-12-12 | a486e6f | skipped | storm in progress (live_status lowest observed -51 nT in last 12h); no merges this run |
+| 2026-12-12T09:08Z | #170 | agents/docs-keeper-2026-12-12 | 65e4e49 | skipped | storm in progress (live_status lowest observed -51 nT in last 12h); no merges this run |
+| 2026-12-12T09:08Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | not a candidate: label agents:rejected; storm in progress (live_status lowest observed -51 nT in last 12h) |
