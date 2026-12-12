@@ -189,3 +189,12 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-12T09:08Z | #173 | agents/tuner-2026-12-12 | a486e6f | skipped | storm in progress (live_status lowest observed -51 nT in last 12h); no merges this run |
 | 2026-12-12T09:08Z | #170 | agents/docs-keeper-2026-12-12 | 65e4e49 | skipped | storm in progress (live_status lowest observed -51 nT in last 12h); no merges this run |
 | 2026-12-12T09:08Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | not a candidate: label agents:rejected; storm in progress (live_status lowest observed -51 nT in last 12h) |
+| 2026-12-12T17:26Z | #147 | agents/experimenter-2026-12-09-2 | b882dfd | skipped | conflicts with main, already commented |
+| 2026-12-12T17:26Z | #163 | agents/experimenter-2026-12-11-3 | cbf3062 | skipped | conflicts with main, already commented |
+| 2026-12-12T17:26Z | #168 | agents/experimenter-2026-12-11-4 | 8c7dcb9 | merged | all gates held, 347 tests passed with data, live run 49003286398 succeeded |
+| 2026-12-12T17:26Z | #169 | agents/experimenter-2026-12-11-5 | fef9009 | skipped | conflicts with main in oculstorm/input_ensemble.py after #168, commented |
+| 2026-12-12T17:26Z | #170 | agents/docs-keeper-2026-12-12 | 65e4e49 | merged | all gates held, 347 tests passed |
+| 2026-12-12T17:26Z | #173 | agents/tuner-2026-12-12 | a486e6f | merged | all gates held, 347 tests passed |
+| 2026-12-12T17:26Z | #174 | agents/experimenter-2026-12-12-5 | 631a152 | merged | all gates held, 353 tests passed with data, live run 49003613944 succeeded |
+| 2026-12-12T17:26Z | #175 | agents/experimenter-2026-12-12-4 | f72ccba | merged | all gates held, 353 tests passed |
+| 2026-12-12T17:26Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject |
