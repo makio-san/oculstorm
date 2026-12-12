@@ -30,6 +30,15 @@ than 1% higher, with paired block bootstrap intervals that exclude zero for the 
   forecast Dst in `docs/live.js` of the deployed site is at or below -50 nT in the last
   12 hours. A model change in the middle of a storm makes the live record unreadable.
 - One open `agents:retrain` issue at a time. Add new evidence to it as a comment.
+- Same inputs: no retrain issue for T2, T3 or T4 when the last retrain issue for the current
+  configuration closed `result:no-gain` and nothing that goes into training has changed since
+  it closed: no default value in `scripts/train_xgb.py` or `scripts/train_gru.py`
+  (`git diff <main at close>..origin/main -- scripts/train_xgb.py scripts/train_gru.py`; a new
+  option that is off by default does not count), and no newer training data
+  (`data/kaggle/dataset-metadata.json`). Training the same configuration on the same data
+  gives the same models, byte for byte. Weak live skill with unchanged inputs is a question
+  about the real-time inputs: the gate says so in its one line for the trigger and, if no open
+  `agents:experiment` issue covers it, opens one with the evidence. T1 and T5 are not blocked.
 - Test budget: at most 4 test evaluations per calendar month in `agents/state/test-ledger.md`.
   When the budget is used up the trainer waits for the next month.
 
