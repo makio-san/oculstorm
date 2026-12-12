@@ -156,7 +156,7 @@ significant change:
 
 | Lead time | Storm hours: XGBoost | GRU | Quiet hours: XGBoost | GRU | All hours: XGBoost | GRU |
 |---|---|---|---|---|---|---|
-| 1 h | 9.12 → 8.99 | 8.73 → **8.49** | 3.24 → **3.27** | 3.17 → **3.27** | 3.67 → 3.69 | 3.58 → **3.64** |
+| 1 h | 9.12 → 8.99 | 8.73 → **8.49** | 3.24 → **3.27** | 3.18 → **3.27** | 3.67 → 3.69 | 3.58 → **3.64** |
 | 3 h | 20.19 → **19.59** | 20.24 → **19.45** | 6.94 → **7.42** | 6.73 → **7.48** | 7.94 → **8.29** | 7.78 → **8.33** |
 | 6 h | 32.49 → **31.14** | 34.53 → **32.41** | 9.46 → **10.55** | 8.77 → **10.22** | 11.39 → **12.12** | 11.10 → **11.99** |
 | 12 h | 50.79 → **47.96** | 52.45 → **50.32** | 12.11 → **14.65** | 10.77 → **12.61** | 15.75 → **17.36** | 15.02 → **16.05** |
@@ -192,6 +192,20 @@ target hours from 2026-10-31 14:00 to 2026-11-12 01:00.
 
 Only 2 of those hours are storm hours (Dst <= -50 nT), too few to say anything about storms.
 The numbers are in `reports/holdout.json`.
+
+## Experiments
+
+Ideas for better real-time skill (real-time solar wind inputs, the unsettled newest quick-look
+Dst hour, input noise and gaps, new drivers and features) are tried one GitHub issue at a time,
+on the validation years only. Code for an experiment lands behind an option that is off by
+default, its numbers are in `reports/experiments/` (one JSON file per issue, named after it,
+plus the tuning runs), and the issue carries the verdict as a
+`result:promising`, `result:no-gain` or `result:worse` label.
+
+None of them has replaced the production models so far: the committed models in `models/`
+are still the ones of 2026-11-12, and every result above is theirs. The two retrain attempts
+built on experiments, the tuned XGBoost of issue 13 (#27) and the reduced models for missing
+solar wind blocks of issue 65 (#88), ended without a promotion.
 
 ## Dashboard
 
@@ -282,6 +296,7 @@ scripts/train_gru.py       train the GRU, score against persistence and XGBoost
 scripts/compare_models.py  bootstrap intervals for RMSE differences between models
 scripts/score_holdout.py   score the 1 hour models on OMNI hours after the test set
 scripts/build_dashboard.py export test predictions to docs/data.js
+oculstorm/*.py (others)    validation only experiment options, off by default (see the module docstrings)
 oculstorm/live.py          NOAA real-time inputs as an OMNI-style hourly table
 oculstorm/archive.py       append-only log of forecasts issued in real time
 scripts/live_forecast.py   live forecast and 6 day hindcast -> docs/live.js
