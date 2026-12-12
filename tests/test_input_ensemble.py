@@ -64,3 +64,47 @@ def test_jitter_shares_sum_to_one_and_prefer_the_true_delay():
     shares = ie.jitter_shares(omni, l1)
     assert sum(shares.values()) == pytest.approx(1.0, abs=1e-3)
     assert shares[1] == max(shares.values())
+
+
+def test_scale_off_by_default_and_multiplies_the_same_blocks():
+    omni, rt = _tables()
+    pool = ie.fit_error_pool(omni, rt)
+    plain = ie.draw(rt, pool, 2, seed=3)
+    ones = ie.draw(rt, pool, 2, seed=3, scale=np.ones(len(rt)))
+    double = ie.draw(rt, pool, 2, seed=3, scale=np.full(len(rt), 2.0))
+    for p, o, d in zip(plain, ones, double):
+        pd.testing.assert_frame_equal(p, o)
+        free = (rt["bz_gsm"] - p["bz_gsm"]).notna()
+        np.testing.assert_allclose((d["bz_gsm"] - rt["bz_gsm"])[free], 2 * (p["bz_gsm"] - rt["bz_gsm"])[free])
+    with pytest.raises(ValueError):
+        ie.draw(rt, pool, 1, scale=np.ones(10))
+
+
+def test_scaled_draw_never_looks_ahead():
+    omni, rt = _tables()
+    pool = ie.fit_error_pool(omni, rt)
+    t = 1500
+    scale = np.linspace(0.5, 3, len(rt))
+    later = scale.copy()
+    later[t + 1:] = 10.0  # the factors of hours after t change
+    a = ie.draw(rt, pool, 3, seed=5, scale=scale)
+    b = ie.draw(rt, pool, 3, seed=5, scale=later)
+    for x, y in zip(a, b):
+        pd.testing.assert_frame_equal(x.iloc[: t + 1], y.iloc[: t + 1])
+
+
+def test_disagreement_is_trailing_and_missing_without_both_monitors():
+    hours = pd.date_range("2018-01-01", periods=8, freq="h")
+    one = pd.DataFrame({"bz_gsm": 0.0, "by_gsm": 0.0}, index=hours)
+    two = one.copy()
+    two.loc[hours[2], "bz_gsm"] = 4.0  # (16 + 0) / 2 = 8 squared nT in hour 2
+    two.loc[hours[6], "by_gsm"] = np.nan
+    d = ie.disagreement(one, two, window=3)
+    assert d.iloc[:2].tolist() == [0.0, 0.0]
+    assert d.iloc[2] == pytest.approx(np.sqrt(8 / 3))
+    assert d.iloc[4] == pytest.approx(np.sqrt(8 / 3))
+    assert d.iloc[5] == 0.0
+    assert np.isnan(d.iloc[6])
+    changed = two.copy()
+    changed.iloc[4:] = 99.0  # hours after t = 3 differ
+    pd.testing.assert_series_equal(ie.disagreement(one, changed).iloc[:4], d.iloc[:4])
