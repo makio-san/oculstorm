@@ -10,7 +10,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
-       [--fixed-trees N]
+       [--fixed-trees N] [--regime-split {hard,soft}]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -71,6 +71,11 @@ not predicted;
 --backtest-shift S and --fixed-trees N are the refit backtest of issue 44 and imply --validation-only:
 the first fits on the train years up to S years before validation and early stops on those S years,
 the second fits on all train years with N trees and no early stopping; both are scored on validation)
+--regime-split hard (issue 171, off by default, needs --validation-only) also fits a storm specialist
+change model on the training hours outside the causal quiet gate of issue 32 (oculstorm.regime,
+early stopping on the active validation hours) and scores a forecast that takes the specialist in
+active hours and the production configuration in quiet hours; soft takes the fixed mean of both
+in active hours.
 """
 import argparse
 import json
@@ -91,7 +96,8 @@ from oculstorm.features import (  # noqa: E402
     BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_VARIANTS, build_features, suffix, weight_tag,
 )
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
-from oculstorm.metrics import REGIMES, evaluate, persistence, storm_weights, trend_persistence  # noqa: E402
+from oculstorm.metrics import REGIMES, evaluate, paired_comparison, persistence, storm_weights, trend_persistence  # noqa: E402
+from oculstorm.regime import MODES as REGIME_MODES, active_hours, route  # noqa: E402
 
 PARAMS = dict(
     n_estimators=3000,
@@ -311,6 +317,24 @@ def fit(
     return model, val_pred, test_pred
 
 
+def fit_specialist(X: pd.DataFrame, y: pd.Series, peak: float = 1.0, params: dict | None = None) -> xgb.XGBRegressor:
+    """Storm specialist of issue 171: the change model fitted on the active training hours only.
+
+    Active means outside the causal quiet gate (oculstorm.regime.active_hours), computed from the
+    feature columns of row t. Early stopping uses the active validation hours. The test years are
+    never used. Predict with add_persistence(X, model.predict(X)) and combine with regime.route.
+    """
+    delta = y - X["dst_lag0"]
+    active = pd.Series(active_hours(X), index=X.index)
+    (X_tr, X_va, _), (d_tr, d_va, _), (y_tr, y_va, _), (a_tr, a_va, _) = split(X), split(delta), split(y), split(active)
+    X_tr, d_tr, y_tr = X_tr[a_tr.to_numpy()], d_tr[a_tr.to_numpy()], y_tr[a_tr.to_numpy()]
+    X_va, d_va, y_va = X_va[a_va.to_numpy()], d_va[a_va.to_numpy()], y_va[a_va.to_numpy()]
+    model = xgb.XGBRegressor(**(PARAMS if params is None else params))
+    model.fit(X_tr, d_tr, sample_weight=storm_weights(y_tr, peak), eval_set=[(X_va, d_va)],
+              sample_weight_eval_set=[storm_weights(y_va, peak)], verbose=False)
+    return model
+
+
 def add_persistence(X: pd.DataFrame, change: np.ndarray) -> np.ndarray:
     """Dst(t) plus the predicted change; a multi-quantile change has one column per quantile."""
     base = X["dst_lag0"].to_numpy()
@@ -383,6 +407,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="fit on the train years up to S years before validation and early stop on those S years (0 = off); implies --validation-only")
     parser.add_argument("--fixed-trees", type=int, default=0, metavar="N",
                         help="fit on all train years with exactly N trees, no early stopping (0 = off); implies --validation-only")
+    parser.add_argument("--regime-split", choices=REGIME_MODES, default=None,
+                        help="issue 171: route active hours (outside the issue 32 quiet gate) to a storm specialist fitted on active "
+                             "training hours (hard) or to its mean with the production model (soft); needs --validation-only, off by default")
     return parser
 
 
@@ -428,6 +455,11 @@ def main() -> None:
         parser.error("--hp30 cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --train-inputs")
     if args.quantiles and (not args.validation_only or args.objective != "squarederror"):
         parser.error("--quantiles needs --validation-only and cannot be combined with --objective")
+    if args.regime_split and not args.validation_only:
+        parser.error("--regime-split needs --validation-only")
+    if args.regime_split and (backtest or args.quantiles or args.dst_offset_aug or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise
+                              or args.dst_newest_flag or args.train_inputs != "omni"):
+        parser.error("--regime-split takes no augmentation, --train-inputs, --quantiles or backtest option")
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
@@ -532,9 +564,22 @@ def main() -> None:
             print(f"\nValidation {QUANTILES[0]:g} to {QUANTILES[-1]:g} quantile interval:")
             print(interval_scores(y_va, val_pred).round(4).to_string(index=False))
             val_pred = np.sort(val_pred, axis=1)[:, QUANTILES.index(0.5)]
-        val_scores = evaluate(y_va, {"persistence": persistence(X_va), "xgboost (solar wind + Dst)": val_pred})
+        predictions = {"persistence": persistence(X_va), "xgboost (solar wind + Dst)": val_pred}
+        if args.regime_split:
+            specialist = fit_specialist(X, y, peak, params)
+            active = active_hours(X_va)
+            routed = route(val_pred, add_persistence(X_va, specialist.predict(X_va)), active, args.regime_split)
+            print(f"regime split {args.regime_split}: specialist trees {n_trees(specialist)}, active hours "
+                  f"train {active_hours(split(X)[0]).mean():.1%}, validation {active.mean():.1%}")
+            predictions[f"regime split {args.regime_split}"] = routed
+        val_scores = evaluate(y_va, predictions)
         print("\nValidation:")
         print(val_scores.round(4).to_string(index=False))
+        if args.regime_split:
+            print("\nMSE change of the regime split against the single model (paired 168 h block bootstrap):")
+            for regime, r in paired_comparison(y_va, predictions["persistence"], val_pred, routed).items():
+                if r["n_hours"]:
+                    print(f"  {regime} ({r['n_hours']:,} h): {r['mse_change_pct']:+.2f}% {r['mse_change_pct_ci95']}")
         return
 
     X_dst, _ = build_features(df, use_solar_wind=False, horizon=h, n_lags=n_lags, dst_skip=skip, **flag_feature)
