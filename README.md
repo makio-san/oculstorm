@@ -193,6 +193,20 @@ target hours from 2026-10-31 14:00 to 2026-11-12 01:00.
 Only 2 of those hours are storm hours (Dst <= -50 nT), too few to say anything about storms.
 The numbers are in `reports/holdout.json`.
 
+## Experiments
+
+Ideas for better real-time skill (real-time solar wind inputs, the unsettled newest quick-look
+Dst hour, input noise and gaps, new drivers and features) are tried one GitHub issue at a time,
+on the validation years only. Code for an experiment lands behind an option that is off by
+default, its numbers are in `reports/experiments/` (one JSON file per issue, named after it,
+plus the tuning runs), and the issue carries the verdict as a
+`result:promising`, `result:no-gain` or `result:worse` label.
+
+None of them has replaced the production models so far: the committed models in `models/`
+are still the ones of 2026-11-12, and every result above is theirs. The two retrain attempts
+built on experiments, the tuned XGBoost of issue 13 (#27) and the reduced models for missing
+solar wind blocks of issue 65 (#88), ended without a promotion.
+
 ## Dashboard
 
 Live: https://makio-san.github.io/oculstorm/
