@@ -198,3 +198,9 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-12T17:26Z | #174 | agents/experimenter-2026-12-12-5 | 631a152 | merged | all gates held, 353 tests passed with data, live run 49003613944 succeeded |
 | 2026-12-12T17:26Z | #175 | agents/experimenter-2026-12-12-4 | f72ccba | merged | all gates held, 353 tests passed |
 | 2026-12-12T17:26Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject |
+| 2026-12-13T08:47Z | #147 | agents/experimenter-2026-12-09-2 | b882dfd | skipped | conflicts with main in oculstorm/features.py and scripts/train_xgb.py, already commented |
+| 2026-12-13T08:47Z | #163 | agents/experimenter-2026-12-11-3 | cbf3062 | skipped | conflicts with main in oculstorm/anchor.py and scripts/compare_models.py, already commented |
+| 2026-12-13T08:47Z | #169 | agents/experimenter-2026-12-11-5 | fef9009 | skipped | conflicts with main in oculstorm/input_ensemble.py, already commented |
+| 2026-12-13T08:47Z | #176 | agents/storm-reporter-2026-12-13 | b393627 | merged | all gates held, 323 tests passed, 30 skipped (docs only) |
+| 2026-12-13T08:47Z | #179 | agents/experimenter-2026-12-13 | f15e789 | merged | all gates held, 355 tests passed with data |
+| 2026-12-13T08:47Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject |
