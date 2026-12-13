@@ -10,7 +10,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
-       [--fixed-trees N] [--regime-split {hard,soft}]
+       [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -76,6 +76,9 @@ change model on the training hours outside the causal quiet gate of issue 32 (oc
 early stopping on the active validation hours) and scores a forecast that takes the specialist in
 active hours and the production configuration in quiet hours; soft takes the fixed mean of both
 in active hours.
+--tilt a (issue 165, off by default, needs --validation-only) adds the dipole tilt angle of hours t and
+t+1 and its absolute value at t (oculstorm.features.dipole_tilt) and the tag _tilta; --tilt b also
+adds newell_lag0 * cos(tilt) and sqrt_pressure_lag0 * |tilt| and the tag _tiltb.
 """
 import argparse
 import json
@@ -93,7 +96,7 @@ from oculstorm.anchor import REVISION_INPUTS, revision_inputs  # noqa: E402
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import (  # noqa: E402
-    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_VARIANTS, build_features, suffix, weight_tag,
+    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_VARIANTS, build_features, suffix, weight_tag,
 )
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
 from oculstorm.metrics import REGIMES, evaluate, paired_comparison, persistence, storm_weights, trend_persistence  # noqa: E402
@@ -410,6 +413,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--regime-split", choices=REGIME_MODES, default=None,
                         help="issue 171: route active hours (outside the issue 32 quiet gate) to a storm specialist fitted on active "
                              "training hours (hard) or to its mean with the production model (soft); needs --validation-only, off by default")
+    parser.add_argument("--tilt", choices=TILT_VARIANTS, default=None,
+                        help="issue 165: add the dipole tilt of hours t and t+1 and |tilt| (a), plus its products with the "
+                             "Newell function and sqrt pressure (b); needs --validation-only, off by default")
     return parser
 
 
@@ -460,6 +466,10 @@ def main() -> None:
     if args.regime_split and (backtest or args.quantiles or args.dst_offset_aug or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise
                               or args.dst_newest_flag or args.train_inputs != "omni"):
         parser.error("--regime-split takes no augmentation, --train-inputs, --quantiles or backtest option")
+    if args.tilt and not args.validation_only:
+        parser.error("--tilt needs --validation-only")
+    if args.tilt and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
+        parser.error("--tilt cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
@@ -491,8 +501,10 @@ def main() -> None:
     variant += "_symh" if args.symh_trend else ""
     variant += "_pos" if args.monitor_position else ""
     variant += "_hp30" if args.hp30 else ""
+    variant += f"_tilt{args.tilt}" if args.tilt else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
-                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature)
+                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature,
+                    **({"tilt": args.tilt} if args.tilt else {}))
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
