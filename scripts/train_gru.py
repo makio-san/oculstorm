@@ -5,6 +5,7 @@ Usage: python scripts/train_gru.py [--horizon H] [--storm-weight K] [--ring-curr
        [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S]
        [--validation-only] [--backtest-shift S] [--fixed-epochs N [--lr-drops E ...]] [--seeds S ...]
        [--validation-only --dst-newest-flag 1 [--fine-tune] [--val-predictions PATH]]
+       [--loss {huber3,mse,huber10}]
 Writes: models/gru_dst_{H}h{_swK}{_rc}{_mem}_seed*.pt, models/gru_channels{_rc}{_mem}.json,
 reports/gru_baseline{_Hh}{_swK}{_rc}{_mem}.json, reports/gru_test_predictions{_Hh}{_swK}{_rc}{_mem}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -22,7 +23,10 @@ and early stops on those S years, or trains all train years N epochs with a repl
 --dst-newest-flag 1 (experiment, issue 156, validation only, off at 0) adds a flag channel and
 trains on mixed batches: half clean, half with the issue 30 quick-look error on the newest Dst
 hour and the flag set on that timestep; --fine-tune starts from the production seeds instead;
---val-predictions writes the clean and issue 30 copy validation forecasts of every seed)
+--val-predictions writes the clean and issue 30 copy validation forecasts of every seed;
+--loss (experiment, issue 172) trains the change model on plain squared error (mse) or Huber
+delta 10 (huber10) in place of Huber delta 3 (huber3, the default) and adds the tag _mse or
+_hub10 to every file name)
 """
 import argparse
 import json
@@ -54,6 +58,21 @@ PATIENCE = 6
 FINE_TUNE_EPOCHS = 3  # variant F of issue 156: epochs from the production weights at LR / 10
 FLAG_TRAIN_SEED = 0  # seed of the newest hour error drawn over the training hours (issue 156)
 FLAG_VALIDATION_SEED = 12345  # the issue 30 validation copy of scripts/compare_models.py
+# Loss of the change model on the scaled change (issue 172); huber3 is production.
+LOSSES = {"huber3": ("", 3.0), "mse": ("_mse", None), "huber10": ("_hub10", 10.0)}
+
+
+def loss_function(name: str = "huber3") -> nn.Module:
+    """Per row loss on the scaled change: Huber with the delta of LOSSES, or squared error."""
+    delta = LOSSES[name][1]
+    if delta is None:
+        return nn.MSELoss(reduction="none")
+    return nn.HuberLoss(delta=delta, reduction="none")
+
+
+def loss_tag(name: str = "huber3") -> str:
+    """File name tag of a loss, empty for production."""
+    return LOSSES[name][0]
 
 
 def batch_inputs(windows: np.ndarray, rows: np.ndarray, flag: bool = False, newest_shift: np.ndarray | None = None) -> torch.Tensor:
@@ -100,6 +119,7 @@ def train_one(
     seed: int, windows: np.ndarray, parts: dict[str, pd.DataFrame], scale: float, peak: float = 1.0,
     fixed_epochs: int | None = None, lr_drops: tuple[int, ...] = (),
     newest_error: np.ndarray | None = None, init_state: dict | None = None, lr: float = LR,
+    loss: str = "huber3",
 ) -> tuple[nn.Module, dict]:
     """Train one seed with early stopping on validation RMSE. Targets are delta / scale.
 
@@ -112,7 +132,8 @@ def train_one(
     With `newest_error` (issue 156; scaled Dst units, one per train row) the model gets a flag
     channel and every batch is, with probability one half, shifted on its newest Dst hour by the
     row's error with the flag set; targets and validation stay clean (flag 0). `init_state`
-    starts from given weights, `lr` sets the learning rate.
+    starts from given weights, `lr` sets the learning rate. `loss` names the training loss of
+    LOSSES (issue 172); early stopping stays on validation RMSE whatever the loss.
     """
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -122,7 +143,7 @@ def train_one(
         model.load_state_dict(init_state)
     optimiser = torch.optim.Adam(model.parameters(), lr=lr)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimiser, factor=0.5, patience=2)
-    loss_fn = nn.HuberLoss(delta=3.0, reduction="none")  # robust to the rare, very large storm-time jumps
+    loss_fn = loss_function(loss)  # default Huber delta 3, robust to the rare, very large storm-time jumps
 
     tr = parts["train"]
     tr_rows = tr["row"].to_numpy()
@@ -238,7 +259,7 @@ def validation_run(args: argparse.Namespace, df: pd.DataFrame) -> list[np.ndarra
             init, lr, epochs, seed_scale = widen_state(checkpoint["state_dict"]), LR / 10, FINE_TUNE_EPOCHS, checkpoint["scale"]
         model, info = train_one(seed, windows, parts, seed_scale, peak, epochs, tuple(args.lr_drops),
                                 newest_error=train_error,
-                                init_state=init, lr=lr)
+                                init_state=init, lr=lr, loss=args.loss)
         preds.append(sc_lag0 + predict(model, windows, sc_rows, flag) * seed_scale)
         saved[f"seed{seed} clean"] = preds[-1]
         if flag:
@@ -307,6 +328,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="experiment, issue 156, with --validation-only: flag channel and half the batches with an unsettled newest Dst hour; 0 (default) is off")
     parser.add_argument("--fine-tune", action="store_true",
                         help=f"with --dst-newest-flag 1: start from the production seeds, flag weights 0, {FINE_TUNE_EPOCHS} epochs at LR / 10 (variant F)")
+    parser.add_argument("--loss", choices=list(LOSSES), default="huber3",
+                        help="experiment, issue 172: loss of the change model, huber3 (default, Huber delta 3), mse or huber10")
     parser.add_argument("--val-predictions", type=Path, metavar="PATH", help="validation only: write the validation forecasts of every seed here")
     return parser
 
@@ -339,6 +362,7 @@ def main() -> None:
     gaps = args.gap_aug if args.gap_aug_rate > 0 else 0
     gap_tag = (f"_gap{gaps}" + (f"_r{args.gap_aug_rate:g}" if args.gap_aug_rate != 1 else "")) if gaps > 0 else ""
     aug_tag = noise_tag + gap_tag
+    aug_tag += loss_tag(args.loss)
     tag = suffix(h) + weight_tag(peak) + rc + mem_tag + aug_tag
     torch.set_num_threads(4)
     df = load_hourly()
@@ -368,7 +392,7 @@ def main() -> None:
     runs, seed_preds, val_preds = [], {}, []
     for seed in SEEDS:
         started = time.time()
-        model, info = train_one(seed, windows, parts, scale, peak)
+        model, info = train_one(seed, windows, parts, scale, peak, loss=args.loss)
         seed_preds[seed] = lag0 + predict(model, windows, te_rows) * scale
         val_preds.append(va_lag0 + predict(model, windows, va_rows) * scale)
         info["test_rmse"] = round(rmse(te["dst_target"].to_numpy(), seed_preds[seed]), 4)
@@ -408,6 +432,7 @@ def main() -> None:
         "driver_memory_taus": list(memory),
         "sw_noise_aug": {"level": noise, "copies": len(copies) - len(blanked), "seed": args.sw_noise_seed},
         "gap_aug": {"copies": len(blanked), "rate": args.gap_aug_rate, "seed": args.gap_aug_seed},
+        "loss": args.loss,
         "window_hours": WINDOW,
         "train": f"1995-01-01 .. {VAL_START} (exclusive)",
         "validation": f"{VAL_START} .. {TEST_START} (exclusive)",
