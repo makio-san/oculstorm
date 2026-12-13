@@ -138,3 +138,25 @@ def test_newest_flag_errors_cover_fit_and_scored_rows_only():
     assert len(train) == len(parts["train"]) and len(copy) == len(shift) == len(parts["score"])
     assert np.isfinite(train).all() and np.isfinite(copy).all()
     np.testing.assert_allclose(shift * channel_stats(df)["std"]["dst"], copy, rtol=1e-5)
+
+
+def test_loss_option_defaults_to_huber3_and_tags_only_the_variants():
+    assert train_gru.build_parser().parse_args([]).loss == "huber3"
+    assert train_gru.loss_tag("huber3") == ""
+    assert {train_gru.loss_tag("mse"), train_gru.loss_tag("huber10")} == {"_mse", "_hub10"}
+    pred, target = torch.tensor([0.0, 0.0]), torch.tensor([1.0, 8.0])
+    # Huber delta 3 is linear beyond 3, delta 10 and squared error are quadratic up to 8
+    torch.testing.assert_close(train_gru.loss_function("huber3")(pred, target), torch.tensor([0.5, 3 * (8 - 1.5)]))
+    torch.testing.assert_close(train_gru.loss_function("huber10")(pred, target), torch.tensor([0.5, 32.0]))
+    torch.testing.assert_close(train_gru.loss_function("mse")(pred, target), torch.tensor([1.0, 64.0]))
+
+
+def test_default_loss_gives_the_same_model_as_before(monkeypatch):
+    monkeypatch.setattr(train_gru, "MAX_EPOCHS", 2)
+    windows, parts, scale = _small_parts()
+    base, _ = train_gru.train_one(0, windows, parts, scale)
+    named, _ = train_gru.train_one(0, windows, parts, scale, loss="huber3")
+    squared, _ = train_gru.train_one(0, windows, parts, scale, loss="mse")
+    rows = parts["val"]["row"].to_numpy()
+    np.testing.assert_array_equal(train_gru.predict(base, windows, rows), train_gru.predict(named, windows, rows))
+    assert np.isfinite(train_gru.predict(squared, windows, rows)).all()
