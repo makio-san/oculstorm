@@ -18,6 +18,11 @@ TIMING_VARIANTS = ("add", "replace")  # replace also drops the lag 0 of TIMING_D
 BOYNTON_VARIANTS = ("a", "b")  # a: with the pressure factor, b: without it (issue 66)
 BZ_SPREAD_VARIANTS = ("bz", "b")  # within hour Bz spread from sigma_bz, or from sigma_b / sqrt(3) (issue 95)
 BZ_SPREAD_FLOOR = 0.1  # nT; smaller spreads are raised to this before the expected rectified field
+PLASMA_TYPE_VARIANTS = ("a", "b")  # a: entropy and temperature ratio, b: also the coupling in cold plasma (issue 178)
+PLASMA_TYPE_WINDOWS = (6, 24)  # hours of the causal means of log_sp and log_trel
+KELVIN_PER_EV = 11604.5
+TEXP_SPEED = 258.0  # km/s; Texp = (V / 258)^3.113 eV, Xu and Borovsky (2015)
+TEXP_EXPONENT = 3.113
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -99,6 +104,32 @@ def bz_spread_terms(df: pd.DataFrame, variant: str = "bz") -> pd.DataFrame:
     return out
 
 
+def plasma_type_terms(df: pd.DataFrame, variant: str = "a") -> pd.DataFrame:
+    """Solar wind plasma type indicators of Xu and Borovsky (2015), from hour t only (issue 178).
+
+    With the proton temperature in eV (proton_temp / KELVIN_PER_EV): log_sp is
+    log10(Tp / n^(2/3)), the proton specific entropy, and log_trel is log10(Tp / Texp) with
+    Texp = (V / TEXP_SPEED)^TEXP_EXPONENT eV, the temperature against the one expected for the
+    speed. Variant "b" also gives vbs_x_cold and newell_x_cold, VBs and the Newell function
+    where log_trel < 0 (plasma colder than expected) and 0 elsewhere. A missing or non positive
+    input gives NaN, like the other drivers.
+    """
+    if variant not in PLASMA_TYPE_VARIANTS:
+        raise ValueError(f"plasma_type must be one of {PLASMA_TYPE_VARIANTS} or None")
+    tp = df["proton_temp"].where(df["proton_temp"] > 0) / KELVIN_PER_EV
+    n = df["proton_density"].where(df["proton_density"] > 0)
+    v = df["flow_speed"].where(df["flow_speed"] > 0)
+    out = pd.DataFrame(index=df.index)
+    out["log_sp"] = np.log10(tp / n ** (2 / 3))
+    out["log_trel"] = np.log10(tp / (v / TEXP_SPEED) ** TEXP_EXPONENT)
+    if variant == "b":
+        coupling = _coupling(df)
+        cold = (out["log_trel"] < 0).astype("float64").where(out["log_trel"].notna())
+        out["vbs_x_cold"] = coupling["vbs"] * cold
+        out["newell_x_cold"] = coupling["newell"] * cold
+    return out
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -138,7 +169,7 @@ def build_features(
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
-    hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None,
+    hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, plasma_type: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -196,7 +227,13 @@ def build_features(
     hp30_mean6 of oculstorm.hp30.hourly_features, built from GFZ Hp30 half hours that start at or
     before t:00 only; all three are added as they are, and hours the frame does not cover get
     NaN. None, the default, adds nothing.
+    plasma_type (issue 178) adds the plasma type indicators of plasma_type_terms: "a" adds log_sp
+    and log_trel with lags 0 .. n_lags-1 and their causal 6 and 24 hour means (hours up to t),
+    "b" also vbs_x_cold and newell_x_cold with lags 0 .. n_lags-1. None, the default, adds
+    nothing (needs the solar wind).
     """
+    if plasma_type is not None and plasma_type not in PLASMA_TYPE_VARIANTS:
+        raise ValueError(f"plasma_type must be one of {PLASMA_TYPE_VARIANTS} or None")
     if bz_spread is not None and bz_spread not in BZ_SPREAD_VARIANTS:
         raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
     if boynton is not None and boynton not in BOYNTON_VARIANTS:
@@ -246,13 +283,17 @@ def build_features(
 
     if use_solar_wind:
         drivers = pd.concat([df[SOLAR_WIND], _coupling(df, boynton)]
-                            + ([bz_spread_terms(df, bz_spread)] if bz_spread else []), axis=1)
+                            + ([bz_spread_terms(df, bz_spread)] if bz_spread else [])
+                            + ([plasma_type_terms(df, plasma_type)] if plasma_type else []), axis=1)
         for name in drivers:
             for lag in range(n_lags):
                 cols[f"{name}_lag{lag}"] = drivers[name].shift(lag)
         means = ["vbs", "newell", "bz_gsm", "flow_speed"] + (["boynton"] if boynton else [])
         for name in means + (["bs_exp", "vbs_exp"] if bz_spread else []):
             for window in (3, 12):
+                cols[f"{name}_mean{window}"] = drivers[name].rolling(window, min_periods=1).mean()
+        for name in (["log_sp", "log_trel"] if plasma_type else []):
+            for window in PLASMA_TYPE_WINDOWS:
                 cols[f"{name}_mean{window}"] = drivers[name].rolling(window, min_periods=1).mean()
         for name in MEMORY_DRIVERS:
             for tau in memory:
