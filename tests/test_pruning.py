@@ -9,6 +9,7 @@ from oculstorm.pruning import (
     MAX_FRAC, PRUNE_START, STORM_DST, deletion_effects, dense_weights, kept_share_by_bin, paris_prune,
     penultimate_features, pruning_set,
 )
+from tests.test_train_gru import _table, train_gru
 
 
 def _ridge(phi, y, ridge=1.0):
@@ -93,3 +94,38 @@ def test_kept_share_by_bin_counts_every_hour_once():
     out = kept_share_by_bin(dst, keep)
     assert sum(v["n_hours"] for v in out.values()) == len(dst)
     assert out["(-100, -50]"]["kept_share"] == 0.5
+
+
+def test_prune_and_dense_options_are_off_by_default():
+    args = train_gru.build_parser().parse_args([])
+    assert args.prune_frac is None and args.dense_weight == 0
+
+
+def test_unit_sample_weight_gives_the_same_model(monkeypatch):
+    monkeypatch.setattr(train_gru, "MAX_EPOCHS", 2)
+    df = _table("2016-11-01", "2017-02-01")
+    from oculstorm.sequences import build_windows, channel_stats
+    windows, meta = build_windows(df, channel_stats(df))
+    parts = {"train": meta[meta.index < VAL_START], "val": meta[meta.index >= VAL_START]}
+    scale = float((parts["train"]["dst_target"] - parts["train"]["dst_lag0"]).std())
+    base, _ = train_gru.train_one(0, windows, parts, scale)
+    ones, _ = train_gru.train_one(0, windows, parts, scale, sample_weight=np.ones(len(parts["train"])))
+    rows = parts["val"]["row"].to_numpy()
+    np.testing.assert_array_equal(train_gru.predict(base, windows, rows), train_gru.predict(ones, windows, rows))
+
+
+def test_prune_train_keeps_the_pruning_set_and_never_reads_validation_as_train(monkeypatch):
+    monkeypatch.setattr(train_gru, "MAX_EPOCHS", 1)
+    df = _table("2016-09-01", "2017-02-01")
+    df.loc[df.index.day % 5 == 0, "dst"] -= 70.0  # storm hours in the pruning years
+    from oculstorm.sequences import build_windows, channel_stats
+    windows, meta = build_windows(df, channel_stats(df))
+    parts = {"train": meta[meta.index < VAL_START], "val": meta[meta.index >= VAL_START]}
+    scale = float((parts["train"]["dst_target"] - parts["train"]["dst_lag0"]).std())
+    kept, summary = train_gru.prune_train(windows, parts, scale, frac=0.1)
+    held = parts["train"][pruning_set(parts["train"])]
+    assert len(held) > 0 and held.index.isin(kept.index).all()
+    assert kept.index.max() < pd.Timestamp(VAL_START) and kept.index.is_unique
+    assert abs(summary["removed_frac"] - 0.1) < 0.01
+    removed = round(summary["removed_frac"] * summary["n_candidates"])
+    assert summary["kept_train_hours"] == len(kept) == len(held) + summary["n_candidates"] - removed
