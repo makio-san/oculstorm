@@ -5,7 +5,7 @@ import pandas as pd
 from oculstorm.data import load_hourly
 import pytest
 
-from oculstorm.features import HORIZONS, MEMORY_TAUS
+from oculstorm.features import HORIZONS, MEMORY_TAUS, PLASMA_TYPE_VARIANTS
 from oculstorm.sequences import WINDOW, build_channels, build_windows, channel_stats
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -105,3 +105,29 @@ def test_ring_current_and_driver_memory_combine():
     assert both.shape[1] == rc.shape[1] + 2 * len(MEMORY_TAUS)
     stats = channel_stats(df, ring_current=True, memory=MEMORY_TAUS)
     assert build_channels(df, stats, ring_current=True)[0].equals(both)
+
+
+@pytest.mark.requires_data
+@pytest.mark.parametrize("variant", PLASMA_TYPE_VARIANTS)
+@NEGATIVE_PRESSURE
+@pytest.mark.filterwarnings("ignore:invalid value encountered in log10:RuntimeWarning")
+def test_plasma_type_windows_do_not_depend_on_the_future(variant):
+    """Issue 178: the plasma type channels look backwards from t only and come back from saved stats."""
+    df = load_hourly()
+    windows, meta = build_windows(df, plasma_type=variant)
+    base, _ = build_windows(df)
+    assert windows.shape[2] == base.shape[2] + (2 if variant == "a" else 4)
+
+    corrupted = df.copy()
+    floats = corrupted.select_dtypes("float").columns
+    corrupted.loc[corrupted.index > CUT, floats] = -1234.0
+    windows_corrupted, _ = build_windows(corrupted, plasma_type=variant)
+
+    past = meta.loc[meta.index <= CUT, "row"].to_numpy()[-500:]
+    future = meta.loc[meta.index > CUT, "row"].to_numpy()[:50]
+    assert np.array_equal(windows[past], windows_corrupted[past])
+    assert not np.array_equal(windows[future], windows_corrupted[future])
+
+    stats = channel_stats(df, plasma_type=variant)
+    assert build_channels(df, stats)[0].equals(build_channels(df, plasma_type=variant)[0])
+    assert set(channel_stats(df)["mean"]) < set(stats["mean"])

@@ -3,18 +3,23 @@ import numpy as np
 import pandas as pd
 
 from .data import VAL_START
-from .features import HORIZON, MEMORY_DRIVERS, SOLAR_WIND, _coupling, _ring_current, decaying_memory
+from .features import HORIZON, MEMORY_DRIVERS, SOLAR_WIND, _coupling, _ring_current, decaying_memory, plasma_type_terms
 
 WINDOW = 24  # hours of history per sample
 MAX_FFILL = 3  # hours a missing solar wind value may be carried forward
 LOG_COLUMNS = ["proton_temp", "proton_density", "flow_pressure", "vbs", "newell"]
 RING_CURRENT_CHANNELS = ["dst_star", "om_step"]  # appended last, so channel 0 stays Dst
+COLD_COUPLING_CHANNELS = ["vbs_x_cold", "newell_x_cold"]  # plasma type b (issue 178), log1p scaled like vbs
 
 
-def _raw_channels(df: pd.DataFrame, ring_current: bool = False, memory: tuple[float, ...] = ()) -> pd.DataFrame:
+def _raw_channels(
+    df: pd.DataFrame, ring_current: bool = False, memory: tuple[float, ...] = (), plasma_type: str | None = None,
+) -> pd.DataFrame:
     parts = [df[["dst"]], df[SOLAR_WIND], _coupling(df)]
     if ring_current:
         parts.append(_ring_current(df)[RING_CURRENT_CHANNELS])
+    if plasma_type is not None:
+        parts.append(plasma_type_terms(df, plasma_type))
     raw = pd.concat(parts, axis=1).astype("float64")
     # Optional decaying driver memory, computed causally on the full hourly index.
     names = []
@@ -22,7 +27,7 @@ def _raw_channels(df: pd.DataFrame, ring_current: bool = False, memory: tuple[fl
         for tau in memory:
             raw[f"{name}_ewm{tau:g}"] = decaying_memory(raw[name], tau)
             names.append(f"{name}_ewm{tau:g}")
-    log_columns = LOG_COLUMNS + names
+    log_columns = LOG_COLUMNS + names + (COLD_COUPLING_CHANNELS if plasma_type == "b" else [])
     raw[log_columns] = np.log1p(raw[log_columns].clip(lower=0))
     return raw
 
@@ -33,21 +38,30 @@ def _memory_in(stats: dict) -> tuple[float, ...]:
     return tuple(float(k[len(prefix):]) for k in stats["mean"] if k.startswith(prefix))
 
 
+def _plasma_type_in(stats: dict) -> str | None:
+    """Plasma type variant (issue 178) that saved `stats` were made with, None without its channels."""
+    if "log_sp" not in stats["mean"]:
+        return None
+    return "b" if COLD_COUPLING_CHANNELS[0] in stats["mean"] else "a"
+
+
 def channel_stats(
     df: pd.DataFrame, ring_current: bool = False, memory: tuple[float, ...] = (), end=VAL_START,
+    plasma_type: str | None = None,
 ) -> dict[str, dict[str, float]]:
     """Mean and standard deviation of every scaled channel over the training years only.
 
     `end` (exclusive) defaults to VAL_START; a backtest that fits on fewer years passes the
     end of its fit years, so its early stopping years do not shape the scaling either.
     """
-    train = _raw_channels(df, ring_current, memory)
+    train = _raw_channels(df, ring_current, memory, plasma_type)
     train = train[train.index < end]
     return {"mean": train.mean().to_dict(), "std": train.std().to_dict()}
 
 
 def build_channels(
-    df: pd.DataFrame, stats: dict | None = None, ring_current: bool = False, memory: tuple[float, ...] = ()
+    df: pd.DataFrame, stats: dict | None = None, ring_current: bool = False, memory: tuple[float, ...] = (),
+    plasma_type: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return per-hour input channels (standardised, no NaN) and the Dst series.
 
@@ -58,10 +72,14 @@ def build_channels(
     With ring_current=True the O'Brien and McPherron (2000) Dst* and Burton step are added.
     `memory` adds decaying means of VBs and Newell (off by default); with saved `stats`
     the time constants they were made with are used.
+    plasma_type (issue 178, off by default) adds the log_sp and log_trel channels of
+    oculstorm.features.plasma_type_terms, and with "b" also vbs_x_cold and newell_x_cold
+    (log1p scaled like vbs); with saved `stats` the variant they were made with is used.
     """
     memory = _memory_in(stats) if stats else memory
-    raw = _raw_channels(df, ring_current, memory)
-    stats = stats or channel_stats(df, ring_current, memory)
+    plasma_type = _plasma_type_in(stats) if stats else plasma_type
+    raw = _raw_channels(df, ring_current, memory, plasma_type)
+    stats = stats or channel_stats(df, ring_current, memory, plasma_type=plasma_type)
     scaled = (raw - pd.Series(stats["mean"])[raw.columns]) / pd.Series(stats["std"])[raw.columns]
     filled = scaled.ffill(limit=MAX_FFILL).fillna(0.0)
 
@@ -77,7 +95,7 @@ def build_channels(
 
 def build_windows(
     df: pd.DataFrame, stats: dict | None = None, require_target: bool = True, horizon: int = HORIZON,
-    ring_current: bool = False, memory: tuple[float, ...] = (),
+    ring_current: bool = False, memory: tuple[float, ...] = (), plasma_type: str | None = None,
 ) -> tuple[np.ndarray, pd.DataFrame]:
     """Return (windows, meta).
 
@@ -86,7 +104,7 @@ def build_windows(
     windows is a zero-copy view, so index it per batch instead of copying it whole.
     With require_target=False the newest hours, whose target is not known yet, are kept.
     """
-    channels, dst = build_channels(df, stats, ring_current, memory)
+    channels, dst = build_channels(df, stats, ring_current, memory, plasma_type)
     view = np.lib.stride_tricks.sliding_window_view(channels.to_numpy(), WINDOW, axis=0)
     windows = view.transpose(0, 2, 1)  # (n, WINDOW, channels)
 
