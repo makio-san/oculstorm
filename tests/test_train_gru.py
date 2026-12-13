@@ -160,3 +160,21 @@ def test_default_loss_gives_the_same_model_as_before(monkeypatch):
     rows = parts["val"]["row"].to_numpy()
     np.testing.assert_array_equal(train_gru.predict(base, windows, rows), train_gru.predict(named, windows, rows))
     assert np.isfinite(train_gru.predict(squared, windows, rows)).all()
+
+
+def test_plasma_type_is_off_by_default_and_adds_channels_to_validation_runs(monkeypatch):
+    """Issue 178: --plasma-type needs --validation-only; backtest_parts adds its channels and keeps the rows."""
+    import sys
+
+    import pytest
+
+    parser = train_gru.build_parser()
+    assert parser.parse_args([]).plasma_type is None
+    monkeypatch.setattr(sys, "argv", ["train_gru.py", "--plasma-type", "a"])
+    with pytest.raises(SystemExit):
+        train_gru.main()
+    df = _table("2016-10-01", "2021-02-01")
+    windows, parts = train_gru.backtest_parts(df)
+    windows_b, parts_b = train_gru.backtest_parts(df, plasma_type="b")
+    assert windows_b.shape[2] == windows.shape[2] + 4
+    assert parts_b["score"].equals(parts["score"]) and parts_b["score"].index.max() < pd.Timestamp(TEST_START)

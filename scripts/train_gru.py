@@ -5,7 +5,7 @@ Usage: python scripts/train_gru.py [--horizon H] [--storm-weight K] [--ring-curr
        [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S]
        [--validation-only] [--backtest-shift S] [--fixed-epochs N [--lr-drops E ...]] [--seeds S ...]
        [--validation-only --dst-newest-flag 1 [--fine-tune] [--val-predictions PATH]]
-       [--loss {huber3,mse,huber10}]
+       [--loss {huber3,mse,huber10}] [--validation-only --plasma-type {a,b}]
 Writes: models/gru_dst_{H}h{_swK}{_rc}{_mem}_seed*.pt, models/gru_channels{_rc}{_mem}.json,
 reports/gru_baseline{_Hh}{_swK}{_rc}{_mem}.json, reports/gru_test_predictions{_Hh}{_swK}{_rc}{_mem}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -26,7 +26,10 @@ hour and the flag set on that timestep; --fine-tune starts from the production s
 --val-predictions writes the clean and issue 30 copy validation forecasts of every seed;
 --loss (experiment, issue 172) trains the change model on plain squared error (mse) or Huber
 delta 10 (huber10) in place of Huber delta 3 (huber3, the default) and adds the tag _mse or
-_hub10 to every file name)
+_hub10 to every file name;
+--plasma-type a (experiment, issue 178, validation only, off by default) adds the proton specific
+entropy and expected temperature ratio channels log_sp and log_trel of
+oculstorm.features.plasma_type_terms; b also adds VBs and Newell in plasma colder than expected)
 """
 import argparse
 import json
@@ -44,7 +47,7 @@ sys.path.insert(0, str(ROOT))
 
 from oculstorm.augment import gap_copies, newest_hour_error, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
-from oculstorm.features import HORIZON, HORIZONS, MEMORY_TAUS, suffix, weight_tag  # noqa: E402
+from oculstorm.features import HORIZON, HORIZONS, MEMORY_TAUS, PLASMA_TYPE_VARIANTS, suffix, weight_tag  # noqa: E402
 from oculstorm.gru import DstGRU  # noqa: E402
 from oculstorm.metrics import evaluate, rmse, storm_weights  # noqa: E402
 from oculstorm.sequences import WINDOW, build_windows, channel_stats, concat_windows  # noqa: E402
@@ -214,6 +217,7 @@ def add_train_copies(
 
 def backtest_parts(
     df: pd.DataFrame, horizon: int = HORIZON, shift: int = 0, ring_current: bool = False, memory: tuple[float, ...] = (),
+    plasma_type: str | None = None,
 ) -> tuple[np.ndarray, dict[str, pd.DataFrame]]:
     """Windows and parts of a validation only run: train, val (early stopping) and score.
 
@@ -221,11 +225,11 @@ def backtest_parts(
     so no test year is read. Without `shift` train is the train years, val and score are the
     validation years, as in production. With `shift` S (issue 44) the fit ends S years before
     VAL_START, val is those S years, score is the validation years, and the scaling statistics
-    come from the fit years alone.
+    come from the fit years alone. `plasma_type` (issue 178) adds the plasma type channels.
     """
     df = df[df.index <= pd.Timestamp(TEST_START)]
     end = backtest_start(shift) if shift else VAL_START
-    stats = channel_stats(df, ring_current, memory, end=end)
+    stats = channel_stats(df, ring_current, memory, end=end, plasma_type=plasma_type)
     windows, meta = build_windows(df, stats, horizon=horizon, ring_current=ring_current, memory=memory)
     if shift:
         train, val, score = backtest_split(meta, shift)
@@ -239,7 +243,7 @@ def validation_run(args: argparse.Namespace, df: pd.DataFrame) -> list[np.ndarra
     """Train the seeds without writing anything and print validation scores; never sees the test years."""
     h, peak = args.horizon, args.storm_weight
     memory = MEMORY_TAUS if args.driver_memory else ()
-    windows, parts = backtest_parts(df, h, args.backtest_shift, args.ring_current, memory)
+    windows, parts = backtest_parts(df, h, args.backtest_shift, args.ring_current, memory, getattr(args, "plasma_type", None))
     scale = float((parts["train"]["dst_target"] - parts["train"]["dst_lag0"]).std())
     sc = parts["score"]
     sc_rows, sc_lag0 = sc["row"].to_numpy(), sc["dst_lag0"].to_numpy()
@@ -330,6 +334,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"with --dst-newest-flag 1: start from the production seeds, flag weights 0, {FINE_TUNE_EPOCHS} epochs at LR / 10 (variant F)")
     parser.add_argument("--loss", choices=list(LOSSES), default="huber3",
                         help="experiment, issue 172: loss of the change model, huber3 (default, Huber delta 3), mse or huber10")
+    parser.add_argument("--plasma-type", choices=PLASMA_TYPE_VARIANTS, default=None,
+                        help="issue 178: add the proton specific entropy and expected temperature ratio channels (a), "
+                             "and also VBs and Newell in cold plasma (b); needs --validation-only, off by default")
     parser.add_argument("--val-predictions", type=Path, metavar="PATH", help="validation only: write the validation forecasts of every seed here")
     return parser
 
@@ -343,6 +350,10 @@ def main() -> None:
         parser.error("--lr-drops needs --fixed-epochs")
     if args.dst_newest_flag and (args.backtest_shift or args.fixed_epochs or args.ring_current or not args.validation_only):
         parser.error("--dst-newest-flag is a plain --validation-only run (no shift, fixed epochs or ring current channels)")
+    if args.plasma_type and not (args.validation_only or args.backtest_shift or args.fixed_epochs):
+        parser.error("--plasma-type needs --validation-only")
+    if args.plasma_type and args.dst_newest_flag:
+        parser.error("--plasma-type cannot be combined with --dst-newest-flag")
     if args.fine_tune and (not args.dst_newest_flag or args.driver_memory or args.storm_weight != 1):
         parser.error("--fine-tune needs --dst-newest-flag 1 and the production configuration")
     if args.backtest_shift or args.fixed_epochs or args.validation_only:
