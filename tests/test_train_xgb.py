@@ -297,3 +297,12 @@ def test_hp30_is_off_by_default_and_needs_validation_only(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--hp30"])
     with pytest.raises(SystemExit):
         train_xgb.main()
+
+
+def test_plasma_type_is_off_by_default_and_needs_validation_only(monkeypatch):
+    parser = train_xgb.build_parser()
+    assert parser.parse_args([]).plasma_type is None
+    assert parser.parse_args(["--plasma-type", "b", "--validation-only"]).plasma_type == "b"
+    monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--plasma-type", "a"])
+    with pytest.raises(SystemExit):
+        train_xgb.main()

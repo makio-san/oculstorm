@@ -10,7 +10,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
-       [--fixed-trees N] [--regime-split {hard,soft}]
+       [--fixed-trees N] [--regime-split {hard,soft}] [--plasma-type {a,b}]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -76,6 +76,10 @@ change model on the training hours outside the causal quiet gate of issue 32 (oc
 early stopping on the active validation hours) and scores a forecast that takes the specialist in
 active hours and the production configuration in quiet hours; soft takes the fixed mean of both
 in active hours.
+--plasma-type a (issue 178, off by default, needs --validation-only) adds the proton specific
+entropy log_sp and the temperature ratio log_trel = log10(Tp / Texp(V)) of Xu and Borovsky (2015)
+with lags and causal 6 and 24 hour means, and the tag _ptypea; b also adds VBs and Newell in
+plasma colder than expected (log_trel < 0), and the tag _ptypeb.
 """
 import argparse
 import json
@@ -93,7 +97,8 @@ from oculstorm.anchor import REVISION_INPUTS, revision_inputs  # noqa: E402
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import (  # noqa: E402
-    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_VARIANTS, build_features, suffix, weight_tag,
+    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, PLASMA_TYPE_VARIANTS, TIMING_VARIANTS, build_features,
+    suffix, weight_tag,
 )
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
 from oculstorm.metrics import REGIMES, evaluate, paired_comparison, persistence, storm_weights, trend_persistence  # noqa: E402
@@ -410,6 +415,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--regime-split", choices=REGIME_MODES, default=None,
                         help="issue 171: route active hours (outside the issue 32 quiet gate) to a storm specialist fitted on active "
                              "training hours (hard) or to its mean with the production model (soft); needs --validation-only, off by default")
+    parser.add_argument("--plasma-type", choices=PLASMA_TYPE_VARIANTS, default=None,
+                        help="issue 178: add the proton specific entropy and the expected temperature ratio (a), and also VBs and "
+                             "Newell in cold plasma (b); needs --validation-only, off by default")
     return parser
 
 
@@ -457,6 +465,10 @@ def main() -> None:
         parser.error("--quantiles needs --validation-only and cannot be combined with --objective")
     if args.regime_split and not args.validation_only:
         parser.error("--regime-split needs --validation-only")
+    if args.plasma_type and not args.validation_only:
+        parser.error("--plasma-type needs --validation-only")
+    if args.plasma_type and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
+        parser.error("--plasma-type cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
     if args.regime_split and (backtest or args.quantiles or args.dst_offset_aug or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise
                               or args.dst_newest_flag or args.train_inputs != "omni"):
         parser.error("--regime-split takes no augmentation, --train-inputs, --quantiles or backtest option")
@@ -491,8 +503,10 @@ def main() -> None:
     variant += "_symh" if args.symh_trend else ""
     variant += "_pos" if args.monitor_position else ""
     variant += "_hp30" if args.hp30 else ""
+    variant += f"_ptype{args.plasma_type}" if args.plasma_type else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
-                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature)
+                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature,
+                    **({"plasma_type": args.plasma_type} if args.plasma_type else {}))
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
