@@ -8,8 +8,8 @@ from oculstorm.data import load_hourly
 import pytest
 
 from oculstorm.features import (
-    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_DRIVERS, TIMING_VARIANTS, build_features, bz_spread_terms,
-    decaying_memory,
+    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, PLASMA_TYPE_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS, build_features,
+    bz_spread_terms, decaying_memory, plasma_type_terms,
 )
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -332,3 +332,60 @@ def test_timing_robust_is_off_by_default_and_uses_trailing_windows():
 
     with pytest.raises(ValueError):
         build_features(df, timing_robust="centred")
+
+
+@pytest.mark.requires_data
+@pytest.mark.parametrize("variant", PLASMA_TYPE_VARIANTS)
+@NEGATIVE_PRESSURE
+def test_plasma_type_features_do_not_depend_on_the_future(variant):
+    """Issue 178: the entropy and temperature ratio terms, their lags and means look backwards from t only."""
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df, plasma_type=variant)
+    new = [c for c in X if c.startswith(("log_sp", "log_trel", "vbs_x_cold", "newell_x_cold"))]
+    expected = {f"{name}_{kind}" for name in ("log_sp", "log_trel")
+                for kind in [f"lag{lag}" for lag in range(N_LAGS)] + ["mean6", "mean24"]}
+    assert set(new) == expected | ({"vbs_x_cold", "newell_x_cold"} if variant == "b" else set())
+
+    corrupted = df.copy()
+    floats = corrupted.select_dtypes("float").columns
+    corrupted.loc[corrupted.index > CUT, floats] = -1234.0
+    X_corrupted, _ = build_features(corrupted, plasma_type=variant)
+
+    past = X[X.index <= CUT]
+    assert past.equals(X_corrupted.loc[past.index])
+    future = X.index[X.index > CUT][:50]
+    assert not X.loc[future, new].equals(X_corrupted.loc[future, new])
+
+
+@pytest.mark.requires_data
+def test_plasma_type_is_off_by_default():
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df)
+    assert not any(c.startswith(("log_sp", "log_trel", "vbs_x_cold", "newell_x_cold")) for c in X.columns)
+    for variant in PLASMA_TYPE_VARIANTS:
+        X_p, _ = build_features(df, plasma_type=variant)
+        assert X.equals(X_p[X.columns])
+    with pytest.raises(ValueError):
+        build_features(df, plasma_type="c")
+
+
+def test_plasma_type_terms_match_a_hand_computed_hour():
+    """One hour by hand: Tp 116045 K is 10 eV, n 8 cm^-3, V 516 km/s; and a hot, a cold and a missing hour."""
+    index = pd.date_range("2017-09-08", periods=3, freq="h")
+    df = pd.DataFrame({
+        "proton_temp": [116045.0, 5000.0, np.nan], "proton_density": [8.0, 8.0, 5.0],
+        "flow_speed": [516.0, 516.0, 400.0], "by_gsm": [0.0, 0.0, 1.0], "bz_gsm": [-10.0, -10.0, -5.0],
+        "flow_pressure": [2.0, 2.0, 2.0],
+    }, index=index)
+    out = plasma_type_terms(df, "b")
+    # Sp = 10 / 8^(2/3) = 10 / 4 = 2.5 eV cm^2; Texp = 2^3.113 = 8.651 eV.
+    assert out["log_sp"].iloc[0] == pytest.approx(math.log10(2.5))
+    assert out["log_trel"].iloc[0] == pytest.approx(math.log10(10 / 2 ** 3.113))
+    assert out["log_trel"].iloc[0] > 0 and out["log_trel"].iloc[1] < 0
+    assert out["vbs_x_cold"].iloc[0] == 0.0
+    assert out["vbs_x_cold"].iloc[1] == pytest.approx(516 * 10 * 1e-3)
+    assert out["newell_x_cold"].iloc[1] == pytest.approx(516 ** (4 / 3) * 10 ** (2 / 3) * 1e-3)
+    assert out.iloc[2].isna().all()
+    assert list(plasma_type_terms(df, "a").columns) == ["log_sp", "log_trel"]
+    with pytest.raises(ValueError):
+        plasma_type_terms(df, "c")
