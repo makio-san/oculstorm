@@ -8,8 +8,8 @@ from oculstorm.data import load_hourly
 import pytest
 
 from oculstorm.features import (
-    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_DRIVERS, TIMING_VARIANTS, build_features, bz_spread_terms,
-    decaying_memory,
+    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS, build_features,
+    bz_spread_terms, decaying_memory, dipole_tilt,
 )
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -333,3 +333,62 @@ def test_timing_robust_is_off_by_default_and_uses_trailing_windows():
 
     with pytest.raises(ValueError):
         build_features(df, timing_robust="centred")
+
+
+def test_dipole_tilt_reaches_the_solstice_extremes_and_averages_zero_at_the_equinoxes():
+    """Issue 165: about +/-33 deg at the solstices, near 0 on average over an equinox day."""
+    year = pd.date_range("2018-01-01", "2019-01-01", freq="h", inclusive="left")
+    psi = pd.Series(dipole_tilt(year), index=year)
+    assert 32 < psi.max() < 35 and -35 < psi.min() < -32
+    assert psi.idxmax().month == 6 and psi.idxmin().month == 12
+    for day in ("2018-03-20", "2018-09-23"):
+        assert abs(psi[day].mean()) < 1.5
+    assert psi["2018-06-21"].mean() > 20 and psi["2018-12-21"].mean() < -20
+
+
+def test_dipole_tilt_depends_only_on_the_timestamp():
+    hours = pd.DatetimeIndex(["2019-06-21 16:00", "2020-03-20 05:00", "2017-12-21 04:00"])
+    shuffled = hours[[2, 0, 1]]
+    assert np.allclose(dipole_tilt(hours)[[2, 0, 1]], dipole_tilt(shuffled))
+    assert np.array_equal(dipole_tilt(hours), dipole_tilt(pd.DatetimeIndex(list(hours))))
+
+
+def _tilt_table() -> pd.DataFrame:
+    index = pd.date_range("2018-01-01", periods=200, freq="h", name="time")
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({c: rng.normal(5, 1, len(index)) for c in
+                       ["bz_gsm", "by_gsm", "b_mag_avg", "flow_speed", "proton_density", "flow_pressure",
+                        "electric_field", "proton_temp", "f107"]}, index=index)
+    df["flow_speed"] = 400 + 50 * rng.random(len(index))
+    df["dst"] = rng.normal(-10, 5, len(index))
+    return df
+
+
+@NEGATIVE_PRESSURE
+def test_tilt_is_off_by_default_and_does_not_look_ahead():
+    """Issue 165: tilt adds only its own columns; the drivers in b come from hour t."""
+    df = _tilt_table()
+    X, _ = build_features(df)
+    assert not any("tilt" in c for c in X.columns)
+    X_a, _ = build_features(df, tilt="a")
+    X_b, _ = build_features(df, tilt="b")
+    assert X.equals(X_a[X.columns]) and X.equals(X_b[X.columns])
+    assert set(X_a.columns) - set(X.columns) == {"tilt_t", "tilt_t1", "abs_tilt_t"}
+    assert set(X_b.columns) - set(X_a.columns) == {"newell_x_costilt", "pressure_x_abstilt"}
+    t = X_b.index[100]
+    psi = dipole_tilt(pd.DatetimeIndex([t]))[0]
+    assert X_b.loc[t, "tilt_t"] == pytest.approx(psi, abs=1e-4)
+    assert X_b.loc[t, "tilt_t1"] == pytest.approx(dipole_tilt(pd.DatetimeIndex([t + pd.Timedelta(hours=1)]))[0], abs=1e-4)
+    assert X_b.loc[t, "newell_x_costilt"] == pytest.approx(X_b.loc[t, "newell_lag0"] * np.cos(np.radians(psi)), rel=1e-5)
+    assert X_b.loc[t, "pressure_x_abstilt"] == pytest.approx(X_b.loc[t, "sqrt_pressure_lag0"] * abs(psi), rel=1e-5)
+
+    corrupted = df.copy()
+    corrupted.loc[corrupted.index > t] = -1234.0
+    X_c, _ = build_features(corrupted, tilt="b", require_target=False)
+    past = X_b.index[X_b.index <= t]
+    assert X_b.loc[past].equals(X_c.loc[past])
+    with pytest.raises(ValueError):
+        build_features(df, tilt="c")
+    with pytest.raises(ValueError):
+        build_features(df, tilt="b", use_solar_wind=False)
+    assert TILT_VARIANTS == ("a", "b")

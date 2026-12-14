@@ -297,3 +297,13 @@ def test_hp30_is_off_by_default_and_needs_validation_only(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--hp30"])
     with pytest.raises(SystemExit):
         train_xgb.main()
+
+
+def test_tilt_is_off_by_default_and_needs_validation_only(monkeypatch):
+    """Issue 165: --tilt adds nothing by default and refuses to run outside --validation-only."""
+    parser = train_xgb.build_parser()
+    assert parser.parse_args([]).tilt is None
+    assert parser.parse_args(["--tilt", "b", "--validation-only"]).tilt == "b"
+    monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--tilt", "a"])
+    with pytest.raises(SystemExit):
+        train_xgb.main()

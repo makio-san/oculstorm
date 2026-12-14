@@ -18,6 +18,9 @@ TIMING_VARIANTS = ("add", "replace")  # replace also drops the lag 0 of TIMING_D
 BOYNTON_VARIANTS = ("a", "b")  # a: with the pressure factor, b: without it (issue 66)
 BZ_SPREAD_VARIANTS = ("bz", "b")  # within hour Bz spread from sigma_bz, or from sigma_b / sqrt(3) (issue 95)
 BZ_SPREAD_FLOOR = 0.1  # nT; smaller spreads are raised to this before the expected rectified field
+TILT_VARIANTS = ("a", "b")  # a: tilt of t and t+1 and |tilt|, b: also its products with the drivers (issue 165)
+# IGRF-13 north geomagnetic pole of epoch 2015 (degrees); one fixed pole, the secular drift is second order.
+DIPOLE_POLE_LAT, DIPOLE_POLE_LON = 80.4, -72.6
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -99,6 +102,30 @@ def bz_spread_terms(df: pd.DataFrame, variant: str = "bz") -> pd.DataFrame:
     return out
 
 
+def dipole_tilt(index: pd.DatetimeIndex) -> np.ndarray:
+    """Dipole tilt angle psi in degrees at the middle of each hour of `index` (issue 165).
+
+    psi is the angle between the Sun direction and the plane perpendicular to a centred dipole
+    whose north geomagnetic pole sits at DIPOLE_POLE_LAT, DIPOLE_POLE_LON; it is positive when
+    the northern dipole axis tips toward the Sun. The subsolar point comes from the day of year
+    and UT only (Spencer 1971 declination and equation of time), so psi depends on nothing but
+    the timestamp and is known in advance for any hour.
+    """
+    mid = index + pd.Timedelta(minutes=30)
+    ut = mid.hour + mid.minute / 60.0
+    gamma = 2 * np.pi / 365.0 * (mid.day_of_year - 1 + (ut - 12) / 24)
+    decl = (0.006918 - 0.399912 * np.cos(gamma) + 0.070257 * np.sin(gamma) - 0.006758 * np.cos(2 * gamma)
+            + 0.000907 * np.sin(2 * gamma) - 0.002697 * np.cos(3 * gamma) + 0.00148 * np.sin(3 * gamma))
+    eot = 229.18 * (0.000075 + 0.001868 * np.cos(gamma) - 0.032077 * np.sin(gamma)
+                    - 0.014615 * np.cos(2 * gamma) - 0.040849 * np.sin(2 * gamma))  # minutes
+    sub_lon = np.radians(-15.0 * (ut - 12) - eot / 4.0)
+    pole_lat, pole_lon = np.radians(DIPOLE_POLE_LAT), np.radians(DIPOLE_POLE_LON)
+    sin_psi = (np.cos(decl) * np.cos(sub_lon) * np.cos(pole_lat) * np.cos(pole_lon)
+               + np.cos(decl) * np.sin(sub_lon) * np.cos(pole_lat) * np.sin(pole_lon)
+               + np.sin(decl) * np.sin(pole_lat))
+    return np.degrees(np.arcsin(np.clip(np.asarray(sin_psi, dtype="float64"), -1, 1)))
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -138,7 +165,7 @@ def build_features(
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
-    hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None,
+    hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -196,7 +223,16 @@ def build_features(
     hp30_mean6 of oculstorm.hp30.hourly_features, built from GFZ Hp30 half hours that start at or
     before t:00 only; all three are added as they are, and hours the frame does not cover get
     NaN. None, the default, adds nothing.
+    tilt (issue 165) adds the dipole tilt angle of dipole_tilt in degrees: "a" adds tilt_t (hour
+    t), tilt_t1 (hour t+1, known in advance because it depends on the clock only, whatever the
+    horizon) and abs_tilt_t; "b" also adds newell_x_costilt = newell_lag0 * cos(psi_t) and
+    pressure_x_abstilt = sqrt_pressure_lag0 * |psi_t| (needs the solar wind). None, the default,
+    adds nothing.
     """
+    if tilt is not None and tilt not in TILT_VARIANTS:
+        raise ValueError(f"tilt must be one of {TILT_VARIANTS} or None")
+    if tilt == "b" and not use_solar_wind:
+        raise ValueError("tilt 'b' needs the solar wind")
     if bz_spread is not None and bz_spread not in BZ_SPREAD_VARIANTS:
         raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
     if boynton is not None and boynton not in BOYNTON_VARIANTS:
@@ -289,6 +325,15 @@ def build_features(
     cols["hour_cos"] = pd.Series(np.cos(2 * np.pi * hour / 24), index=df.index)
     cols["doy_sin"] = pd.Series(np.sin(2 * np.pi * doy / 365.25), index=df.index)
     cols["doy_cos"] = pd.Series(np.cos(2 * np.pi * doy / 365.25), index=df.index)
+
+    if tilt is not None:
+        psi = pd.Series(dipole_tilt(df.index), index=df.index)
+        cols["tilt_t"] = psi
+        cols["tilt_t1"] = pd.Series(dipole_tilt(df.index + pd.Timedelta(hours=1)), index=df.index)
+        cols["abs_tilt_t"] = psi.abs()
+        if tilt == "b":
+            cols["newell_x_costilt"] = drivers["newell"] * np.cos(np.radians(psi))
+            cols["pressure_x_abstilt"] = drivers["sqrt_pressure"] * psi.abs()
 
     X = pd.DataFrame(cols).astype("float32")
     y = target_source.shift(-horizon).rename("dst_target")
