@@ -204,3 +204,13 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-13T08:47Z | #176 | agents/storm-reporter-2026-12-13 | b393627 | merged | all gates held, 323 tests passed, 30 skipped (docs only) |
 | 2026-12-13T08:47Z | #179 | agents/experimenter-2026-12-13 | f15e789 | merged | all gates held, 355 tests passed with data |
 | 2026-12-13T08:47Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject |
+| 2026-12-14T09:38Z | #147 | agents/experimenter-2026-12-09-2 | b882dfd | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, already commented |
+| 2026-12-14T09:38Z | #163 | agents/experimenter-2026-12-11-3 | cbf3062 | skipped | conflicts with main in oculstorm/anchor.py and scripts/compare_models.py, already commented |
+| 2026-12-14T09:38Z | #169 | agents/experimenter-2026-12-11-5 | fef9009 | skipped | conflicts with main in oculstorm/input_ensemble.py, already commented |
+| 2026-12-14T09:38Z | #180 | agents/code-health-2026-12-13 | 66df625 | merged | all gates held, 325 tests passed, 30 skipped (tests only) |
+| 2026-12-14T09:38Z | #181 | agents/experimenter-2026-12-13 | 4da415d | merged | all gates held, 359 tests passed with data, live_forecast finite, live run 49255442175 succeeded |
+| 2026-12-14T09:38Z | #182 | agents/experimenter-2026-12-13-4 | 48f1bed | merged | all gates held, 368 tests passed with data, live run 49255774684 succeeded |
+| 2026-12-14T09:38Z | #183 | agents/storm-reporter-2026-12-14 | a4478ce | merged | all gates held, 368 tests passed (docs only) |
+| 2026-12-14T09:38Z | #187 | agents/data-watch-2026-12-14 | 83acb45 | merged | all gates held, 368 tests passed (docs only) |
+| 2026-12-14T09:38Z | #188 | agents/experimenter-2026-12-14 | badbecc | skipped | run limit of 5 merges reached, and after #181 it conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, commented |
+| 2026-12-14T09:38Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject |
