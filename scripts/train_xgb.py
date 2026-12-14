@@ -66,6 +66,10 @@ data/monitor_position and deleted afterwards), and the tag _pos.
 --hp30 (issue 136, off by default, needs --validation-only) adds hp30_last, hp30_max3 and hp30_mean6
 from the GFZ Hp30 half hours that start at or before t:00 (oculstorm.hp30, streamed from GFZ up to
 2020 only, cached in data/hp30 and deleted afterwards), and the tag _hp30.
+--plasma-type a (issue 178, off by default) adds the proton specific entropy log10(Tp / n^(2/3))
+and the temperature ratio log10(Tp / Texp) with Texp = (V / 258)^3.113 eV, with lags and 6 and
+24 hour means (oculstorm.features.plasma_type_terms), and the tag _ptypea; b also adds VBs and
+Newell during plasma colder than expected for its speed, and the tag _ptypeb.
 --validation-only fits, prints the validation scores and writes nothing; the test years are
 not predicted;
 --backtest-shift S and --fixed-trees N are the refit backtest of issue 44 and imply --validation-only:
@@ -93,7 +97,7 @@ from oculstorm.anchor import REVISION_INPUTS, revision_inputs  # noqa: E402
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import (  # noqa: E402
-    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_VARIANTS, build_features, suffix, weight_tag,
+    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, PLASMA_TYPE_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_VARIANTS, build_features, suffix, weight_tag,
 )
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
 from oculstorm.metrics import REGIMES, evaluate, paired_comparison, persistence, storm_weights, trend_persistence  # noqa: E402
@@ -402,6 +406,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="add the upstream and off Sun-Earth line distance of the L1 monitor of hour t (issue 135, needs --validation-only); off by default")
     parser.add_argument("--hp30", action="store_true",
                         help="add the GFZ Hp30 ground activity index of the half hours up to t:30 (issue 136, needs --validation-only); off by default")
+    parser.add_argument("--plasma-type", choices=PLASMA_TYPE_VARIANTS, default=None,
+                        help="add the proton entropy and expected temperature ratio plasma type indicators (issue 178; "
+                             "b also adds the cold plasma coupling); off by default")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
     parser.add_argument("--backtest-shift", type=int, default=0, metavar="S",
                         help="fit on the train years up to S years before validation and early stop on those S years (0 = off); implies --validation-only")
@@ -426,6 +433,10 @@ def main() -> None:
         parser.error("--boynton cannot be combined with --driver-block; the coupling function needs the plasma")
     if args.bz_spread and args.driver_block != "all":
         parser.error("--bz-spread cannot be combined with --driver-block; its V E[Bs] term needs the plasma")
+    if args.plasma_type and args.driver_block != "all":
+        parser.error("--plasma-type cannot be combined with --driver-block; its terms need the plasma")
+    if args.plasma_type and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--plasma-type cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
     if args.dst_newest_noise and args.dst_newest_flag:
         parser.error("--dst-newest-noise and --dst-newest-flag cannot be combined; the flag option adds the same copies")
     if args.dst_newest_flag and args.dst_offset_aug:
@@ -491,8 +502,10 @@ def main() -> None:
     variant += "_symh" if args.symh_trend else ""
     variant += "_pos" if args.monitor_position else ""
     variant += "_hp30" if args.hp30 else ""
+    variant += f"_ptype{args.plasma_type}" if args.plasma_type else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
-                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature)
+                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, plasma_type=args.plasma_type,
+                    **flag_feature)
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
