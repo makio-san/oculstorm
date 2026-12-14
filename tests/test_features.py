@@ -222,6 +222,7 @@ def test_boynton_is_off_by_default_and_matches_the_published_formula():
 
 @pytest.mark.requires_data
 @pytest.mark.parametrize("variant", BZ_SPREAD_VARIANTS)
+@NEGATIVE_PRESSURE
 def test_bz_spread_features_do_not_depend_on_the_future(variant):
     """Issue 95: the expected rectified field, its lags and its means look backwards from t only."""
     df = load_hourly("2024-01-01")
