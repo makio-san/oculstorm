@@ -307,3 +307,13 @@ def test_tilt_is_off_by_default_and_needs_validation_only(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--tilt", "a"])
     with pytest.raises(SystemExit):
         train_xgb.main()
+
+
+def test_precondition_is_off_by_default_and_needs_validation_only(monkeypatch):
+    """Issue 186: --precondition adds nothing by default and refuses to run outside --validation-only."""
+    parser = train_xgb.build_parser()
+    assert not parser.parse_args([]).precondition
+    assert parser.parse_args(["--precondition", "--validation-only"]).precondition
+    monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--precondition"])
+    with pytest.raises(SystemExit):
+        train_xgb.main()

@@ -10,7 +10,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
-       [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}]
+       [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}] [--precondition]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -79,6 +79,10 @@ in active hours.
 --tilt a (issue 165, off by default, needs --validation-only) adds the dipole tilt angle of hours t and
 t+1 and its absolute value at t (oculstorm.features.dipole_tilt) and the tag _tilta; --tilt b also
 adds newell_lag0 * cos(tilt) and sqrt_pressure_lag0 * |tilt| and the tag _tiltb.
+--precondition (issue 186, off by default, needs --validation-only) adds the previous day
+preconditioning inputs of oculstorm.features.precondition_terms: the northward IMF share and the
+mean proton density and log10 temperature over hours t-29 .. t-6, and the northward share over
+t-23 .. t, and the tag _precond.
 """
 import argparse
 import json
@@ -416,6 +420,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tilt", choices=TILT_VARIANTS, default=None,
                         help="issue 165: add the dipole tilt of hours t and t+1 and |tilt| (a), plus its products with the "
                              "Newell function and sqrt pressure (b); needs --validation-only, off by default")
+    parser.add_argument("--precondition", action="store_true",
+                        help="issue 186: add the northward IMF share and the mean proton density and temperature of hours "
+                             "t-29 .. t-6 and the northward share of t-23 .. t; needs --validation-only, off by default")
     return parser
 
 
@@ -470,6 +477,10 @@ def main() -> None:
         parser.error("--tilt needs --validation-only")
     if args.tilt and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
         parser.error("--tilt cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
+    if args.precondition and not args.validation_only:
+        parser.error("--precondition needs --validation-only")
+    if args.precondition and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
+        parser.error("--precondition cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
@@ -502,9 +513,10 @@ def main() -> None:
     variant += "_pos" if args.monitor_position else ""
     variant += "_hp30" if args.hp30 else ""
     variant += f"_tilt{args.tilt}" if args.tilt else ""
+    variant += "_precond" if args.precondition else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
                     boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature,
-                    **({"tilt": args.tilt} if args.tilt else {}))
+                    **({"tilt": args.tilt} if args.tilt else {}), **({"precondition": True} if args.precondition else {}))
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
