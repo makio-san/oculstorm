@@ -8,8 +8,9 @@ from oculstorm.data import load_hourly
 import pytest
 
 from oculstorm.features import (
-    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS, build_features,
-    bz_spread_terms, decaying_memory, dipole_tilt,
+    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, SOUTHWARD_RUN_CAP, SOUTHWARD_RUN_COLUMNS, TILT_VARIANTS,
+    TIMING_DRIVERS, TIMING_VARIANTS, build_features, bz_spread_terms, decaying_memory, dipole_tilt, run_length,
+    southward_run_terms,
 )
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -392,3 +393,56 @@ def test_tilt_is_off_by_default_and_does_not_look_ahead():
     with pytest.raises(ValueError):
         build_features(df, tilt="b", use_solar_wind=False)
     assert TILT_VARIANTS == ("a", "b")
+
+
+def _southward_table() -> pd.DataFrame:
+    """Hand made Bz series: a 3 h southward run, a northward turning, a run broken by a gap."""
+    index = pd.date_range("2018-03-01", periods=12, freq="h", name="time")
+    bz = [2.0, -3.0, -12.0, -11.0, 1.0, -10.0, -15.0, np.nan, -20.0, -5.0, -10.0, 0.0]
+    df = pd.DataFrame({"bz_gsm": bz, "by_gsm": 0.0, "flow_speed": 500.0, "flow_pressure": 2.0}, index=index)
+    df["electric_field"] = -df["flow_speed"] * df["bz_gsm"] * 1e-3
+    return df
+
+
+def test_southward_run_counts_resets_and_integrates_from_the_run_start():
+    """Issue 184: northward turnings and missing hours end a run; VBs sums over the run only."""
+    out = southward_run_terms(_southward_table())
+    nan = np.nan
+    assert np.allclose(out["bs_run"], [0, 1, 2, 3, 0, 1, 2, nan, 1, 2, 3, 0], equal_nan=True)
+    assert np.allclose(out["bs10_run"], [0, 0, 1, 2, 0, 1, 2, nan, 1, 0, 1, 0], equal_nan=True)
+    vbs = 0.5 * np.array([0, 3, 12, 11, 0, 10, 15, 0, 20, 5, 10, 0])
+    expected = [0, vbs[1], vbs[1:3].sum(), vbs[1:4].sum(), 0, vbs[5], vbs[5:7].sum(), nan,
+                vbs[8], vbs[8:10].sum(), vbs[8:11].sum(), 0]
+    assert np.allclose(out["vbs_run_sum"], expected, equal_nan=True)
+    # E = 0.5 * -Bz mV/m: >= 5 at Bz <= -10 nT (hours 2, 3, 5, 6, 8, 10).
+    assert np.allclose(out["ey5_hours3"], [0, 0, 1, 2, 2, 2, 2, 2, 2, 1, 2, 1])
+    assert tuple(out.columns) == SOUTHWARD_RUN_COLUMNS
+
+
+def test_run_length_is_capped_and_breaks_at_a_jump_in_the_index():
+    index = pd.date_range("2018-01-01", periods=60, freq="h").delete(30)
+    bz = pd.Series(-1.0, index=index)
+    run = run_length(bz < 0, bz.notna(), cap=SOUTHWARD_RUN_CAP)
+    assert run.iloc[29] == 30 and run.iloc[30] == 1  # the missing timestamp ends the run
+    long = pd.Series(-1.0, index=pd.date_range("2018-01-01", periods=60, freq="h"))
+    assert run_length(long < 0, long.notna()).max() == SOUTHWARD_RUN_CAP
+
+
+@NEGATIVE_PRESSURE
+def test_southward_run_is_off_by_default_and_does_not_look_ahead():
+    """Issue 184: the option adds only its own columns, and hours after t never change row t."""
+    df = _tilt_table()
+    df["bz_gsm"] = np.random.default_rng(1).normal(-2, 6, len(df))
+    X, _ = build_features(df)
+    X_s, _ = build_features(df, southward_run=True)
+    assert X.equals(X_s[X.columns])
+    assert set(X_s.columns) - set(X.columns) == set(SOUTHWARD_RUN_COLUMNS)
+    assert X_s["bs_run"].max() > 1 and X_s["vbs_run_sum"].max() > 0
+    for t in X_s.index[[20, 100, 150]]:
+        corrupted = df.copy()
+        corrupted.loc[corrupted.index > t] = -1234.0
+        X_c, _ = build_features(corrupted, southward_run=True, require_target=False)
+        past = X_s.index[X_s.index <= t]
+        assert X_s.loc[past].equals(X_c.loc[past])
+    with pytest.raises(ValueError):
+        build_features(df, southward_run=True, use_solar_wind=False)

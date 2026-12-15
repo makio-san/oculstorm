@@ -10,7 +10,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
-       [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}]
+       [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}] [--southward-run]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -79,6 +79,9 @@ in active hours.
 --tilt a (issue 165, off by default, needs --validation-only) adds the dipole tilt angle of hours t and
 t+1 and its absolute value at t (oculstorm.features.dipole_tilt) and the tag _tilta; --tilt b also
 adds newell_lag0 * cos(tilt) and sqrt_pressure_lag0 * |tilt| and the tag _tiltb.
+--southward-run (issue 184, off by default, needs --validation-only) adds the run length of southward
+Bz and of Bz <= -10 nT ending at t, VBs summed over the current southward run and the number of hours
+in t-2 .. t with E >= 5 mV/m (oculstorm.features.southward_run_terms) and the tag _bsrun.
 """
 import argparse
 import json
@@ -416,6 +419,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tilt", choices=TILT_VARIANTS, default=None,
                         help="issue 165: add the dipole tilt of hours t and t+1 and |tilt| (a), plus its products with the "
                              "Newell function and sqrt pressure (b); needs --validation-only, off by default")
+    parser.add_argument("--southward-run", action="store_true",
+                        help="issue 184: add the southward Bz run lengths, VBs summed over the current southward run and "
+                             "the hours with E >= 5 mV/m in t-2 .. t; needs --validation-only, off by default")
     return parser
 
 
@@ -470,6 +476,10 @@ def main() -> None:
         parser.error("--tilt needs --validation-only")
     if args.tilt and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
         parser.error("--tilt cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
+    if args.southward_run and not args.validation_only:
+        parser.error("--southward-run needs --validation-only")
+    if args.southward_run and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
+        parser.error("--southward-run cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
@@ -502,9 +512,11 @@ def main() -> None:
     variant += "_pos" if args.monitor_position else ""
     variant += "_hp30" if args.hp30 else ""
     variant += f"_tilt{args.tilt}" if args.tilt else ""
+    variant += "_bsrun" if args.southward_run else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
                     boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature,
-                    **({"tilt": args.tilt} if args.tilt else {}))
+                    **({"tilt": args.tilt} if args.tilt else {}),
+                    **({"southward_run": True} if args.southward_run else {}))
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
