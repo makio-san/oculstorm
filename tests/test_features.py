@@ -8,8 +8,8 @@ from oculstorm.data import load_hourly
 import pytest
 
 from oculstorm.features import (
-    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS, build_features,
-    bz_spread_terms, decaying_memory, dipole_tilt,
+    BZ_SPREAD_VARIANTS, DST_PHASE_COLUMNS, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS,
+    build_features, bz_spread_terms, decaying_memory, dipole_tilt, dst_phase_terms,
 )
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -392,3 +392,58 @@ def test_tilt_is_off_by_default_and_does_not_look_ahead():
     with pytest.raises(ValueError):
         build_features(df, tilt="b", use_solar_wind=False)
     assert TILT_VARIANTS == ("a", "b")
+
+
+def test_dst_phase_terms_follow_their_definitions():
+    """Issue 185: hours since the 48 h minimum, height above it, fall from the 12 h maximum, falling run."""
+    index = pd.date_range("2018-01-01", periods=8, freq="h")
+    dst = pd.Series([0.0, -5, -20, np.nan, -30, -25, -25, -40], index=index)
+    phase = dst_phase_terms(dst)
+    assert phase["dst_hours_since_min48"].tolist()[:3] == [0, 0, 0]
+    assert np.isnan(phase["dst_hours_since_min48"].iloc[3])  # Dst(t) missing: no row
+    assert phase["dst_hours_since_min48"].tolist()[4:] == [0, 1, 2, 0]
+    assert phase["dst_above_min48"].tolist()[4:] == [0, 5, 5, 0]
+    assert phase["dst_drop12"].tolist()[4:] == [-30, -25, -25, -40]
+    # The change into hour 4 is missing (hour 3), so the run restarts there.
+    run = phase["dst_fall_run"].tolist()
+    assert run[:3] == [0, 1, 2] and np.isnan(run[3]) and run[4:] == [0, 0, 0, 1]
+    long = pd.Series(-np.arange(60, dtype=float), index=pd.date_range("2018-01-01", periods=60, freq="h"))
+    assert dst_phase_terms(long)["dst_fall_run"].max() == 24
+    rising = pd.Series(np.arange(60, dtype=float), index=long.index)
+    assert dst_phase_terms(rising)["dst_hours_since_min48"].iloc[-1] == 47
+
+
+def test_dst_phase_is_off_by_default_and_does_not_look_ahead():
+    """Issue 185: only the four phase columns are added, and row t never sees Dst after t."""
+    df = _tilt_table()
+    X, _ = build_features(df, require_target=False)
+    X_p, _ = build_features(df, dst_phase=True, require_target=False)
+    assert X.equals(X_p[X.columns])
+    assert set(X_p.columns) - set(X.columns) == set(DST_PHASE_COLUMNS)
+    for t in X_p.index[[30, 100, 150]]:
+        corrupted = df.copy()
+        corrupted.loc[corrupted.index > t, "dst"] = -1234.0
+        X_c, _ = build_features(corrupted, dst_phase=True, require_target=False)
+        past = X_p.index[X_p.index <= t]
+        assert X_p.loc[past].equals(X_c.loc[past])
+        assert not X_p.loc[X_p.index > t, list(DST_PHASE_COLUMNS)].equals(X_c.loc[X_c.index > t, list(DST_PHASE_COLUMNS)])
+
+
+def test_dst_phase_sees_the_newest_hour_error_of_its_own_row_only():
+    """Issue 185: with newest_dst_error, row t equals the clean features of a history whose Dst(t) carries the error."""
+    df = _tilt_table()
+    df.loc[df.index[60:90], "dst"] = np.linspace(-10, -120, 30)
+    error = pd.Series(np.random.default_rng(1).normal(-3, 4, len(df)), index=df.index)
+    X_e, _ = build_features(df, dst_phase=True, newest_dst_error=error, require_target=False)
+    for i in (40, 75, 89, 120):
+        t = df.index[i]
+        moved = df.loc[:t].copy()
+        moved.loc[t, "dst"] += error[t]
+        X_m, _ = build_features(moved, dst_phase=True, require_target=False)
+        for name in DST_PHASE_COLUMNS:
+            assert X_e.loc[t, name] == pytest.approx(X_m.loc[t, name], abs=1e-4)
+    skipped, _ = build_features(df, dst_phase=True, dst_skip=2, require_target=False)
+    clean, _ = build_features(df, dst_phase=True, require_target=False)
+    t = clean.index[100]
+    for name in DST_PHASE_COLUMNS:
+        assert skipped.loc[t, name] == clean.loc[t - pd.Timedelta(hours=2), name]
