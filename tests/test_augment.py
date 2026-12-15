@@ -280,6 +280,12 @@ def test_bz_spread_option_is_off_by_default():
     assert parser.parse_args(["--bz-spread", "b"]).bz_spread == "b"
 
 
+def test_southward_run_option_is_off_by_default():
+    parser = _script("train_xgb").build_parser()
+    assert parser.parse_args([]).southward_run is False
+    assert parser.parse_args(["--southward-run"]).southward_run is True
+
+
 # Real-time like IMF and plasma gaps (issue 41)
 
 from oculstorm.augment import GAP_MODELS, IMF_COLUMNS, PLASMA_COLUMNS, blank_gaps, gap_copies, gap_mask  # noqa: E402
