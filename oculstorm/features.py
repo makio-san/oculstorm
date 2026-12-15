@@ -126,6 +126,57 @@ def dipole_tilt(index: pd.DatetimeIndex) -> np.ndarray:
     return np.degrees(np.arcsin(np.clip(np.asarray(sin_psi, dtype="float64"), -1, 1)))
 
 
+PHASE_MIN_WINDOW = 48  # hours t-47 .. t of the storm phase minimum (issue 185)
+PHASE_MAX_WINDOW = 12  # hours t-11 .. t of the storm phase maximum
+PHASE_RUN_CAP = 24  # longest falling run the storm phase counts
+DST_PHASE_COLUMNS = ("dst_hours_since_min48", "dst_above_min48", "dst_drop12", "dst_fall_run")
+
+
+def _trailing_windows(dst: np.ndarray, newest: np.ndarray, width: int) -> np.ndarray:
+    """Rows of `width` hours ending at t: Dst of t-width+1 .. t-1 and `newest` at t (NaN before the start)."""
+    padded = np.concatenate([np.full(width - 1, np.nan), dst])
+    earlier = np.lib.stride_tricks.sliding_window_view(padded[:-1], width - 1)
+    return np.column_stack([earlier, newest])
+
+
+def dst_phase_terms(dst: pd.Series, newest_error: pd.Series | None = None) -> pd.DataFrame:
+    """Causal storm phase state of hour t from the Dst history up to t only (issue 185).
+
+    dst_hours_since_min48 is the hours since the lowest Dst of t-47 .. t (0 if Dst(t) is that
+    minimum; ties take the newest hour), dst_above_min48 is Dst(t) minus that minimum,
+    dst_drop12 is Dst(t) minus the highest Dst of t-11 .. t and dst_fall_run the number of
+    consecutive hours ending at t whose one hour change is negative, capped at PHASE_RUN_CAP.
+    Windows are trailing and skip missing hours (like min_periods=1); a missing change ends a
+    run. `newest_error` (nT, indexed like dst) is added to Dst(t) as seen from row t only, as
+    in build_features: the older hours of the windows stay clean.
+    """
+    values = dst.to_numpy(dtype="float64")
+    error = np.zeros(len(values)) if newest_error is None else newest_error.reindex(dst.index).to_numpy(dtype="float64")
+    newest = values + error
+    low_window = _trailing_windows(values, newest, PHASE_MIN_WINDOW)
+    present = ~np.isnan(newest)
+    reversed_low = np.where(np.isnan(low_window), np.inf, low_window)[:, ::-1]
+    since = np.argmin(reversed_low, axis=1).astype("float64")  # the first minimum from t backwards
+    low = reversed_low[np.arange(len(values)), since.astype(int)]
+    high_window = _trailing_windows(values, newest, PHASE_MAX_WINDOW)
+    high = np.where(np.isnan(high_window), -np.inf, high_window).max(axis=1)
+    clean_falling = np.concatenate([[False], np.diff(values) < 0])
+    run = np.zeros(len(values))
+    count = 0.0
+    for i, falling in enumerate(clean_falling):
+        count = min(count + 1, PHASE_RUN_CAP) if falling else 0.0
+        run[i] = count
+    before = np.concatenate([[np.nan], values[:-1]])
+    newest_falling = (newest - before) < 0  # False when either hour is missing
+    previous_run = np.concatenate([[0.0], run[:-1]])
+    out = pd.DataFrame(index=dst.index)
+    out["dst_hours_since_min48"] = np.where(present, since, np.nan)
+    out["dst_above_min48"] = np.where(present, newest - low, np.nan)
+    out["dst_drop12"] = np.where(present, newest - high, np.nan)
+    out["dst_fall_run"] = np.where(present, np.where(newest_falling, np.minimum(previous_run + 1, PHASE_RUN_CAP), 0.0), np.nan)
+    return out
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -166,6 +217,7 @@ def build_features(
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
     hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
+    dst_phase: bool = False,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -228,6 +280,9 @@ def build_features(
     horizon) and abs_tilt_t; "b" also adds newell_x_costilt = newell_lag0 * cos(psi_t) and
     pressure_x_abstilt = sqrt_pressure_lag0 * |psi_t| (needs the solar wind). None, the default,
     adds nothing.
+    With dst_phase=True (issue 185) the causal storm phase state of dst_phase_terms is added
+    (DST_PHASE_COLUMNS), from the same Dst series as the other Dst features, so dst_skip and
+    newest_dst_error apply to it the same way. False, the default, adds nothing.
     """
     if tilt is not None and tilt not in TILT_VARIANTS:
         raise ValueError(f"tilt must be one of {TILT_VARIANTS} or None")
@@ -268,6 +323,10 @@ def build_features(
         # The window of row t is the clean hours t-23 .. t-1 and the erroneous hour t.
         cols["dst_min24"] = np.fmin(dst + error, dst.shift(1).rolling(23, min_periods=1).min())
         cols["dst_mean24"] = cols["dst_mean24"] + error / dst.rolling(24, min_periods=1).count()
+    if dst_phase:
+        phase = dst_phase_terms(dst, newest_dst_error)
+        for name in DST_PHASE_COLUMNS:
+            cols[name] = phase[name]
     if symh is not None:
         for name in ("symh_end", "symh_slope30"):
             cols[name] = symh[name].reindex(df.index).astype("float64")
