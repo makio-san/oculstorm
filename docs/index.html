@@ -311,7 +311,7 @@
       </div>
       <div class="legend" id="legend-live"></div>
       <div class="plot" id="plot-live"></div>
-      <div class="table-wrap" id="table-live" hidden></div>
+      <div class="table-wrap" id="table-live" tabindex="0" role="region" aria-label="Table of the last 7 days, observed Dst and forecasts" hidden></div>
       <p class="note" id="band-note" hidden></p>
       <p class="note" id="spread-note" hidden>The shaded band is the model spread: the lowest to highest forecast among the GRU seed members and XGBoost for each hour.
         It shows how much the models disagree, not a confidence interval; the observed value can fall outside it.</p>
@@ -353,7 +353,7 @@
       </div>
       <div class="legend" id="legend-dst"></div>
       <div class="plot" id="plot-dst"></div>
-      <div class="table-wrap" id="table-dst" hidden></div>
+      <div class="table-wrap" id="table-dst" tabindex="0" role="region" aria-label="Table of observed Dst and the forecasts" hidden></div>
     </div>
 
     <div class="card">
@@ -363,7 +363,7 @@
       </div>
       <div class="legend" id="legend-err"></div>
       <div class="plot" id="plot-err"></div>
-      <div class="table-wrap" id="table-err" hidden></div>
+      <div class="table-wrap" id="table-err" tabindex="0" role="region" aria-label="Table of absolute forecast error" hidden></div>
     </div>
     <p class="note"><span id="lead-note">Each forecast for an hour was made with data up to the previous hour.</span> Lower (more negative) Dst means a stronger storm; the shaded bands mark moderate, intense and severe levels (<a href="#scale">what they mean</a>).
       Hover or focus a chart and use the arrow keys to read exact values.</p>
@@ -380,9 +380,9 @@
       </div>
       <div class="legend" id="legend-lead"></div>
       <div class="lead-grid" id="plot-lead"></div>
-      <div class="table-wrap" id="table-lead" hidden></div>
+      <div class="table-wrap" id="table-lead" tabindex="0" role="region" aria-label="Table of test error by lead time" hidden></div>
     </div>
-    <div class="card" style="overflow-x:auto"><h3 id="score-title-lead" style="margin-bottom:6px"></h3><table class="score" id="score"></table></div>
+    <div class="card" style="overflow-x:auto" tabindex="0" role="region" aria-labelledby="score-title-lead"><h3 id="score-title-lead" style="margin-bottom:6px"></h3><table class="score" id="score"></table></div>
     <p class="note">Bars show each model's RMSE relative to persistence in the same row group. Skill is the MSE skill score against persistence:
       0 means no better than "next hour equals this hour", 1 means perfect. Results are on the cleaned OMNI science product, so real-time performance will be lower.</p>
   </section>
