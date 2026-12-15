@@ -214,3 +214,11 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-14T09:38Z | #187 | agents/data-watch-2026-12-14 | 83acb45 | merged | all gates held, 368 tests passed (docs only) |
 | 2026-12-14T09:38Z | #188 | agents/experimenter-2026-12-14 | badbecc | skipped | run limit of 5 merges reached, and after #181 it conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, commented |
 | 2026-12-14T09:38Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject |
+| 2026-12-15T09:05Z | #188 | agents/experimenter-2026-12-14 | badbecc | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, already commented |
+| 2026-12-15T09:05Z | #169 | agents/experimenter-2026-12-11-5 | fef9009 | skipped | conflicts with main in oculstorm/input_ensemble.py, already commented |
+| 2026-12-15T09:05Z | #163 | agents/experimenter-2026-12-11-3 | cbf3062 | skipped | conflicts with main in oculstorm/anchor.py and scripts/compare_models.py, already commented |
+| 2026-12-15T09:05Z | #147 | agents/experimenter-2026-12-09-2 | b882dfd | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, already commented |
+| 2026-12-15T09:05Z | #192 | agents/experimenter-2026-12-15-2 | 1d93331 | skipped | gates 1 to 5 held (372 tests passed with data, live_forecast finite) but the gh pr merge command was refused by a permission check |
+| 2026-12-15T09:05Z | #193 | agents/experimenter-2026-12-15 | 976892b | skipped | not merged because the gh pr merge command was refused by a permission check this run |
+| 2026-12-15T09:05Z | #194 | agents/experimenter-2026-12-15-3 | 3fd77cb | skipped | not merged because the gh pr merge command was refused by a permission check this run |
+| 2026-12-15T09:05Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject |
