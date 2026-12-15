@@ -307,3 +307,14 @@ def test_tilt_is_off_by_default_and_needs_validation_only(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--tilt", "a"])
     with pytest.raises(SystemExit):
         train_xgb.main()
+
+
+def test_dst_phase_is_off_by_default_and_needs_validation_only(monkeypatch):
+    """Issue 185: --dst-phase adds nothing by default and refuses to run outside --validation-only."""
+    parser = train_xgb.build_parser()
+    assert not parser.parse_args([]).dst_phase
+    assert parser.parse_args(["--dst-phase", "--validation-only"]).dst_phase
+    for argv in (["--dst-phase"], ["--dst-phase", "--validation-only", "--dst-newest-noise", "1"]):
+        monkeypatch.setattr(sys, "argv", ["train_xgb.py", *argv])
+        with pytest.raises(SystemExit):
+            train_xgb.main()
