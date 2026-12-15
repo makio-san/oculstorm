@@ -21,6 +21,12 @@ BZ_SPREAD_FLOOR = 0.1  # nT; smaller spreads are raised to this before the expec
 TILT_VARIANTS = ("a", "b")  # a: tilt of t and t+1 and |tilt|, b: also its products with the drivers (issue 165)
 # IGRF-13 north geomagnetic pole of epoch 2015 (degrees); one fixed pole, the secular drift is second order.
 DIPOLE_POLE_LAT, DIPOLE_POLE_LON = 80.4, -72.6
+# Southward run features (issue 184), thresholds fixed in advance from Tsurutani and Gonzalez (1995)
+# and Gonzalez and Tsurutani (1987), never tuned on validation.
+SOUTHWARD_RUN_CAP = 48  # hours; longer runs all look the same
+SOUTHWARD_STRONG_BZ = -10.0  # nT
+SOUTHWARD_STRONG_EY = 5.0  # mV/m
+SOUTHWARD_RUN_COLUMNS = ("bs_run", "bs10_run", "vbs_run_sum", "ey5_hours3")
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -126,6 +132,45 @@ def dipole_tilt(index: pd.DatetimeIndex) -> np.ndarray:
     return np.degrees(np.arcsin(np.clip(np.asarray(sin_psi, dtype="float64"), -1, 1)))
 
 
+def run_length(condition: pd.Series, observed: pd.Series, cap: int = SOUTHWARD_RUN_CAP) -> pd.Series:
+    """Consecutive hours ending at t for which `condition` holds, capped at `cap` (issue 184).
+
+    0 when the condition does not hold at t, NaN when t itself is not `observed`. An hour that
+    is not observed or does not meet the condition ends the run, and so does a jump of more
+    than one hour in the index. Counts backwards from t only.
+    """
+    hit = (condition.fillna(False).astype(bool) & observed.astype(bool)).to_numpy()
+    step = condition.index.to_series().diff()
+    hourly = (step.isna() | (step == pd.Timedelta(hours=1))).to_numpy()
+    breaks = np.cumsum(~hit | ~hourly)
+    run = pd.Series(hit.astype("float64"), index=condition.index).groupby(breaks).cumsum()
+    return run.clip(upper=cap).where(observed.to_numpy())
+
+
+def southward_run_terms(df: pd.DataFrame) -> pd.DataFrame:
+    """Duration and integrated driving of the current southward IMF run at hour t (issue 184).
+
+    bs_run is the run length of hours with bz_gsm < 0 ending at t, bs10_run the same with
+    bz_gsm <= SOUTHWARD_STRONG_BZ (both from run_length, capped at SOUTHWARD_RUN_CAP);
+    vbs_run_sum is the sum of VBs over the hours of the current bs_run, whatever its length
+    (0 outside a run, a missing VBs hour adds 0); ey5_hours3 is the number of hours in
+    t-2 .. t with electric_field >= SOUTHWARD_STRONG_EY. The first three are NaN where bz_gsm
+    of hour t is missing. Everything comes from hours up to t.
+    """
+    bz = df["bz_gsm"]
+    observed = bz.notna()
+    out = pd.DataFrame(index=df.index)
+    out["bs_run"] = run_length(bz < 0, observed)
+    out["bs10_run"] = run_length(bz <= SOUTHWARD_STRONG_BZ, observed)
+    uncapped = run_length(bz < 0, observed, cap=len(df) + 1)
+    vbs = _coupling(df)["vbs"].where(uncapped > 0, 0.0).fillna(0.0)
+    groups = (uncapped.fillna(0) <= 1).cumsum()  # new group at each run start and each hour outside a run
+    out["vbs_run_sum"] = vbs.groupby(groups.to_numpy()).cumsum().where(observed)
+    strong = (df["electric_field"] >= SOUTHWARD_STRONG_EY).astype("float64")
+    out["ey5_hours3"] = strong.rolling(3, min_periods=1).sum()
+    return out
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -166,6 +211,7 @@ def build_features(
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
     hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
+    southward_run: bool = False,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -228,7 +274,12 @@ def build_features(
     horizon) and abs_tilt_t; "b" also adds newell_x_costilt = newell_lag0 * cos(psi_t) and
     pressure_x_abstilt = sqrt_pressure_lag0 * |psi_t| (needs the solar wind). None, the default,
     adds nothing.
+    With southward_run=True (issue 184) the columns of southward_run_terms are added at hour t:
+    bs_run, bs10_run, vbs_run_sum and ey5_hours3 (needs the solar wind). False, the default,
+    adds nothing.
     """
+    if southward_run and not use_solar_wind:
+        raise ValueError("southward_run needs the solar wind")
     if tilt is not None and tilt not in TILT_VARIANTS:
         raise ValueError(f"tilt must be one of {TILT_VARIANTS} or None")
     if tilt == "b" and not use_solar_wind:
@@ -307,6 +358,9 @@ def build_features(
             observed = df["bz_gsm"].notna()
             for name in ("sc_x", "sc_rperp"):
                 cols[name] = monitor_position[name].reindex(df.index).astype("float64").where(observed)
+        if southward_run:
+            for name, values in southward_run_terms(df).items():
+                cols[name] = values
         if gap_age:
             for name, column in AGE_SOURCES.items():
                 cols[name] = observation_age(df[column].notna())
