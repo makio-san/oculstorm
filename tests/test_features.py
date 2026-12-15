@@ -9,7 +9,7 @@ import pytest
 
 from oculstorm.features import (
     BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS, build_features,
-    bz_spread_terms, decaying_memory, dipole_tilt,
+    bz_spread_terms, decaying_memory, dipole_tilt, precondition_terms,
 )
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -392,3 +392,60 @@ def test_tilt_is_off_by_default_and_does_not_look_ahead():
     with pytest.raises(ValueError):
         build_features(df, tilt="b", use_solar_wind=False)
     assert TILT_VARIANTS == ("a", "b")
+
+
+PRECONDITION_COLUMNS = {"north_frac24", "density_mean24", "log_temp_mean24", "north_frac24_now"}
+
+
+@pytest.mark.requires_data
+@NEGATIVE_PRESSURE
+def test_precondition_is_off_by_default_and_does_not_depend_on_the_future():
+    """Issue 186: the previous day windows add only their own columns and look backwards from t."""
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df)
+    X_p, _ = build_features(df, precondition=True)
+    assert not PRECONDITION_COLUMNS & set(X.columns)
+    assert set(X_p.columns) - set(X.columns) == PRECONDITION_COLUMNS
+    assert X.equals(X_p[X.columns])
+
+    corrupted = df.copy()
+    floats = corrupted.select_dtypes("float").columns
+    corrupted.loc[corrupted.index > CUT, floats] = -1234.0
+    X_c, _ = build_features(corrupted, precondition=True)
+    past = X_p[X_p.index <= CUT]
+    assert past.equals(X_c.loc[past.index])
+    # The lagged window of row t ends at t-6, so it only sees the corrupted hours from CUT + 7 h on.
+    new = sorted(PRECONDITION_COLUMNS)
+    early = X_p.index[(X_p.index > CUT) & (X_p.index <= CUT + pd.Timedelta(hours=6))]
+    lagged = ["north_frac24", "density_mean24", "log_temp_mean24"]
+    assert X_p.loc[early, lagged].equals(X_c.loc[early, lagged])
+    future = X_p.index[X_p.index > CUT][:50]
+    assert not X_p.loc[future, new].equals(X_c.loc[future, new])
+    with pytest.raises(ValueError):
+        build_features(df, precondition=True, use_solar_wind=False)
+
+
+def test_precondition_terms_use_the_window_t29_to_t6():
+    """Hand built table: Bz north on hours 0 .. 23, density equal to the hour number, a gap of missing hours."""
+    index = pd.date_range("2018-03-01", periods=60, freq="h")
+    hours = np.arange(60, dtype="float64")
+    df = pd.DataFrame({
+        "bz_gsm": np.where(hours < 24, 3.0, -2.0), "proton_density": hours, "proton_temp": np.full(60, 1e5),
+    }, index=index)
+    df.loc[index[40:52], "bz_gsm"] = np.nan
+    out = precondition_terms(df)
+    t = 29  # window 0 .. 23: all northward, density 0 .. 23
+    assert out["north_frac24"].iloc[t] == 1.0
+    assert out["density_mean24"].iloc[t] == pytest.approx(11.5)
+    assert out["log_temp_mean24"].iloc[t] == pytest.approx(5.0)
+    assert out["north_frac24_now"].iloc[t] == pytest.approx(18 / 24)  # hours 6 .. 29, 18 of them northward
+    assert out["north_frac24"].iloc[35] == pytest.approx(18 / 24)  # hours 6 .. 29
+    assert out["north_frac24"].iloc[:17].isna().all()  # fewer than 12 hours before t-6
+    assert out["north_frac24"].iloc[17] == 1.0  # hours 0 .. 11
+    # Hours 28 .. 51 with 40 .. 51 missing: 12 observed, all southward, still enough.
+    assert out["north_frac24"].iloc[57] == 0.0
+    assert out["north_frac24_now"].iloc[51] == 0.0
+    df_short = df.copy()
+    df_short.loc[index[30:40], "bz_gsm"] = np.nan  # now only hours 28 and 29 of that window are observed
+    short = precondition_terms(df_short)
+    assert np.isnan(short["north_frac24"].iloc[57]) and np.isnan(short["north_frac24_now"].iloc[51])

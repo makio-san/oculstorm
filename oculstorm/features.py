@@ -21,6 +21,9 @@ BZ_SPREAD_FLOOR = 0.1  # nT; smaller spreads are raised to this before the expec
 TILT_VARIANTS = ("a", "b")  # a: tilt of t and t+1 and |tilt|, b: also its products with the drivers (issue 165)
 # IGRF-13 north geomagnetic pole of epoch 2015 (degrees); one fixed pole, the secular drift is second order.
 DIPOLE_POLE_LAT, DIPOLE_POLE_LON = 80.4, -72.6
+# Previous day preconditioning window of issue 186: 24 hours ending PRECONDITION_GAP hours before t
+# (hours t-29 .. t-6). Fixed in advance from the issue, never tuned on validation.
+PRECONDITION_WINDOW, PRECONDITION_GAP, PRECONDITION_MIN_HOURS = 24, 6, 12
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -126,6 +129,31 @@ def dipole_tilt(index: pd.DatetimeIndex) -> np.ndarray:
     return np.degrees(np.arcsin(np.clip(np.asarray(sin_psi, dtype="float64"), -1, 1)))
 
 
+def precondition_terms(df: pd.DataFrame) -> pd.DataFrame:
+    """Previous day preconditioning of the magnetosphere (issue 186, Lavraud et al. 2006).
+
+    Over the PRECONDITION_WINDOW hours that end PRECONDITION_GAP hours before t (t-29 .. t-6):
+    north_frac24, the share of observed hours with bz_gsm > 0, density_mean24, the mean
+    proton_density, and log_temp_mean24, the mean log10(proton_temp). north_frac24_now is the
+    northward share over t-23 .. t. Missing hours are left out; a window with fewer than
+    PRECONDITION_MIN_HOURS observed hours gives NaN. Trailing windows only: row t sees hours up to t.
+    """
+    bz = df["bz_gsm"]
+    north = (bz > 0).astype("float64").where(bz.notna())
+    log_temp = np.log10(df["proton_temp"].where(df["proton_temp"] > 0))
+    window, gap, least = PRECONDITION_WINDOW, PRECONDITION_GAP, PRECONDITION_MIN_HOURS
+
+    def before(x: pd.Series) -> pd.Series:
+        return x.shift(gap).rolling(window, min_periods=least).mean()
+
+    out = pd.DataFrame(index=df.index)
+    out["north_frac24"] = before(north)
+    out["density_mean24"] = before(df["proton_density"])
+    out["log_temp_mean24"] = before(log_temp)
+    out["north_frac24_now"] = north.rolling(window, min_periods=least).mean()
+    return out
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -166,6 +194,7 @@ def build_features(
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
     hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
+    precondition: bool = False,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -228,7 +257,12 @@ def build_features(
     horizon) and abs_tilt_t; "b" also adds newell_x_costilt = newell_lag0 * cos(psi_t) and
     pressure_x_abstilt = sqrt_pressure_lag0 * |psi_t| (needs the solar wind). None, the default,
     adds nothing.
+    With precondition=True (issue 186) the four columns of precondition_terms are added: the
+    northward IMF share and the mean proton density and log temperature over hours t-29 .. t-6,
+    and the northward share over t-23 .. t (needs the solar wind). False, the default, adds nothing.
     """
+    if precondition and not use_solar_wind:
+        raise ValueError("precondition needs the solar wind")
     if tilt is not None and tilt not in TILT_VARIANTS:
         raise ValueError(f"tilt must be one of {TILT_VARIANTS} or None")
     if tilt == "b" and not use_solar_wind:
@@ -302,6 +336,9 @@ def build_features(
                 cols[f"{name}_mean2"] = drivers[name].rolling(2, min_periods=1).mean()
                 if timing_robust == "replace":
                     del cols[f"{name}_lag0"]
+        if precondition:
+            for name, values in precondition_terms(df).items():
+                cols[name] = values
         cols["f107"] = df["f107"]
         if monitor_position is not None:
             observed = df["bz_gsm"].notna()
