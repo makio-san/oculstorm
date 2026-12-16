@@ -11,6 +11,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
        [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}] [--precondition]
+       [--dst-trend {t,settled,none}]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -83,6 +84,9 @@ adds newell_lag0 * cos(tilt) and sqrt_pressure_lag0 * |tilt| and the tag _tiltb.
 preconditioning inputs of oculstorm.features.precondition_terms: the northward IMF share and the
 mean proton density and log10 temperature over hours t-29 .. t-6, and the northward share over
 t-23 .. t, and the tag _precond.
+--dst-trend (issue 196, needs --validation-only) sets the Dst trend columns: t, the default, is the
+production dst_diff1 = Dst(t) - Dst(t-1) and dst_diff3 = Dst(t) - Dst(t-3); settled ends both at the
+last settled hour, Dst(t-1) - Dst(t-2) and Dst(t-1) - Dst(t-4), tag _dtS; none drops both, tag _dtN.
 """
 import argparse
 import json
@@ -100,7 +104,7 @@ from oculstorm.anchor import REVISION_INPUTS, revision_inputs  # noqa: E402
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import (  # noqa: E402
-    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_VARIANTS, build_features, suffix, weight_tag,
+    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, DST_TREND_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_VARIANTS, build_features, suffix, weight_tag,
 )
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
 from oculstorm.metrics import REGIMES, evaluate, paired_comparison, persistence, storm_weights, trend_persistence  # noqa: E402
@@ -423,6 +427,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--precondition", action="store_true",
                         help="issue 186: add the northward IMF share and the mean proton density and temperature of hours "
                              "t-29 .. t-6 and the northward share of t-23 .. t; needs --validation-only, off by default")
+    parser.add_argument("--dst-trend", choices=DST_TREND_VARIANTS, default="t",
+                        help="issue 196: end dst_diff1 and dst_diff3 at Dst(t) (t, production), at the last settled hour "
+                             "Dst(t-1) (settled) or drop them (none); settled and none need --validation-only")
     return parser
 
 
@@ -481,6 +488,10 @@ def main() -> None:
         parser.error("--precondition needs --validation-only")
     if args.precondition and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
         parser.error("--precondition cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
+    if args.dst_trend != "t" and not args.validation_only:
+        parser.error("--dst-trend settled or none needs --validation-only")
+    if args.dst_trend != "t" and (args.dst_skip or args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--dst-trend settled or none cannot be combined with --dst-skip, --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
@@ -514,9 +525,11 @@ def main() -> None:
     variant += "_hp30" if args.hp30 else ""
     variant += f"_tilt{args.tilt}" if args.tilt else ""
     variant += "_precond" if args.precondition else ""
+    variant += {"t": "", "settled": "_dtS", "none": "_dtN"}[args.dst_trend]
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
                     boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature,
-                    **({"tilt": args.tilt} if args.tilt else {}), **({"precondition": True} if args.precondition else {}))
+                    **({"tilt": args.tilt} if args.tilt else {}), **({"precondition": True} if args.precondition else {}),
+                    **({"dst_trend": args.dst_trend} if args.dst_trend != "t" else {}))
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
