@@ -231,3 +231,12 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-15T16:52Z | #147 | agents/experimenter-2026-12-09-2 | b882dfd | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, already commented |
 | 2026-12-15T16:52Z | #195 | agents/dashboard-qa-2026-12-15 | 07d2b1b | merged | all gates held, 371 tests passed (docs only), live run 49594589625 succeeded |
 | 2026-12-15T16:52Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject |
+| 2026-12-16T09:07Z | #193 | agents/experimenter-2026-12-15 | 976892b | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, already commented |
+| 2026-12-16T09:07Z | #192 | agents/experimenter-2026-12-15-2 | 1d93331 | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py and tests/test_train_xgb.py, already commented |
+| 2026-12-16T09:07Z | #188 | agents/experimenter-2026-12-14 | badbecc | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, already commented |
+| 2026-12-16T09:07Z | #169 | agents/experimenter-2026-12-11-5 | fef9009 | skipped | conflicts with main in oculstorm/input_ensemble.py, already commented |
+| 2026-12-16T09:07Z | #163 | agents/experimenter-2026-12-11-3 | cbf3062 | skipped | conflicts with main in oculstorm/anchor.py and scripts/compare_models.py, already commented |
+| 2026-12-16T09:07Z | #147 | agents/experimenter-2026-12-09-2 | b882dfd | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, already commented |
+| 2026-12-16T09:07Z | #201 | agents/experimenter-2026-12-16-4 | 25f8491 | merged | all gates held, 387 tests passed with data, live_forecast finite, live run 49759340879 succeeded |
+| 2026-12-16T09:07Z | #200 | agents/experimenter-2026-12-16-3 | 87f3239 | merged | all gates held, 394 tests passed with data, live_forecast finite, live run 49760063357 succeeded |
+| 2026-12-16T09:07Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, not approved |
