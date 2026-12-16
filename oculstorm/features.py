@@ -19,6 +19,9 @@ BOYNTON_VARIANTS = ("a", "b")  # a: with the pressure factor, b: without it (iss
 BZ_SPREAD_VARIANTS = ("bz", "b")  # within hour Bz spread from sigma_bz, or from sigma_b / sqrt(3) (issue 95)
 BZ_SPREAD_FLOOR = 0.1  # nT; smaller spreads are raised to this before the expected rectified field
 TILT_VARIANTS = ("a", "b")  # a: tilt of t and t+1 and |tilt|, b: also its products with the drivers (issue 165)
+# Layout of the Dst trend columns (issue 196): t ends them at Dst(t) (production), settled at Dst(t-1),
+# none drops dst_diff1 and dst_diff3.
+DST_TREND_VARIANTS = ("t", "settled", "none")
 # IGRF-13 north geomagnetic pole of epoch 2015 (degrees); one fixed pole, the secular drift is second order.
 DIPOLE_POLE_LAT, DIPOLE_POLE_LON = 80.4, -72.6
 # Previous day preconditioning window of issue 186: 24 hours ending PRECONDITION_GAP hours before t
@@ -194,7 +197,7 @@ def build_features(
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
     hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
-    precondition: bool = False,
+    precondition: bool = False, dst_trend: str = "t",
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -260,7 +263,14 @@ def build_features(
     With precondition=True (issue 186) the four columns of precondition_terms are added: the
     northward IMF share and the mean proton density and log temperature over hours t-29 .. t-6,
     and the northward share over t-23 .. t (needs the solar wind). False, the default, adds nothing.
+    dst_trend (issue 196) sets the Dst trend columns: "t", the default, is the production layout
+    dst_diff1 = Dst(t) - Dst(t-1) and dst_diff3 = Dst(t) - Dst(t-3); "settled" ends both at the last
+    settled hour, dst_diff1 = Dst(t-1) - Dst(t-2) and dst_diff3 = Dst(t-1) - Dst(t-4), under the same
+    names; "none" leaves both out. With newest_dst_error only the "t" layout carries the error in
+    its differences, since the other two never read Dst(t).
     """
+    if dst_trend not in DST_TREND_VARIANTS:
+        raise ValueError(f"dst_trend must be one of {DST_TREND_VARIANTS}")
     if precondition and not use_solar_wind:
         raise ValueError("precondition needs the solar wind")
     if tilt is not None and tilt not in TILT_VARIANTS:
@@ -289,15 +299,19 @@ def build_features(
 
     for lag in range(n_lags):
         cols[f"dst_lag{lag}"] = dst.shift(lag)
-    cols["dst_diff1"] = dst - dst.shift(1)
-    cols["dst_diff3"] = dst - dst.shift(3)
+    if dst_trend == "t":
+        cols["dst_diff1"] = dst - dst.shift(1)
+        cols["dst_diff3"] = dst - dst.shift(3)
+    elif dst_trend == "settled":
+        cols["dst_diff1"] = dst.shift(1) - dst.shift(2)
+        cols["dst_diff3"] = dst.shift(1) - dst.shift(4)
     cols["dst_min24"] = dst.rolling(24, min_periods=1).min()
     cols["dst_mean24"] = dst.rolling(24, min_periods=1).mean()
     if newest_dst_error is not None:
         error = newest_dst_error.reindex(df.index).astype("float64")
         if error.isna().any():
             raise ValueError("newest_dst_error must cover every hour of the table")
-        for name in ["dst_lag0", "dst_diff1", "dst_diff3"]:
+        for name in ["dst_lag0"] + (["dst_diff1", "dst_diff3"] if dst_trend == "t" else []):
             cols[name] = cols[name] + error
         # The window of row t is the clean hours t-23 .. t-1 and the erroneous hour t.
         cols["dst_min24"] = np.fmin(dst + error, dst.shift(1).rolling(23, min_periods=1).min())
