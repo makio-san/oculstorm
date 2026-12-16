@@ -9,7 +9,7 @@ import pytest
 
 from oculstorm.features import (
     BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS, build_features,
-    bz_spread_terms, decaying_memory, dipole_tilt, precondition_terms,
+    bz_spread_terms, decaying_memory, dipole_tilt, precondition_terms, recurrence_terms,
 )
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -449,3 +449,70 @@ def test_precondition_terms_use_the_window_t29_to_t6():
     df_short.loc[index[30:40], "bz_gsm"] = np.nan  # now only hours 28 and 29 of that window are observed
     short = precondition_terms(df_short)
     assert np.isnan(short["north_frac24"].iloc[57]) and np.isnan(short["north_frac24_now"].iloc[51])
+
+
+ROTATION_A = {"dst_rot", "dst_rot_change", "dst_rot_mean24", "dst_rot_min24", "speed_rot_mean24", "speed_rot_max24",
+              "vbs_rot_mean24"}
+ROTATION_B = ROTATION_A | {f"{name}_rot{k}_mean24" for name in ("dst", "speed", "vbs") for k in ("2", "12")}
+
+
+@pytest.mark.requires_data
+@NEGATIVE_PRESSURE
+@pytest.mark.parametrize("variant, columns", [("a", ROTATION_A), ("b", ROTATION_B)])
+def test_recurrence_is_off_by_default_and_does_not_depend_on_the_future(variant, columns):
+    """Issue 198: the rotation columns add only themselves and read hours t-636 and earlier only."""
+    df = load_hourly("2023-10-01")
+    X, _ = build_features(df)
+    X_r, _ = build_features(df, recurrence=variant)
+    assert not columns & set(X.columns)
+    assert set(X_r.columns) - set(X.columns) == columns
+    assert X.equals(X_r[X.columns])
+
+    corrupted = df.copy()
+    floats = corrupted.select_dtypes("float").columns
+    corrupted.loc[corrupted.index > CUT, floats] = -1234.0
+    X_c, _ = build_features(corrupted, recurrence=variant)
+    past = X_r[X_r.index <= CUT]
+    assert past.equals(X_c.loc[past.index])
+    new = sorted(columns)
+    # The newest hour a rotation column reads is t-636: rows up to CUT + 636 h see no corrupted hour.
+    early = X_r.index[(X_r.index > CUT) & (X_r.index <= CUT + pd.Timedelta(hours=636))]
+    assert len(early) == 636
+    assert X_r.loc[early, new].equals(X_c.loc[early, new])
+    later = X_r.index[X_r.index > CUT + pd.Timedelta(hours=636)][:50]
+    assert not X_r.loc[later, new].equals(X_c.loc[later, new])
+    with pytest.raises(ValueError):
+        build_features(df, recurrence=variant, use_solar_wind=False)
+    with pytest.raises(ValueError):
+        build_features(df, recurrence=variant, dst_skip=1)
+    with pytest.raises(ValueError):
+        build_features(df, recurrence="c")
+
+
+def test_recurrence_terms_use_one_rotation_before_the_target_hour():
+    """Hand built table: Dst, speed and Bz equal to functions of the hour number, so every window is known."""
+    n = 1400
+    index = pd.date_range("2018-03-01", periods=n, freq="h")
+    hours = np.arange(n, dtype="float64")
+    df = pd.DataFrame({
+        "dst": -hours, "flow_speed": 400 + hours, "bz_gsm": np.full(n, -2.0), "by_gsm": np.zeros(n),
+        "flow_pressure": np.full(n, 2.0),
+    }, index=index)
+    out = recurrence_terms(df, "b")
+    t = 1350
+    assert out["dst_rot"].iloc[t] == -(t - 647)
+    assert out["dst_rot_change"].iloc[t] == -1.0  # Dst(t-647) - Dst(t-648)
+    assert out["dst_rot_mean24"].iloc[t] == pytest.approx(-np.mean(hours[t - 659:t - 635]))
+    assert out["dst_rot_min24"].iloc[t] == -(t - 636)
+    assert out["speed_rot_mean24"].iloc[t] == pytest.approx(400 + np.mean(hours[t - 659:t - 635]))
+    assert out["speed_rot_max24"].iloc[t] == 400 + t - 636
+    assert out["vbs_rot_mean24"].iloc[t] == pytest.approx(2e-3 * (400 + np.mean(hours[t - 659:t - 635])))
+    assert out["dst_rot2_mean24"].iloc[t] == pytest.approx(-np.mean(hours[t - 1307:t - 1283]))
+    assert out["dst_rot12_mean24"].iloc[t] == pytest.approx(
+        (out["dst_rot_mean24"].iloc[t] + out["dst_rot2_mean24"].iloc[t]) / 2)
+    # The window needs 12 observed hours: row 647 sees hours -12 .. 11, 12 of them in the table.
+    assert out["dst_rot_mean24"].iloc[:647].isna().all() and not np.isnan(out["dst_rot_mean24"].iloc[647])
+    # Two rotations back does not exist yet: the mean of both is the one rotation value.
+    assert np.isnan(out["dst_rot2_mean24"].iloc[700])
+    assert out["dst_rot12_mean24"].iloc[700] == out["dst_rot_mean24"].iloc[700]
+    assert set(recurrence_terms(df, "a").columns) == ROTATION_A

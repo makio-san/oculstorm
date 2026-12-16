@@ -27,6 +27,11 @@ DIPOLE_POLE_LAT, DIPOLE_POLE_LON = 80.4, -72.6
 # Previous day preconditioning window of issue 186: 24 hours ending PRECONDITION_GAP hours before t
 # (hours t-29 .. t-6). Fixed in advance from the issue, never tuned on validation.
 PRECONDITION_WINDOW, PRECONDITION_GAP, PRECONDITION_MIN_HOURS = 24, 6, 12
+# One solar rotation recurrence of issue 198: R hours before the 1 hour target t+1 is hour t-647. The
+# 24 hour window around it covers t-659 .. t-636 (ends ROTATION_WINDOW_END hours before t). Fixed in
+# advance from the issue, never tuned on validation; the offsets stay relative to t at every horizon.
+ROTATION_HOURS, ROTATION_WINDOW, ROTATION_WINDOW_END, ROTATION_MIN_HOURS = 648, 24, 636, 12
+RECURRENCE_VARIANTS = ("a", "b")  # a: one rotation back, b: also two rotations back and the mean of both
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -157,6 +162,41 @@ def precondition_terms(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def recurrence_terms(df: pd.DataFrame, variant: str = "a") -> pd.DataFrame:
+    """Dst and solar wind one solar rotation (27 days) before the target hour (issue 198).
+
+    With R = ROTATION_HOURS and the 1 hour target t+1 the reference hour is t-647: dst_rot is
+    Dst(t-647) and dst_rot_change is Dst(t-647) - Dst(t-648). Over the 24 hours t-659 .. t-636 around
+    it come dst_rot_mean24, dst_rot_min24, speed_rot_mean24, speed_rot_max24 and vbs_rot_mean24; a
+    window with fewer than ROTATION_MIN_HOURS observed hours gives NaN. Variant "b" also adds the
+    window means of Dst, speed and VBs two rotations back (t-1307 .. t-1284) as *_rot2_mean24 and the
+    mean of the one and two rotation values as *_rot12_mean24 (the one that exists if the other is
+    NaN). The newest hour any column reads is t-636. Needs a regular hourly index.
+    """
+    if variant not in RECURRENCE_VARIANTS:
+        raise ValueError(f"recurrence must be one of {RECURRENCE_VARIANTS} or None")
+    dst, speed = df["dst"], df["flow_speed"]
+    vbs = _coupling(df)["vbs"]
+    lead = ROTATION_HOURS - 1  # the target hour t+1 minus one rotation
+
+    def window(x: pd.Series, back: int = 0):
+        return x.shift(ROTATION_WINDOW_END + back).rolling(ROTATION_WINDOW, min_periods=ROTATION_MIN_HOURS)
+
+    out = pd.DataFrame(index=df.index)
+    out["dst_rot"] = dst.shift(lead)
+    out["dst_rot_change"] = dst.shift(lead) - dst.shift(lead + 1)
+    out["dst_rot_mean24"] = window(dst).mean()
+    out["dst_rot_min24"] = window(dst).min()
+    out["speed_rot_mean24"] = window(speed).mean()
+    out["speed_rot_max24"] = window(speed).max()
+    out["vbs_rot_mean24"] = window(vbs).mean()
+    if variant == "b":
+        for name, x in (("dst", dst), ("speed", speed), ("vbs", vbs)):
+            out[f"{name}_rot2_mean24"] = window(x, ROTATION_HOURS).mean()
+            out[f"{name}_rot12_mean24"] = out[[f"{name}_rot_mean24", f"{name}_rot2_mean24"]].mean(axis=1)
+    return out
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -197,7 +237,7 @@ def build_features(
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
     hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
-    precondition: bool = False, dst_trend: str = "t",
+    precondition: bool = False, dst_trend: str = "t", recurrence: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -268,11 +308,19 @@ def build_features(
     settled hour, dst_diff1 = Dst(t-1) - Dst(t-2) and dst_diff3 = Dst(t-1) - Dst(t-4), under the same
     names; "none" leaves both out. With newest_dst_error only the "t" layout carries the error in
     its differences, since the other two never read Dst(t).
+    recurrence (issue 198) adds the columns of recurrence_terms, the Dst and solar wind one solar
+    rotation before the target hour ("a") and also two rotations before ("b"), computed on the full
+    hourly index before any row is dropped; the newest hour they read is t-636 (needs the solar wind,
+    not with dst_skip). None, the default, adds nothing.
     """
     if dst_trend not in DST_TREND_VARIANTS:
         raise ValueError(f"dst_trend must be one of {DST_TREND_VARIANTS}")
     if precondition and not use_solar_wind:
         raise ValueError("precondition needs the solar wind")
+    if recurrence is not None and recurrence not in RECURRENCE_VARIANTS:
+        raise ValueError(f"recurrence must be one of {RECURRENCE_VARIANTS} or None")
+    if recurrence is not None and (not use_solar_wind or dst_skip):
+        raise ValueError("recurrence needs the solar wind and cannot be combined with dst_skip")
     if tilt is not None and tilt not in TILT_VARIANTS:
         raise ValueError(f"tilt must be one of {TILT_VARIANTS} or None")
     if tilt == "b" and not use_solar_wind:
@@ -352,6 +400,9 @@ def build_features(
                     del cols[f"{name}_lag0"]
         if precondition:
             for name, values in precondition_terms(df).items():
+                cols[name] = values
+        if recurrence is not None:
+            for name, values in recurrence_terms(df, recurrence).items():
                 cols[name] = values
         cols["f107"] = df["f107"]
         if monitor_position is not None:

@@ -1,0 +1,2823 @@
+{
+ "issue": 198,
+ "title": "Dst and solar wind one solar rotation (27 days) before the target hour as recurrence inputs",
+ "result": "no-gain",
+ "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; test years not used",
+ "horizon_hours": 1,
+ "configuration": {
+  "option": "build_features(recurrence='a'|'b'), --recurrence {a,b} in scripts/train_xgb.py (file tags _rota, _rotb, needs --validation-only); default None, off",
+  "terms_a": {
+   "dst_rot": "Dst(t-647), one rotation (648 h) before the target hour t+1",
+   "dst_rot_change": "Dst(t-647) - Dst(t-648)",
+   "dst_rot_mean24": "mean Dst over hours t-659 .. t-636",
+   "dst_rot_min24": "min Dst over hours t-659 .. t-636",
+   "speed_rot_mean24": "mean flow_speed over hours t-659 .. t-636",
+   "speed_rot_max24": "max flow_speed over hours t-659 .. t-636",
+   "vbs_rot_mean24": "mean VBs over hours t-659 .. t-636"
+  },
+  "terms_b": "terms_a plus dst_rot2_mean24, speed_rot2_mean24, vbs_rot2_mean24 over hours t-1307 .. t-1284 (two rotations) and *_rot12_mean24, the mean of the one and two rotation values",
+  "windows": "R = 648 h, 24 h windows with at least 12 observed hours or NaN; fixed in advance from the issue, not tuned. Newest hour read: t-636",
+  "xgboost_features": "baseline 89, variant a 96, variant b 102",
+  "models": "production hyperparameters from scripts/train_xgb.py (PARAMS), storm weight 1, seeds 0 1 2 for baseline and both variants; production is the seed 0 baseline",
+  "main_phase": "first 12 validation rows after observed target Dst first reaches -50 nT with no hour at or below -50 nT in the 48 rows before (37 onsets, 444 h)",
+  "threads": "OMP_NUM_THREADS=3"
+ },
+ "bootstrap": {
+  "method": "oculstorm.metrics.paired_comparison (block_bootstrap_rmse, paired); main phase and validation years via its rows mask",
+  "block_hours": 168,
+  "resamples": 2000,
+  "seed": 0,
+  "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent; resamples with no hour of the regime are dropped (valid_resamples)"
+ },
+ "baseline_check": "the seed 0 baseline retrained here reproduces validation_scores in reports/xgb_baseline.json (RMSE 2.6565, persistence 3.3704)",
+ "run_time_seconds": 1615,
+ "runs": {
+  "base_s0": {
+   "n_features": 89,
+   "best_iteration": 2150,
+   "seconds": 72,
+   "top10": {
+    "bz_gsm_lag0": 0.0856,
+    "electric_field_lag0": 0.0794,
+    "dst_lag1": 0.0773,
+    "dst_diff1": 0.0698,
+    "vbs_lag0": 0.0575,
+    "flow_pressure_lag0": 0.0565,
+    "newell_lag0": 0.0315,
+    "b_mag_avg_lag0": 0.0285,
+    "dst_diff3": 0.0211,
+    "bz_gsm_lag2": 0.0201
+   }
+  },
+  "base_s1": {
+   "n_features": 89,
+   "best_iteration": 1837,
+   "seconds": 80,
+   "top10": {
+    "bz_gsm_lag0": 0.0912,
+    "dst_lag1": 0.0876,
+    "dst_diff1": 0.0756,
+    "electric_field_lag0": 0.0744,
+    "vbs_lag0": 0.0521,
+    "flow_pressure_lag0": 0.0483,
+    "newell_lag0": 0.0399,
+    "b_mag_avg_lag0": 0.026,
+    "dst_diff3": 0.0214,
+    "bz_gsm_lag2": 0.0212
+   }
+  },
+  "base_s2": {
+   "n_features": 89,
+   "best_iteration": 1979,
+   "seconds": 200,
+   "top10": {
+    "bz_gsm_lag0": 0.0891,
+    "dst_lag1": 0.0838,
+    "dst_diff1": 0.0729,
+    "electric_field_lag0": 0.0652,
+    "vbs_lag0": 0.0569,
+    "flow_pressure_lag0": 0.0551,
+    "newell_lag0": 0.0409,
+    "b_mag_avg_lag0": 0.0253,
+    "dst_diff3": 0.0216,
+    "bz_gsm_lag2": 0.0198
+   }
+  },
+  "rota_s0": {
+   "n_features": 96,
+   "best_iteration": 1769,
+   "seconds": 192,
+   "new_columns_gain_share": 0.0286,
+   "new_columns": {
+    "dst_rot": 0.0035,
+    "dst_rot_change": 0.0052,
+    "dst_rot_mean24": 0.0036,
+    "dst_rot_min24": 0.0023,
+    "speed_rot_mean24": 0.0051,
+    "speed_rot_max24": 0.0036,
+    "vbs_rot_mean24": 0.0052
+   },
+   "top10": {
+    "bz_gsm_lag0": 0.0862,
+    "dst_lag1": 0.084,
+    "electric_field_lag0": 0.0791,
+    "dst_diff1": 0.0736,
+    "vbs_lag0": 0.0624,
+    "flow_pressure_lag0": 0.0501,
+    "newell_lag0": 0.0295,
+    "b_mag_avg_lag0": 0.0252,
+    "bz_gsm_lag2": 0.0227,
+    "dst_diff3": 0.0205
+   }
+  },
+  "rota_s1": {
+   "n_features": 96,
+   "best_iteration": 1912,
+   "seconds": 203,
+   "new_columns_gain_share": 0.0282,
+   "new_columns": {
+    "dst_rot": 0.0038,
+    "dst_rot_change": 0.0045,
+    "dst_rot_mean24": 0.0036,
+    "dst_rot_min24": 0.0022,
+    "speed_rot_mean24": 0.0054,
+    "speed_rot_max24": 0.0032,
+    "vbs_rot_mean24": 0.0054
+   },
+   "top10": {
+    "bz_gsm_lag0": 0.0941,
+    "electric_field_lag0": 0.0882,
+    "dst_lag1": 0.0745,
+    "dst_diff1": 0.0717,
+    "flow_pressure_lag0": 0.05,
+    "vbs_lag0": 0.0398,
+    "newell_lag0": 0.0332,
+    "bz_gsm_lag2": 0.0255,
+    "b_mag_avg_lag0": 0.0243,
+    "dst_lag0": 0.0236
+   }
+  },
+  "rota_s2": {
+   "n_features": 96,
+   "best_iteration": 1848,
+   "seconds": 204,
+   "new_columns_gain_share": 0.0304,
+   "new_columns": {
+    "dst_rot": 0.0041,
+    "dst_rot_change": 0.0048,
+    "dst_rot_mean24": 0.0038,
+    "dst_rot_min24": 0.0026,
+    "speed_rot_mean24": 0.0052,
+    "speed_rot_max24": 0.0036,
+    "vbs_rot_mean24": 0.0062
+   },
+   "top10": {
+    "bz_gsm_lag0": 0.0939,
+    "dst_lag1": 0.0829,
+    "dst_diff1": 0.0715,
+    "electric_field_lag0": 0.0684,
+    "vbs_lag0": 0.0616,
+    "flow_pressure_lag0": 0.0519,
+    "newell_lag0": 0.0296,
+    "b_mag_avg_lag0": 0.0252,
+    "dst_diff3": 0.0208,
+    "bz_gsm_lag2": 0.0194
+   }
+  },
+  "rotb_s0": {
+   "n_features": 102,
+   "best_iteration": 1739,
+   "seconds": 201,
+   "new_columns_gain_share": 0.0459,
+   "new_columns": {
+    "dst_rot": 0.0033,
+    "dst_rot_change": 0.004,
+    "dst_rot_mean24": 0.003,
+    "dst_rot_min24": 0.0017,
+    "speed_rot_mean24": 0.0049,
+    "speed_rot_max24": 0.0026,
+    "vbs_rot_mean24": 0.0046,
+    "dst_rot2_mean24": 0.0037,
+    "dst_rot12_mean24": 0.0024,
+    "speed_rot2_mean24": 0.0043,
+    "speed_rot12_mean24": 0.0034,
+    "vbs_rot2_mean24": 0.0043,
+    "vbs_rot12_mean24": 0.0036
+   },
+   "top10": {
+    "bz_gsm_lag0": 0.0925,
+    "dst_lag1": 0.0835,
+    "electric_field_lag0": 0.0828,
+    "dst_diff1": 0.0727,
+    "flow_pressure_lag0": 0.0557,
+    "vbs_lag0": 0.0508,
+    "newell_lag0": 0.0329,
+    "b_mag_avg_lag0": 0.0251,
+    "bz_gsm_lag2": 0.0217,
+    "dst_diff3": 0.0202
+   }
+  },
+  "rotb_s1": {
+   "n_features": 102,
+   "best_iteration": 2287,
+   "seconds": 260,
+   "new_columns_gain_share": 0.0495,
+   "new_columns": {
+    "dst_rot": 0.0037,
+    "dst_rot_change": 0.0041,
+    "dst_rot_mean24": 0.0033,
+    "dst_rot_min24": 0.002,
+    "speed_rot_mean24": 0.0044,
+    "speed_rot_max24": 0.0029,
+    "vbs_rot_mean24": 0.0053,
+    "dst_rot2_mean24": 0.004,
+    "dst_rot12_mean24": 0.0031,
+    "speed_rot2_mean24": 0.0048,
+    "speed_rot12_mean24": 0.0037,
+    "vbs_rot2_mean24": 0.0043,
+    "vbs_rot12_mean24": 0.0038
+   },
+   "top10": {
+    "bz_gsm_lag0": 0.0938,
+    "dst_lag1": 0.0872,
+    "electric_field_lag0": 0.0788,
+    "dst_diff1": 0.067,
+    "flow_pressure_lag0": 0.0527,
+    "vbs_lag0": 0.0464,
+    "newell_lag0": 0.0327,
+    "b_mag_avg_lag0": 0.0235,
+    "bz_gsm_lag2": 0.0234,
+    "dst_diff3": 0.0208
+   }
+  },
+  "rotb_s2": {
+   "n_features": 102,
+   "best_iteration": 2064,
+   "seconds": 203,
+   "new_columns_gain_share": 0.0493,
+   "new_columns": {
+    "dst_rot": 0.0041,
+    "dst_rot_change": 0.004,
+    "dst_rot_mean24": 0.0032,
+    "dst_rot_min24": 0.0022,
+    "speed_rot_mean24": 0.0048,
+    "speed_rot_max24": 0.003,
+    "vbs_rot_mean24": 0.0047,
+    "dst_rot2_mean24": 0.0041,
+    "dst_rot12_mean24": 0.0032,
+    "speed_rot2_mean24": 0.0043,
+    "speed_rot12_mean24": 0.0034,
+    "vbs_rot2_mean24": 0.0049,
+    "vbs_rot12_mean24": 0.0035
+   },
+   "top10": {
+    "bz_gsm_lag0": 0.0871,
+    "dst_lag1": 0.0814,
+    "electric_field_lag0": 0.0758,
+    "dst_diff1": 0.066,
+    "vbs_lag0": 0.0564,
+    "flow_pressure_lag0": 0.053,
+    "newell_lag0": 0.0343,
+    "b_mag_avg_lag0": 0.0244,
+    "bz_gsm_lag2": 0.0218,
+    "dst_diff3": 0.0203
+   }
+  }
+ },
+ "comparisons": {
+  "rota_s0_vs_production": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.6556,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.3792,
+    "mse_change_pct": -0.07,
+    "mse_change_pct_ci95": [
+     -0.54,
+     0.39
+    ],
+    "rmse_difference": -0.0009,
+    "rmse_difference_ci95": [
+     -0.0074,
+     0.0051
+    ],
+    "share_candidate_better": 0.6,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.5659,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.3712,
+    "mse_change_pct": -0.15,
+    "mse_change_pct_ci95": [
+     -0.6,
+     0.28
+    ],
+    "rmse_difference": -0.0019,
+    "rmse_difference_ci95": [
+     -0.0077,
+     0.0035
+    ],
+    "share_candidate_better": 0.75,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 7.2065,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.462,
+    "mse_change_pct": 0.94,
+    "mse_change_pct_ci95": [
+     -2.01,
+     4.5
+    ],
+    "rmse_difference": 0.0338,
+    "rmse_difference_ci95": [
+     -0.072,
+     0.1524
+    ],
+    "share_candidate_better": 0.253,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 11.6047,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.471,
+    "mse_change_pct": -1.4,
+    "mse_change_pct_ci95": [
+     -5.7,
+     3.5
+    ],
+    "rmse_difference": -0.0821,
+    "rmse_difference_ci95": [
+     -0.3434,
+     0.1879
+    ],
+    "share_candidate_better": 0.716,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2455,
+    "rmse_candidate": 6.2571,
+    "skill_baseline": 0.4748,
+    "skill_candidate": 0.4729,
+    "mse_change_pct": 0.37,
+    "mse_change_pct_ci95": [
+     -2.56,
+     3.96
+    ],
+    "rmse_difference": 0.0116,
+    "rmse_difference_ci95": [
+     -0.0829,
+     0.1152
+    ],
+    "share_candidate_better": 0.377,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3212,
+    "rmse_candidate": 3.3203,
+    "skill_baseline": 0.3843,
+    "skill_candidate": 0.3846,
+    "mse_change_pct": -0.05,
+    "mse_change_pct_ci95": [
+     -1.04,
+     0.84
+    ],
+    "rmse_difference": -0.0009,
+    "rmse_difference_ci95": [
+     -0.0175,
+     0.0137
+    ],
+    "share_candidate_better": 0.513,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6306,
+    "rmse_candidate": 2.6252,
+    "skill_baseline": 0.3709,
+    "skill_candidate": 0.3735,
+    "mse_change_pct": -0.41,
+    "mse_change_pct_ci95": [
+     -1.16,
+     0.37
+    ],
+    "rmse_difference": -0.0054,
+    "rmse_difference_ci95": [
+     -0.0151,
+     0.0049
+    ],
+    "share_candidate_better": 0.85,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3171,
+    "rmse_candidate": 2.3253,
+    "skill_baseline": 0.3699,
+    "skill_candidate": 0.3654,
+    "mse_change_pct": 0.71,
+    "mse_change_pct_ci95": [
+     -0.13,
+     1.64
+    ],
+    "rmse_difference": 0.0082,
+    "rmse_difference_ci95": [
+     -0.0015,
+     0.0192
+    ],
+    "share_candidate_better": 0.052,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2165,
+    "rmse_candidate": 2.2115,
+    "skill_baseline": 0.3868,
+    "skill_candidate": 0.3896,
+    "mse_change_pct": -0.45,
+    "mse_change_pct_ci95": [
+     -1.02,
+     0.08
+    ],
+    "rmse_difference": -0.005,
+    "rmse_difference_ci95": [
+     -0.0116,
+     0.0009
+    ],
+    "share_candidate_better": 0.951,
+    "valid_resamples": 2000
+   }
+  },
+  "rota_s0_vs_base_s0": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.6556,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.3792,
+    "mse_change_pct": -0.07,
+    "mse_change_pct_ci95": [
+     -0.54,
+     0.39
+    ],
+    "rmse_difference": -0.0009,
+    "rmse_difference_ci95": [
+     -0.0074,
+     0.0051
+    ],
+    "share_candidate_better": 0.6,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.5659,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.3712,
+    "mse_change_pct": -0.15,
+    "mse_change_pct_ci95": [
+     -0.6,
+     0.28
+    ],
+    "rmse_difference": -0.0019,
+    "rmse_difference_ci95": [
+     -0.0077,
+     0.0035
+    ],
+    "share_candidate_better": 0.75,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 7.2065,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.462,
+    "mse_change_pct": 0.94,
+    "mse_change_pct_ci95": [
+     -2.01,
+     4.5
+    ],
+    "rmse_difference": 0.0338,
+    "rmse_difference_ci95": [
+     -0.072,
+     0.1524
+    ],
+    "share_candidate_better": 0.253,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 11.6047,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.471,
+    "mse_change_pct": -1.4,
+    "mse_change_pct_ci95": [
+     -5.7,
+     3.5
+    ],
+    "rmse_difference": -0.0821,
+    "rmse_difference_ci95": [
+     -0.3434,
+     0.1879
+    ],
+    "share_candidate_better": 0.716,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2455,
+    "rmse_candidate": 6.2571,
+    "skill_baseline": 0.4748,
+    "skill_candidate": 0.4729,
+    "mse_change_pct": 0.37,
+    "mse_change_pct_ci95": [
+     -2.56,
+     3.96
+    ],
+    "rmse_difference": 0.0116,
+    "rmse_difference_ci95": [
+     -0.0829,
+     0.1152
+    ],
+    "share_candidate_better": 0.377,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3212,
+    "rmse_candidate": 3.3203,
+    "skill_baseline": 0.3843,
+    "skill_candidate": 0.3846,
+    "mse_change_pct": -0.05,
+    "mse_change_pct_ci95": [
+     -1.04,
+     0.84
+    ],
+    "rmse_difference": -0.0009,
+    "rmse_difference_ci95": [
+     -0.0175,
+     0.0137
+    ],
+    "share_candidate_better": 0.513,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6306,
+    "rmse_candidate": 2.6252,
+    "skill_baseline": 0.3709,
+    "skill_candidate": 0.3735,
+    "mse_change_pct": -0.41,
+    "mse_change_pct_ci95": [
+     -1.16,
+     0.37
+    ],
+    "rmse_difference": -0.0054,
+    "rmse_difference_ci95": [
+     -0.0151,
+     0.0049
+    ],
+    "share_candidate_better": 0.85,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3171,
+    "rmse_candidate": 2.3253,
+    "skill_baseline": 0.3699,
+    "skill_candidate": 0.3654,
+    "mse_change_pct": 0.71,
+    "mse_change_pct_ci95": [
+     -0.13,
+     1.64
+    ],
+    "rmse_difference": 0.0082,
+    "rmse_difference_ci95": [
+     -0.0015,
+     0.0192
+    ],
+    "share_candidate_better": 0.052,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2165,
+    "rmse_candidate": 2.2115,
+    "skill_baseline": 0.3868,
+    "skill_candidate": 0.3896,
+    "mse_change_pct": -0.45,
+    "mse_change_pct_ci95": [
+     -1.02,
+     0.08
+    ],
+    "rmse_difference": -0.005,
+    "rmse_difference_ci95": [
+     -0.0116,
+     0.0009
+    ],
+    "share_candidate_better": 0.951,
+    "valid_resamples": 2000
+   }
+  },
+  "rota_s1_vs_production": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.6583,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.3779,
+    "mse_change_pct": 0.14,
+    "mse_change_pct_ci95": [
+     -0.27,
+     0.55
+    ],
+    "rmse_difference": 0.0019,
+    "rmse_difference_ci95": [
+     -0.0037,
+     0.0073
+    ],
+    "share_candidate_better": 0.276,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.5668,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.3708,
+    "mse_change_pct": -0.08,
+    "mse_change_pct_ci95": [
+     -0.48,
+     0.29
+    ],
+    "rmse_difference": -0.001,
+    "rmse_difference_ci95": [
+     -0.0061,
+     0.0037
+    ],
+    "share_candidate_better": 0.679,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 7.2728,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.4521,
+    "mse_change_pct": 2.81,
+    "mse_change_pct_ci95": [
+     -1.35,
+     7.87
+    ],
+    "rmse_difference": 0.1001,
+    "rmse_difference_ci95": [
+     -0.048,
+     0.2723
+    ],
+    "share_candidate_better": 0.087,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 11.8721,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.4463,
+    "mse_change_pct": 3.2,
+    "mse_change_pct_ci95": [
+     -3.44,
+     10.33
+    ],
+    "rmse_difference": 0.1854,
+    "rmse_difference_ci95": [
+     -0.1958,
+     0.6436
+    ],
+    "share_candidate_better": 0.22,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2455,
+    "rmse_candidate": 6.3567,
+    "skill_baseline": 0.4748,
+    "skill_candidate": 0.456,
+    "mse_change_pct": 3.59,
+    "mse_change_pct_ci95": [
+     0.13,
+     7.23
+    ],
+    "rmse_difference": 0.1112,
+    "rmse_difference_ci95": [
+     0.0043,
+     0.2234
+    ],
+    "share_candidate_better": 0.021,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3212,
+    "rmse_candidate": 3.3251,
+    "skill_baseline": 0.3843,
+    "skill_candidate": 0.3828,
+    "mse_change_pct": 0.23,
+    "mse_change_pct_ci95": [
+     -0.53,
+     0.99
+    ],
+    "rmse_difference": 0.0039,
+    "rmse_difference_ci95": [
+     -0.0092,
+     0.0157
+    ],
+    "share_candidate_better": 0.282,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6306,
+    "rmse_candidate": 2.6277,
+    "skill_baseline": 0.3709,
+    "skill_candidate": 0.3723,
+    "mse_change_pct": -0.23,
+    "mse_change_pct_ci95": [
+     -1.24,
+     0.89
+    ],
+    "rmse_difference": -0.003,
+    "rmse_difference_ci95": [
+     -0.0162,
+     0.012
+    ],
+    "share_candidate_better": 0.668,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3171,
+    "rmse_candidate": 2.324,
+    "skill_baseline": 0.3699,
+    "skill_candidate": 0.3662,
+    "mse_change_pct": 0.59,
+    "mse_change_pct_ci95": [
+     -0.13,
+     1.3
+    ],
+    "rmse_difference": 0.0068,
+    "rmse_difference_ci95": [
+     -0.0015,
+     0.0153
+    ],
+    "share_candidate_better": 0.056,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2165,
+    "rmse_candidate": 2.216,
+    "skill_baseline": 0.3868,
+    "skill_candidate": 0.3871,
+    "mse_change_pct": -0.04,
+    "mse_change_pct_ci95": [
+     -0.5,
+     0.45
+    ],
+    "rmse_difference": -0.0005,
+    "rmse_difference_ci95": [
+     -0.0056,
+     0.0049
+    ],
+    "share_candidate_better": 0.559,
+    "valid_resamples": 2000
+   }
+  },
+  "rota_s1_vs_base_s1": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6613,
+    "rmse_candidate": 2.6583,
+    "skill_baseline": 0.3765,
+    "skill_candidate": 0.3779,
+    "mse_change_pct": -0.22,
+    "mse_change_pct_ci95": [
+     -0.58,
+     0.12
+    ],
+    "rmse_difference": -0.0029,
+    "rmse_difference_ci95": [
+     -0.0078,
+     0.0016
+    ],
+    "share_candidate_better": 0.891,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5699,
+    "rmse_candidate": 2.5668,
+    "skill_baseline": 0.3693,
+    "skill_candidate": 0.3708,
+    "mse_change_pct": -0.24,
+    "mse_change_pct_ci95": [
+     -0.59,
+     0.1
+    ],
+    "rmse_difference": -0.0031,
+    "rmse_difference_ci95": [
+     -0.0077,
+     0.0013
+    ],
+    "share_candidate_better": 0.908,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.2734,
+    "rmse_candidate": 7.2728,
+    "skill_baseline": 0.452,
+    "skill_candidate": 0.4521,
+    "mse_change_pct": -0.02,
+    "mse_change_pct_ci95": [
+     -2.18,
+     2.25
+    ],
+    "rmse_difference": -0.0006,
+    "rmse_difference_ci95": [
+     -0.0791,
+     0.082
+    ],
+    "share_candidate_better": 0.514,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.9009,
+    "rmse_candidate": 11.8721,
+    "skill_baseline": 0.4436,
+    "skill_candidate": 0.4463,
+    "mse_change_pct": -0.48,
+    "mse_change_pct_ci95": [
+     -6.65,
+     4.06
+    ],
+    "rmse_difference": -0.0288,
+    "rmse_difference_ci95": [
+     -0.3217,
+     0.2627
+    ],
+    "share_candidate_better": 0.594,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.3162,
+    "rmse_candidate": 6.3567,
+    "skill_baseline": 0.4629,
+    "skill_candidate": 0.456,
+    "mse_change_pct": 1.29,
+    "mse_change_pct_ci95": [
+     -1.29,
+     4.01
+    ],
+    "rmse_difference": 0.0405,
+    "rmse_difference_ci95": [
+     -0.0397,
+     0.121
+    ],
+    "share_candidate_better": 0.165,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3299,
+    "rmse_candidate": 3.3251,
+    "skill_baseline": 0.381,
+    "skill_candidate": 0.3828,
+    "mse_change_pct": -0.29,
+    "mse_change_pct_ci95": [
+     -1.06,
+     0.49
+    ],
+    "rmse_difference": -0.0048,
+    "rmse_difference_ci95": [
+     -0.0182,
+     0.0077
+    ],
+    "share_candidate_better": 0.766,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6302,
+    "rmse_candidate": 2.6277,
+    "skill_baseline": 0.3711,
+    "skill_candidate": 0.3723,
+    "mse_change_pct": -0.19,
+    "mse_change_pct_ci95": [
+     -0.68,
+     0.33
+    ],
+    "rmse_difference": -0.0025,
+    "rmse_difference_ci95": [
+     -0.009,
+     0.0043
+    ],
+    "share_candidate_better": 0.766,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3235,
+    "rmse_candidate": 2.324,
+    "skill_baseline": 0.3664,
+    "skill_candidate": 0.3662,
+    "mse_change_pct": 0.04,
+    "mse_change_pct_ci95": [
+     -0.57,
+     0.63
+    ],
+    "rmse_difference": 0.0005,
+    "rmse_difference_ci95": [
+     -0.0066,
+     0.0073
+    ],
+    "share_candidate_better": 0.431,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2205,
+    "rmse_candidate": 2.216,
+    "skill_baseline": 0.3846,
+    "skill_candidate": 0.3871,
+    "mse_change_pct": -0.4,
+    "mse_change_pct_ci95": [
+     -0.86,
+     0.1
+    ],
+    "rmse_difference": -0.0045,
+    "rmse_difference_ci95": [
+     -0.0097,
+     0.0011
+    ],
+    "share_candidate_better": 0.943,
+    "valid_resamples": 2000
+   }
+  },
+  "rota_s2_vs_production": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.6575,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.3783,
+    "mse_change_pct": 0.08,
+    "mse_change_pct_ci95": [
+     -0.45,
+     0.62
+    ],
+    "rmse_difference": 0.0011,
+    "rmse_difference_ci95": [
+     -0.0059,
+     0.0082
+    ],
+    "share_candidate_better": 0.381,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.5683,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.37,
+    "mse_change_pct": 0.04,
+    "mse_change_pct_ci95": [
+     -0.43,
+     0.53
+    ],
+    "rmse_difference": 0.0005,
+    "rmse_difference_ci95": [
+     -0.0055,
+     0.0068
+    ],
+    "share_candidate_better": 0.463,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 7.1931,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.464,
+    "mse_change_pct": 0.57,
+    "mse_change_pct_ci95": [
+     -3.54,
+     5.31
+    ],
+    "rmse_difference": 0.0203,
+    "rmse_difference_ci95": [
+     -0.1266,
+     0.1839
+    ],
+    "share_candidate_better": 0.362,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 11.5928,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.4721,
+    "mse_change_pct": -1.6,
+    "mse_change_pct_ci95": [
+     -7.13,
+     10.89
+    ],
+    "rmse_difference": -0.0939,
+    "rmse_difference_ci95": [
+     -0.4101,
+     0.4672
+    ],
+    "share_candidate_better": 0.598,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2455,
+    "rmse_candidate": 6.269,
+    "skill_baseline": 0.4748,
+    "skill_candidate": 0.4709,
+    "mse_change_pct": 0.76,
+    "mse_change_pct_ci95": [
+     -2.78,
+     4.73
+    ],
+    "rmse_difference": 0.0236,
+    "rmse_difference_ci95": [
+     -0.0873,
+     0.142
+    ],
+    "share_candidate_better": 0.302,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3212,
+    "rmse_candidate": 3.3186,
+    "skill_baseline": 0.3843,
+    "skill_candidate": 0.3853,
+    "mse_change_pct": -0.16,
+    "mse_change_pct_ci95": [
+     -1.2,
+     0.86
+    ],
+    "rmse_difference": -0.0027,
+    "rmse_difference_ci95": [
+     -0.0201,
+     0.014
+    ],
+    "share_candidate_better": 0.62,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6306,
+    "rmse_candidate": 2.6326,
+    "skill_baseline": 0.3709,
+    "skill_candidate": 0.3699,
+    "mse_change_pct": 0.15,
+    "mse_change_pct_ci95": [
+     -1.0,
+     1.4
+    ],
+    "rmse_difference": 0.002,
+    "rmse_difference_ci95": [
+     -0.0127,
+     0.019
+    ],
+    "share_candidate_better": 0.401,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3171,
+    "rmse_candidate": 2.3283,
+    "skill_baseline": 0.3699,
+    "skill_candidate": 0.3638,
+    "mse_change_pct": 0.97,
+    "mse_change_pct_ci95": [
+     0.21,
+     1.78
+    ],
+    "rmse_difference": 0.0112,
+    "rmse_difference_ci95": [
+     0.0023,
+     0.0205
+    ],
+    "share_candidate_better": 0.006,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2165,
+    "rmse_candidate": 2.2115,
+    "skill_baseline": 0.3868,
+    "skill_candidate": 0.3896,
+    "mse_change_pct": -0.45,
+    "mse_change_pct_ci95": [
+     -0.93,
+     -0.0
+    ],
+    "rmse_difference": -0.005,
+    "rmse_difference_ci95": [
+     -0.0104,
+     -0.0
+    ],
+    "share_candidate_better": 0.976,
+    "valid_resamples": 2000
+   }
+  },
+  "rota_s2_vs_base_s2": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.656,
+    "rmse_candidate": 2.6575,
+    "skill_baseline": 0.379,
+    "skill_candidate": 0.3783,
+    "mse_change_pct": 0.11,
+    "mse_change_pct_ci95": [
+     -0.35,
+     0.52
+    ],
+    "rmse_difference": 0.0015,
+    "rmse_difference_ci95": [
+     -0.0046,
+     0.007
+    ],
+    "share_candidate_better": 0.318,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5668,
+    "rmse_candidate": 2.5683,
+    "skill_baseline": 0.3708,
+    "skill_candidate": 0.37,
+    "mse_change_pct": 0.12,
+    "mse_change_pct_ci95": [
+     -0.28,
+     0.49
+    ],
+    "rmse_difference": 0.0015,
+    "rmse_difference_ci95": [
+     -0.0036,
+     0.0064
+    ],
+    "share_candidate_better": 0.305,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1906,
+    "rmse_candidate": 7.1931,
+    "skill_baseline": 0.4644,
+    "skill_candidate": 0.464,
+    "mse_change_pct": 0.07,
+    "mse_change_pct_ci95": [
+     -3.43,
+     3.04
+    ],
+    "rmse_difference": 0.0025,
+    "rmse_difference_ci95": [
+     -0.1234,
+     0.1094
+    ],
+    "share_candidate_better": 0.482,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6388,
+    "rmse_candidate": 11.5928,
+    "skill_baseline": 0.4679,
+    "skill_candidate": 0.4721,
+    "mse_change_pct": -0.79,
+    "mse_change_pct_ci95": [
+     -3.34,
+     1.3
+    ],
+    "rmse_difference": -0.046,
+    "rmse_difference_ci95": [
+     -0.1947,
+     0.0757
+    ],
+    "share_candidate_better": 0.924,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2192,
+    "rmse_candidate": 6.269,
+    "skill_baseline": 0.4792,
+    "skill_candidate": 0.4709,
+    "mse_change_pct": 1.61,
+    "mse_change_pct_ci95": [
+     -1.76,
+     4.65
+    ],
+    "rmse_difference": 0.0498,
+    "rmse_difference_ci95": [
+     -0.0546,
+     0.1385
+    ],
+    "share_candidate_better": 0.15,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3193,
+    "rmse_candidate": 3.3186,
+    "skill_baseline": 0.385,
+    "skill_candidate": 0.3853,
+    "mse_change_pct": -0.04,
+    "mse_change_pct_ci95": [
+     -0.96,
+     0.74
+    ],
+    "rmse_difference": -0.0007,
+    "rmse_difference_ci95": [
+     -0.016,
+     0.0125
+    ],
+    "share_candidate_better": 0.568,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6235,
+    "rmse_candidate": 2.6326,
+    "skill_baseline": 0.3743,
+    "skill_candidate": 0.3699,
+    "mse_change_pct": 0.7,
+    "mse_change_pct_ci95": [
+     -0.13,
+     1.51
+    ],
+    "rmse_difference": 0.0091,
+    "rmse_difference_ci95": [
+     -0.0017,
+     0.0203
+    ],
+    "share_candidate_better": 0.045,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3237,
+    "rmse_candidate": 2.3283,
+    "skill_baseline": 0.3663,
+    "skill_candidate": 0.3638,
+    "mse_change_pct": 0.4,
+    "mse_change_pct_ci95": [
+     -0.27,
+     1.11
+    ],
+    "rmse_difference": 0.0047,
+    "rmse_difference_ci95": [
+     -0.0032,
+     0.0129
+    ],
+    "share_candidate_better": 0.119,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2188,
+    "rmse_candidate": 2.2115,
+    "skill_baseline": 0.3855,
+    "skill_candidate": 0.3896,
+    "mse_change_pct": -0.66,
+    "mse_change_pct_ci95": [
+     -1.35,
+     -0.05
+    ],
+    "rmse_difference": -0.0073,
+    "rmse_difference_ci95": [
+     -0.0151,
+     -0.0005
+    ],
+    "share_candidate_better": 0.983,
+    "valid_resamples": 2000
+   }
+  },
+  "mean3_rota_vs_mean3_base": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6535,
+    "rmse_candidate": 2.653,
+    "skill_baseline": 0.3802,
+    "skill_candidate": 0.3804,
+    "mse_change_pct": -0.04,
+    "mse_change_pct_ci95": [
+     -0.29,
+     0.2
+    ],
+    "rmse_difference": -0.0005,
+    "rmse_difference_ci95": [
+     -0.0038,
+     0.0026
+    ],
+    "share_candidate_better": 0.64,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5645,
+    "rmse_candidate": 2.5634,
+    "skill_baseline": 0.3719,
+    "skill_candidate": 0.3725,
+    "mse_change_pct": -0.08,
+    "mse_change_pct_ci95": [
+     -0.33,
+     0.15
+    ],
+    "rmse_difference": -0.0011,
+    "rmse_difference_ci95": [
+     -0.0043,
+     0.0019
+    ],
+    "share_candidate_better": 0.765,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1824,
+    "rmse_candidate": 7.2001,
+    "skill_baseline": 0.4656,
+    "skill_candidate": 0.463,
+    "mse_change_pct": 0.49,
+    "mse_change_pct_ci95": [
+     -1.43,
+     2.21
+    ],
+    "rmse_difference": 0.0177,
+    "rmse_difference_ci95": [
+     -0.0502,
+     0.0788
+    ],
+    "share_candidate_better": 0.272,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6674,
+    "rmse_candidate": 11.6327,
+    "skill_baseline": 0.4653,
+    "skill_candidate": 0.4684,
+    "mse_change_pct": -0.59,
+    "mse_change_pct_ci95": [
+     -3.72,
+     1.33
+    ],
+    "rmse_difference": -0.0347,
+    "rmse_difference_ci95": [
+     -0.1726,
+     0.0827
+    ],
+    "share_candidate_better": 0.784,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2338,
+    "rmse_candidate": 6.2738,
+    "skill_baseline": 0.4768,
+    "skill_candidate": 0.4701,
+    "mse_change_pct": 1.29,
+    "mse_change_pct_ci95": [
+     -0.31,
+     3.07
+    ],
+    "rmse_difference": 0.04,
+    "rmse_difference_ci95": [
+     -0.0093,
+     0.0926
+    ],
+    "share_candidate_better": 0.059,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3169,
+    "rmse_candidate": 3.3151,
+    "skill_baseline": 0.3859,
+    "skill_candidate": 0.3865,
+    "mse_change_pct": -0.11,
+    "mse_change_pct_ci95": [
+     -0.56,
+     0.32
+    ],
+    "rmse_difference": -0.0018,
+    "rmse_difference_ci95": [
+     -0.0093,
+     0.0052
+    ],
+    "share_candidate_better": 0.715,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.624,
+    "rmse_candidate": 2.6246,
+    "skill_baseline": 0.3741,
+    "skill_candidate": 0.3738,
+    "mse_change_pct": 0.04,
+    "mse_change_pct_ci95": [
+     -0.42,
+     0.57
+    ],
+    "rmse_difference": 0.0006,
+    "rmse_difference_ci95": [
+     -0.0054,
+     0.0077
+    ],
+    "share_candidate_better": 0.452,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3178,
+    "rmse_candidate": 2.3226,
+    "skill_baseline": 0.3695,
+    "skill_candidate": 0.3669,
+    "mse_change_pct": 0.41,
+    "mse_change_pct_ci95": [
+     -0.07,
+     0.91
+    ],
+    "rmse_difference": 0.0048,
+    "rmse_difference_ci95": [
+     -0.0008,
+     0.0106
+    ],
+    "share_candidate_better": 0.046,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2161,
+    "rmse_candidate": 2.2106,
+    "skill_baseline": 0.387,
+    "skill_candidate": 0.3901,
+    "mse_change_pct": -0.49,
+    "mse_change_pct_ci95": [
+     -0.84,
+     -0.17
+    ],
+    "rmse_difference": -0.0055,
+    "rmse_difference_ci95": [
+     -0.0095,
+     -0.0018
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   }
+  },
+  "rotb_s0_vs_production": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.6548,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.3796,
+    "mse_change_pct": -0.12,
+    "mse_change_pct_ci95": [
+     -0.52,
+     0.27
+    ],
+    "rmse_difference": -0.0016,
+    "rmse_difference_ci95": [
+     -0.0068,
+     0.0035
+    ],
+    "share_candidate_better": 0.727,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.5643,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.372,
+    "mse_change_pct": -0.27,
+    "mse_change_pct_ci95": [
+     -0.68,
+     0.14
+    ],
+    "rmse_difference": -0.0035,
+    "rmse_difference_ci95": [
+     -0.0088,
+     0.0018
+    ],
+    "share_candidate_better": 0.91,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 7.2339,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.4579,
+    "mse_change_pct": 1.71,
+    "mse_change_pct_ci95": [
+     -0.8,
+     4.86
+    ],
+    "rmse_difference": 0.0612,
+    "rmse_difference_ci95": [
+     -0.0294,
+     0.1711
+    ],
+    "share_candidate_better": 0.081,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 11.8316,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.4501,
+    "mse_change_pct": 2.5,
+    "mse_change_pct_ci95": [
+     -0.55,
+     14.99
+    ],
+    "rmse_difference": 0.1449,
+    "rmse_difference_ci95": [
+     -0.0339,
+     0.6368
+    ],
+    "share_candidate_better": 0.109,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2455,
+    "rmse_candidate": 6.3124,
+    "skill_baseline": 0.4748,
+    "skill_candidate": 0.4635,
+    "mse_change_pct": 2.15,
+    "mse_change_pct_ci95": [
+     -0.33,
+     5.28
+    ],
+    "rmse_difference": 0.0669,
+    "rmse_difference_ci95": [
+     -0.0103,
+     0.1552
+    ],
+    "share_candidate_better": 0.046,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3212,
+    "rmse_candidate": 3.3192,
+    "skill_baseline": 0.3843,
+    "skill_candidate": 0.385,
+    "mse_change_pct": -0.12,
+    "mse_change_pct_ci95": [
+     -0.88,
+     0.65
+    ],
+    "rmse_difference": -0.0021,
+    "rmse_difference_ci95": [
+     -0.0148,
+     0.0105
+    ],
+    "share_candidate_better": 0.618,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6306,
+    "rmse_candidate": 2.6235,
+    "skill_baseline": 0.3709,
+    "skill_candidate": 0.3743,
+    "mse_change_pct": -0.54,
+    "mse_change_pct_ci95": [
+     -1.28,
+     0.2
+    ],
+    "rmse_difference": -0.0071,
+    "rmse_difference_ci95": [
+     -0.0171,
+     0.0026
+    ],
+    "share_candidate_better": 0.931,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3171,
+    "rmse_candidate": 2.3229,
+    "skill_baseline": 0.3699,
+    "skill_candidate": 0.3667,
+    "mse_change_pct": 0.5,
+    "mse_change_pct_ci95": [
+     -0.27,
+     1.33
+    ],
+    "rmse_difference": 0.0058,
+    "rmse_difference_ci95": [
+     -0.0031,
+     0.0156
+    ],
+    "share_candidate_better": 0.11,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2165,
+    "rmse_candidate": 2.2141,
+    "skill_baseline": 0.3868,
+    "skill_candidate": 0.3881,
+    "mse_change_pct": -0.22,
+    "mse_change_pct_ci95": [
+     -0.75,
+     0.31
+    ],
+    "rmse_difference": -0.0024,
+    "rmse_difference_ci95": [
+     -0.0084,
+     0.0035
+    ],
+    "share_candidate_better": 0.794,
+    "valid_resamples": 2000
+   }
+  },
+  "rotb_s0_vs_base_s0": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.6548,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.3796,
+    "mse_change_pct": -0.12,
+    "mse_change_pct_ci95": [
+     -0.52,
+     0.27
+    ],
+    "rmse_difference": -0.0016,
+    "rmse_difference_ci95": [
+     -0.0068,
+     0.0035
+    ],
+    "share_candidate_better": 0.727,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.5643,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.372,
+    "mse_change_pct": -0.27,
+    "mse_change_pct_ci95": [
+     -0.68,
+     0.14
+    ],
+    "rmse_difference": -0.0035,
+    "rmse_difference_ci95": [
+     -0.0088,
+     0.0018
+    ],
+    "share_candidate_better": 0.91,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 7.2339,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.4579,
+    "mse_change_pct": 1.71,
+    "mse_change_pct_ci95": [
+     -0.8,
+     4.86
+    ],
+    "rmse_difference": 0.0612,
+    "rmse_difference_ci95": [
+     -0.0294,
+     0.1711
+    ],
+    "share_candidate_better": 0.081,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 11.8316,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.4501,
+    "mse_change_pct": 2.5,
+    "mse_change_pct_ci95": [
+     -0.55,
+     14.99
+    ],
+    "rmse_difference": 0.1449,
+    "rmse_difference_ci95": [
+     -0.0339,
+     0.6368
+    ],
+    "share_candidate_better": 0.109,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2455,
+    "rmse_candidate": 6.3124,
+    "skill_baseline": 0.4748,
+    "skill_candidate": 0.4635,
+    "mse_change_pct": 2.15,
+    "mse_change_pct_ci95": [
+     -0.33,
+     5.28
+    ],
+    "rmse_difference": 0.0669,
+    "rmse_difference_ci95": [
+     -0.0103,
+     0.1552
+    ],
+    "share_candidate_better": 0.046,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3212,
+    "rmse_candidate": 3.3192,
+    "skill_baseline": 0.3843,
+    "skill_candidate": 0.385,
+    "mse_change_pct": -0.12,
+    "mse_change_pct_ci95": [
+     -0.88,
+     0.65
+    ],
+    "rmse_difference": -0.0021,
+    "rmse_difference_ci95": [
+     -0.0148,
+     0.0105
+    ],
+    "share_candidate_better": 0.618,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6306,
+    "rmse_candidate": 2.6235,
+    "skill_baseline": 0.3709,
+    "skill_candidate": 0.3743,
+    "mse_change_pct": -0.54,
+    "mse_change_pct_ci95": [
+     -1.28,
+     0.2
+    ],
+    "rmse_difference": -0.0071,
+    "rmse_difference_ci95": [
+     -0.0171,
+     0.0026
+    ],
+    "share_candidate_better": 0.931,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3171,
+    "rmse_candidate": 2.3229,
+    "skill_baseline": 0.3699,
+    "skill_candidate": 0.3667,
+    "mse_change_pct": 0.5,
+    "mse_change_pct_ci95": [
+     -0.27,
+     1.33
+    ],
+    "rmse_difference": 0.0058,
+    "rmse_difference_ci95": [
+     -0.0031,
+     0.0156
+    ],
+    "share_candidate_better": 0.11,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2165,
+    "rmse_candidate": 2.2141,
+    "skill_baseline": 0.3868,
+    "skill_candidate": 0.3881,
+    "mse_change_pct": -0.22,
+    "mse_change_pct_ci95": [
+     -0.75,
+     0.31
+    ],
+    "rmse_difference": -0.0024,
+    "rmse_difference_ci95": [
+     -0.0084,
+     0.0035
+    ],
+    "share_candidate_better": 0.794,
+    "valid_resamples": 2000
+   }
+  },
+  "rotb_s1_vs_production": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.6572,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.3784,
+    "mse_change_pct": 0.06,
+    "mse_change_pct_ci95": [
+     -0.49,
+     0.67
+    ],
+    "rmse_difference": 0.0007,
+    "rmse_difference_ci95": [
+     -0.0067,
+     0.0089
+    ],
+    "share_candidate_better": 0.442,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.5649,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.3717,
+    "mse_change_pct": -0.23,
+    "mse_change_pct_ci95": [
+     -0.68,
+     0.24
+    ],
+    "rmse_difference": -0.0029,
+    "rmse_difference_ci95": [
+     -0.0087,
+     0.003
+    ],
+    "share_candidate_better": 0.837,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 7.2988,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.4482,
+    "mse_change_pct": 3.55,
+    "mse_change_pct_ci95": [
+     -0.76,
+     8.97
+    ],
+    "rmse_difference": 0.1261,
+    "rmse_difference_ci95": [
+     -0.0286,
+     0.3018
+    ],
+    "share_candidate_better": 0.046,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 12.0495,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.4297,
+    "mse_change_pct": 6.3,
+    "mse_change_pct_ci95": [
+     -4.4,
+     41.02
+    ],
+    "rmse_difference": 0.3628,
+    "rmse_difference_ci95": [
+     -0.2511,
+     1.6509
+    ],
+    "share_candidate_better": 0.127,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2455,
+    "rmse_candidate": 6.2679,
+    "skill_baseline": 0.4748,
+    "skill_candidate": 0.471,
+    "mse_change_pct": 0.72,
+    "mse_change_pct_ci95": [
+     -4.06,
+     6.07
+    ],
+    "rmse_difference": 0.0224,
+    "rmse_difference_ci95": [
+     -0.1294,
+     0.1901
+    ],
+    "share_candidate_better": 0.354,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3212,
+    "rmse_candidate": 3.3327,
+    "skill_baseline": 0.3843,
+    "skill_candidate": 0.38,
+    "mse_change_pct": 0.69,
+    "mse_change_pct_ci95": [
+     -0.47,
+     2.18
+    ],
+    "rmse_difference": 0.0114,
+    "rmse_difference_ci95": [
+     -0.0079,
+     0.0347
+    ],
+    "share_candidate_better": 0.141,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6306,
+    "rmse_candidate": 2.6249,
+    "skill_baseline": 0.3709,
+    "skill_candidate": 0.3736,
+    "mse_change_pct": -0.43,
+    "mse_change_pct_ci95": [
+     -1.42,
+     0.64
+    ],
+    "rmse_difference": -0.0057,
+    "rmse_difference_ci95": [
+     -0.0188,
+     0.0086
+    ],
+    "share_candidate_better": 0.798,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3171,
+    "rmse_candidate": 2.32,
+    "skill_baseline": 0.3699,
+    "skill_candidate": 0.3683,
+    "mse_change_pct": 0.25,
+    "mse_change_pct_ci95": [
+     -0.44,
+     0.95
+    ],
+    "rmse_difference": 0.0029,
+    "rmse_difference_ci95": [
+     -0.0051,
+     0.0109
+    ],
+    "share_candidate_better": 0.239,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2165,
+    "rmse_candidate": 2.2067,
+    "skill_baseline": 0.3868,
+    "skill_candidate": 0.3922,
+    "mse_change_pct": -0.88,
+    "mse_change_pct_ci95": [
+     -1.38,
+     -0.38
+    ],
+    "rmse_difference": -0.0098,
+    "rmse_difference_ci95": [
+     -0.0155,
+     -0.0041
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   }
+  },
+  "rotb_s1_vs_base_s1": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6613,
+    "rmse_candidate": 2.6572,
+    "skill_baseline": 0.3765,
+    "skill_candidate": 0.3784,
+    "mse_change_pct": -0.3,
+    "mse_change_pct_ci95": [
+     -0.77,
+     0.25
+    ],
+    "rmse_difference": -0.0041,
+    "rmse_difference_ci95": [
+     -0.0104,
+     0.0033
+    ],
+    "share_candidate_better": 0.876,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5699,
+    "rmse_candidate": 2.5649,
+    "skill_baseline": 0.3693,
+    "skill_candidate": 0.3717,
+    "mse_change_pct": -0.39,
+    "mse_change_pct_ci95": [
+     -0.82,
+     0.13
+    ],
+    "rmse_difference": -0.005,
+    "rmse_difference_ci95": [
+     -0.0106,
+     0.0016
+    ],
+    "share_candidate_better": 0.932,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.2734,
+    "rmse_candidate": 7.2988,
+    "skill_baseline": 0.452,
+    "skill_candidate": 0.4482,
+    "mse_change_pct": 0.7,
+    "mse_change_pct_ci95": [
+     -2.4,
+     4.15
+    ],
+    "rmse_difference": 0.0254,
+    "rmse_difference_ci95": [
+     -0.0909,
+     0.142
+    ],
+    "share_candidate_better": 0.343,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.9009,
+    "rmse_candidate": 12.0495,
+    "skill_baseline": 0.4436,
+    "skill_candidate": 0.4297,
+    "mse_change_pct": 2.51,
+    "mse_change_pct_ci95": [
+     -3.23,
+     20.9
+    ],
+    "rmse_difference": 0.1486,
+    "rmse_difference_ci95": [
+     -0.1949,
+     0.9467
+    ],
+    "share_candidate_better": 0.228,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.3162,
+    "rmse_candidate": 6.2679,
+    "skill_baseline": 0.4629,
+    "skill_candidate": 0.471,
+    "mse_change_pct": -1.52,
+    "mse_change_pct_ci95": [
+     -4.74,
+     2.29
+    ],
+    "rmse_difference": -0.0483,
+    "rmse_difference_ci95": [
+     -0.1553,
+     0.0697
+    ],
+    "share_candidate_better": 0.772,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3299,
+    "rmse_candidate": 3.3327,
+    "skill_baseline": 0.381,
+    "skill_candidate": 0.38,
+    "mse_change_pct": 0.17,
+    "mse_change_pct_ci95": [
+     -0.88,
+     1.45
+    ],
+    "rmse_difference": 0.0028,
+    "rmse_difference_ci95": [
+     -0.0148,
+     0.0238
+    ],
+    "share_candidate_better": 0.405,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6302,
+    "rmse_candidate": 2.6249,
+    "skill_baseline": 0.3711,
+    "skill_candidate": 0.3736,
+    "mse_change_pct": -0.4,
+    "mse_change_pct_ci95": [
+     -1.0,
+     0.25
+    ],
+    "rmse_difference": -0.0052,
+    "rmse_difference_ci95": [
+     -0.0132,
+     0.0032
+    ],
+    "share_candidate_better": 0.89,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3235,
+    "rmse_candidate": 2.32,
+    "skill_baseline": 0.3664,
+    "skill_candidate": 0.3683,
+    "mse_change_pct": -0.3,
+    "mse_change_pct_ci95": [
+     -1.04,
+     0.49
+    ],
+    "rmse_difference": -0.0035,
+    "rmse_difference_ci95": [
+     -0.0123,
+     0.0057
+    ],
+    "share_candidate_better": 0.772,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2205,
+    "rmse_candidate": 2.2067,
+    "skill_baseline": 0.3846,
+    "skill_candidate": 0.3922,
+    "mse_change_pct": -1.24,
+    "mse_change_pct_ci95": [
+     -1.72,
+     -0.71
+    ],
+    "rmse_difference": -0.0138,
+    "rmse_difference_ci95": [
+     -0.0197,
+     -0.0078
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   }
+  },
+  "rotb_s2_vs_production": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6565,
+    "rmse_candidate": 2.6571,
+    "skill_baseline": 0.3788,
+    "skill_candidate": 0.3785,
+    "mse_change_pct": 0.05,
+    "mse_change_pct_ci95": [
+     -0.48,
+     0.64
+    ],
+    "rmse_difference": 0.0007,
+    "rmse_difference_ci95": [
+     -0.0064,
+     0.0086
+    ],
+    "share_candidate_better": 0.435,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5678,
+    "rmse_candidate": 2.566,
+    "skill_baseline": 0.3703,
+    "skill_candidate": 0.3712,
+    "mse_change_pct": -0.14,
+    "mse_change_pct_ci95": [
+     -0.56,
+     0.25
+    ],
+    "rmse_difference": -0.0018,
+    "rmse_difference_ci95": [
+     -0.0072,
+     0.0032
+    ],
+    "share_candidate_better": 0.76,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1727,
+    "rmse_candidate": 7.2586,
+    "skill_baseline": 0.4671,
+    "skill_candidate": 0.4542,
+    "mse_change_pct": 2.41,
+    "mse_change_pct_ci95": [
+     -1.7,
+     7.91
+    ],
+    "rmse_difference": 0.0858,
+    "rmse_difference_ci95": [
+     -0.0633,
+     0.2695
+    ],
+    "share_candidate_better": 0.134,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6867,
+    "rmse_candidate": 11.8728,
+    "skill_baseline": 0.4635,
+    "skill_candidate": 0.4463,
+    "mse_change_pct": 3.21,
+    "mse_change_pct_ci95": [
+     -7.35,
+     29.26
+    ],
+    "rmse_difference": 0.1861,
+    "rmse_difference_ci95": [
+     -0.4227,
+     1.2054
+    ],
+    "share_candidate_better": 0.315,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2455,
+    "rmse_candidate": 6.3127,
+    "skill_baseline": 0.4748,
+    "skill_candidate": 0.4635,
+    "mse_change_pct": 2.16,
+    "mse_change_pct_ci95": [
+     -1.6,
+     6.74
+    ],
+    "rmse_difference": 0.0672,
+    "rmse_difference_ci95": [
+     -0.0496,
+     0.2034
+    ],
+    "share_candidate_better": 0.129,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3212,
+    "rmse_candidate": 3.3234,
+    "skill_baseline": 0.3843,
+    "skill_candidate": 0.3834,
+    "mse_change_pct": 0.13,
+    "mse_change_pct_ci95": [
+     -0.97,
+     1.45
+    ],
+    "rmse_difference": 0.0022,
+    "rmse_difference_ci95": [
+     -0.0166,
+     0.0236
+    ],
+    "share_candidate_better": 0.414,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6306,
+    "rmse_candidate": 2.6289,
+    "skill_baseline": 0.3709,
+    "skill_candidate": 0.3717,
+    "mse_change_pct": -0.13,
+    "mse_change_pct_ci95": [
+     -1.09,
+     0.92
+    ],
+    "rmse_difference": -0.0017,
+    "rmse_difference_ci95": [
+     -0.0142,
+     0.0122
+    ],
+    "share_candidate_better": 0.611,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3171,
+    "rmse_candidate": 2.3214,
+    "skill_baseline": 0.3699,
+    "skill_candidate": 0.3676,
+    "mse_change_pct": 0.37,
+    "mse_change_pct_ci95": [
+     -0.38,
+     1.11
+    ],
+    "rmse_difference": 0.0043,
+    "rmse_difference_ci95": [
+     -0.0043,
+     0.0129
+    ],
+    "share_candidate_better": 0.182,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2165,
+    "rmse_candidate": 2.2141,
+    "skill_baseline": 0.3868,
+    "skill_candidate": 0.3882,
+    "mse_change_pct": -0.22,
+    "mse_change_pct_ci95": [
+     -0.72,
+     0.31
+    ],
+    "rmse_difference": -0.0024,
+    "rmse_difference_ci95": [
+     -0.0079,
+     0.0034
+    ],
+    "share_candidate_better": 0.8,
+    "valid_resamples": 2000
+   }
+  },
+  "rotb_s2_vs_base_s2": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.656,
+    "rmse_candidate": 2.6571,
+    "skill_baseline": 0.379,
+    "skill_candidate": 0.3785,
+    "mse_change_pct": 0.09,
+    "mse_change_pct_ci95": [
+     -0.3,
+     0.47
+    ],
+    "rmse_difference": 0.0012,
+    "rmse_difference_ci95": [
+     -0.004,
+     0.0064
+    ],
+    "share_candidate_better": 0.352,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5668,
+    "rmse_candidate": 2.566,
+    "skill_baseline": 0.3708,
+    "skill_candidate": 0.3712,
+    "mse_change_pct": -0.06,
+    "mse_change_pct_ci95": [
+     -0.44,
+     0.32
+    ],
+    "rmse_difference": -0.0008,
+    "rmse_difference_ci95": [
+     -0.0057,
+     0.0041
+    ],
+    "share_candidate_better": 0.644,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1906,
+    "rmse_candidate": 7.2586,
+    "skill_baseline": 0.4644,
+    "skill_candidate": 0.4542,
+    "mse_change_pct": 1.9,
+    "mse_change_pct_ci95": [
+     -0.7,
+     4.24
+    ],
+    "rmse_difference": 0.068,
+    "rmse_difference_ci95": [
+     -0.0251,
+     0.1495
+    ],
+    "share_candidate_better": 0.071,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6388,
+    "rmse_candidate": 11.8728,
+    "skill_baseline": 0.4679,
+    "skill_candidate": 0.4463,
+    "mse_change_pct": 4.06,
+    "mse_change_pct_ci95": [
+     -0.45,
+     14.33
+    ],
+    "rmse_difference": 0.234,
+    "rmse_difference_ci95": [
+     -0.0243,
+     0.6482
+    ],
+    "share_candidate_better": 0.082,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2192,
+    "rmse_candidate": 6.3127,
+    "skill_baseline": 0.4792,
+    "skill_candidate": 0.4635,
+    "mse_change_pct": 3.03,
+    "mse_change_pct_ci95": [
+     0.79,
+     5.43
+    ],
+    "rmse_difference": 0.0935,
+    "rmse_difference_ci95": [
+     0.0235,
+     0.1606
+    ],
+    "share_candidate_better": 0.004,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3193,
+    "rmse_candidate": 3.3234,
+    "skill_baseline": 0.385,
+    "skill_candidate": 0.3834,
+    "mse_change_pct": 0.25,
+    "mse_change_pct_ci95": [
+     -0.51,
+     1.07
+    ],
+    "rmse_difference": 0.0041,
+    "rmse_difference_ci95": [
+     -0.0085,
+     0.0174
+    ],
+    "share_candidate_better": 0.278,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.6235,
+    "rmse_candidate": 2.6289,
+    "skill_baseline": 0.3743,
+    "skill_candidate": 0.3717,
+    "mse_change_pct": 0.41,
+    "mse_change_pct_ci95": [
+     -0.23,
+     1.06
+    ],
+    "rmse_difference": 0.0054,
+    "rmse_difference_ci95": [
+     -0.0029,
+     0.0144
+    ],
+    "share_candidate_better": 0.11,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3237,
+    "rmse_candidate": 2.3214,
+    "skill_baseline": 0.3663,
+    "skill_candidate": 0.3676,
+    "mse_change_pct": -0.19,
+    "mse_change_pct_ci95": [
+     -0.92,
+     0.5
+    ],
+    "rmse_difference": -0.0023,
+    "rmse_difference_ci95": [
+     -0.0107,
+     0.0058
+    ],
+    "share_candidate_better": 0.716,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2188,
+    "rmse_candidate": 2.2141,
+    "skill_baseline": 0.3855,
+    "skill_candidate": 0.3882,
+    "mse_change_pct": -0.43,
+    "mse_change_pct_ci95": [
+     -0.95,
+     0.08
+    ],
+    "rmse_difference": -0.0047,
+    "rmse_difference_ci95": [
+     -0.0106,
+     0.0008
+    ],
+    "share_candidate_better": 0.95,
+    "valid_resamples": 2000
+   }
+  },
+  "mean3_rotb_vs_mean3_base": {
+   "all": {
+    "n_hours": 35064,
+    "rmse_persistence": 3.3704,
+    "rmse_baseline": 2.6535,
+    "rmse_candidate": 2.6521,
+    "skill_baseline": 0.3802,
+    "skill_candidate": 0.3808,
+    "mse_change_pct": -0.11,
+    "mse_change_pct_ci95": [
+     -0.37,
+     0.17
+    ],
+    "rmse_difference": -0.0015,
+    "rmse_difference_ci95": [
+     -0.005,
+     0.0023
+    ],
+    "share_candidate_better": 0.786,
+    "valid_resamples": 2000
+   },
+   "quiet (Dst > -50)": {
+    "n_hours": 34702,
+    "rmse_persistence": 3.2359,
+    "rmse_baseline": 2.5645,
+    "rmse_candidate": 2.5614,
+    "skill_baseline": 0.3719,
+    "skill_candidate": 0.3735,
+    "mse_change_pct": -0.24,
+    "mse_change_pct_ci95": [
+     -0.5,
+     0.02
+    ],
+    "rmse_difference": -0.0031,
+    "rmse_difference_ci95": [
+     -0.0064,
+     0.0003
+    ],
+    "share_candidate_better": 0.963,
+    "valid_resamples": 2000
+   },
+   "storm (Dst <= -50)": {
+    "n_hours": 362,
+    "rmse_persistence": 9.8253,
+    "rmse_baseline": 7.1824,
+    "rmse_candidate": 7.2357,
+    "skill_baseline": 0.4656,
+    "skill_candidate": 0.4577,
+    "mse_change_pct": 1.49,
+    "mse_change_pct_ci95": [
+     0.23,
+     3.02
+    ],
+    "rmse_difference": 0.0533,
+    "rmse_difference_ci95": [
+     0.0089,
+     0.1054
+    ],
+    "share_candidate_better": 0.011,
+    "valid_resamples": 2000
+   },
+   "intense (Dst <= -100)": {
+    "n_hours": 35,
+    "rmse_persistence": 15.9553,
+    "rmse_baseline": 11.6674,
+    "rmse_candidate": 11.8577,
+    "skill_baseline": 0.4653,
+    "skill_candidate": 0.4477,
+    "mse_change_pct": 3.29,
+    "mse_change_pct_ci95": [
+     -0.23,
+     17.08
+    ],
+    "rmse_difference": 0.1903,
+    "rmse_difference_ci95": [
+     -0.0128,
+     0.7545
+    ],
+    "share_candidate_better": 0.077,
+    "valid_resamples": 1924
+   },
+   "main phase (first 12 h after onset)": {
+    "n_hours": 444,
+    "rmse_persistence": 8.6182,
+    "rmse_baseline": 6.2338,
+    "rmse_candidate": 6.2741,
+    "skill_baseline": 0.4768,
+    "skill_candidate": 0.47,
+    "mse_change_pct": 1.3,
+    "mse_change_pct_ci95": [
+     -0.41,
+     3.49
+    ],
+    "rmse_difference": 0.0403,
+    "rmse_difference_ci95": [
+     -0.0136,
+     0.106
+    ],
+    "share_candidate_better": 0.073,
+    "valid_resamples": 2000
+   },
+   "year 2017": {
+    "n_hours": 8760,
+    "rmse_persistence": 4.2326,
+    "rmse_baseline": 3.3169,
+    "rmse_candidate": 3.3183,
+    "skill_baseline": 0.3859,
+    "skill_candidate": 0.3854,
+    "mse_change_pct": 0.08,
+    "mse_change_pct_ci95": [
+     -0.5,
+     0.74
+    ],
+    "rmse_difference": 0.0014,
+    "rmse_difference_ci95": [
+     -0.0084,
+     0.0119
+    ],
+    "share_candidate_better": 0.404,
+    "valid_resamples": 2000
+   },
+   "year 2018": {
+    "n_hours": 8760,
+    "rmse_persistence": 3.3167,
+    "rmse_baseline": 2.624,
+    "rmse_candidate": 2.6221,
+    "skill_baseline": 0.3741,
+    "skill_candidate": 0.375,
+    "mse_change_pct": -0.14,
+    "mse_change_pct_ci95": [
+     -0.54,
+     0.26
+    ],
+    "rmse_difference": -0.0019,
+    "rmse_difference_ci95": [
+     -0.0069,
+     0.0034
+    ],
+    "share_candidate_better": 0.761,
+    "valid_resamples": 2000
+   },
+   "year 2019": {
+    "n_hours": 8760,
+    "rmse_persistence": 2.9191,
+    "rmse_baseline": 2.3178,
+    "rmse_candidate": 2.3179,
+    "skill_baseline": 0.3695,
+    "skill_candidate": 0.3695,
+    "mse_change_pct": 0.0,
+    "mse_change_pct_ci95": [
+     -0.42,
+     0.47
+    ],
+    "rmse_difference": 0.0,
+    "rmse_difference_ci95": [
+     -0.0048,
+     0.0054
+    ],
+    "share_candidate_better": 0.489,
+    "valid_resamples": 2000
+   },
+   "year 2020": {
+    "n_hours": 8784,
+    "rmse_persistence": 2.8305,
+    "rmse_baseline": 2.2161,
+    "rmse_candidate": 2.2092,
+    "skill_baseline": 0.387,
+    "skill_candidate": 0.3909,
+    "mse_change_pct": -0.62,
+    "mse_change_pct_ci95": [
+     -0.95,
+     -0.31
+    ],
+    "rmse_difference": -0.0069,
+    "rmse_difference_ci95": [
+     -0.0106,
+     -0.0034
+    ],
+    "share_candidate_better": 1.0,
+    "valid_resamples": 2000
+   }
+  }
+ },
+ "diagnostics": {
+  "validation_missing_share": "0 for every new column except vbs_rot_mean24 and vbs_rot2_mean24 (0.0005)",
+  "new_columns_gain_share": "variant a 0.028 to 0.030, variant b 0.046 to 0.050 of the total gain"
+ },
+ "not_done": "GRU: the issue runs XGBoost first and neither variant moves the overall or storm MSE. Live use would need 28 days of live history, out of scope.",
+ "conclusion": "No variant meets the retrain policy bar against production (overall MSE -2%, or storm MSE -3% with overall at most +1%, intervals excluding zero). Seed 0 vs production: a overall -0.07% [-0.54, 0.39], storm +0.94% [-2.01, 4.50]; b overall -0.12% [-0.52, 0.27], storm +1.71% [-0.80, 4.86]. Mean of 3 seeds vs mean of 3 baseline seeds: a overall -0.04% [-0.29, 0.20], storm +0.49% [-1.43, 2.21], main phase +1.29% [-0.31, 3.07]; b overall -0.11% [-0.37, 0.17], storm +1.49% [0.23, 3.02] (worse), main phase +1.30% [-0.41, 3.49]. By year the only interval excluding zero is 2020, a small gain (a -0.49% [-0.84, -0.17], b -0.62% [-0.95, -0.31]); 2017 and 2018, where the issue expected recurrent stream gains, are flat (a -0.11%, +0.04%; b +0.08%, -0.14%). The new columns take about 3% (a) and 5% (b) of the total gain."
+}

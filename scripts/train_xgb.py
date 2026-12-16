@@ -11,7 +11,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
        [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}] [--precondition]
-       [--dst-trend {t,settled,none}]
+       [--dst-trend {t,settled,none}] [--recurrence {a,b}]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -87,6 +87,9 @@ t-23 .. t, and the tag _precond.
 --dst-trend (issue 196, needs --validation-only) sets the Dst trend columns: t, the default, is the
 production dst_diff1 = Dst(t) - Dst(t-1) and dst_diff3 = Dst(t) - Dst(t-3); settled ends both at the
 last settled hour, Dst(t-1) - Dst(t-2) and Dst(t-1) - Dst(t-4), tag _dtS; none drops both, tag _dtN.
+--recurrence a (issue 198, off by default, needs --validation-only) adds the Dst and solar wind one
+solar rotation (648 h) before the target hour of oculstorm.features.recurrence_terms (hours t-659 .. t-636)
+and the tag _rota; --recurrence b also adds the window means two rotations back and the mean of both, tag _rotb.
 """
 import argparse
 import json
@@ -104,7 +107,7 @@ from oculstorm.anchor import REVISION_INPUTS, revision_inputs  # noqa: E402
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import (  # noqa: E402
-    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, DST_TREND_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_VARIANTS, build_features, suffix, weight_tag,
+    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, DST_TREND_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, RECURRENCE_VARIANTS, TILT_VARIANTS, TIMING_VARIANTS, build_features, suffix, weight_tag,
 )
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
 from oculstorm.metrics import REGIMES, evaluate, paired_comparison, persistence, storm_weights, trend_persistence  # noqa: E402
@@ -430,6 +433,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dst-trend", choices=DST_TREND_VARIANTS, default="t",
                         help="issue 196: end dst_diff1 and dst_diff3 at Dst(t) (t, production), at the last settled hour "
                              "Dst(t-1) (settled) or drop them (none); settled and none need --validation-only")
+    parser.add_argument("--recurrence", choices=RECURRENCE_VARIANTS, default=None,
+                        help="issue 198: add the Dst and solar wind one solar rotation before the target hour (a), "
+                             "also two rotations before (b); needs --validation-only, off by default")
     return parser
 
 
@@ -492,6 +498,10 @@ def main() -> None:
         parser.error("--dst-trend settled or none needs --validation-only")
     if args.dst_trend != "t" and (args.dst_skip or args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
         parser.error("--dst-trend settled or none cannot be combined with --dst-skip, --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
+    if args.recurrence and not args.validation_only:
+        parser.error("--recurrence needs --validation-only")
+    if args.recurrence and (args.dst_skip or args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
+        parser.error("--recurrence cannot be combined with --dst-skip, --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
@@ -526,10 +536,12 @@ def main() -> None:
     variant += f"_tilt{args.tilt}" if args.tilt else ""
     variant += "_precond" if args.precondition else ""
     variant += {"t": "", "settled": "_dtS", "none": "_dtN"}[args.dst_trend]
+    variant += f"_rot{args.recurrence}" if args.recurrence else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
                     boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature,
                     **({"tilt": args.tilt} if args.tilt else {}), **({"precondition": True} if args.precondition else {}),
-                    **({"dst_trend": args.dst_trend} if args.dst_trend != "t" else {}))
+                    **({"dst_trend": args.dst_trend} if args.dst_trend != "t" else {}),
+                    **({"recurrence": args.recurrence} if args.recurrence else {}))
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
