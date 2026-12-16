@@ -27,6 +27,11 @@ DIPOLE_POLE_LAT, DIPOLE_POLE_LON = 80.4, -72.6
 # Previous day preconditioning window of issue 186: 24 hours ending PRECONDITION_GAP hours before t
 # (hours t-29 .. t-6). Fixed in advance from the issue, never tuned on validation.
 PRECONDITION_WINDOW, PRECONDITION_GAP, PRECONDITION_MIN_HOURS = 24, 6, 12
+# Trailing quiet level of Dst of issue 199: the DST_BASELINE_QUANTILE of Dst over the last 27 and 60
+# days (648 and 1440 hours ending at t), NaN with fewer than half the hours observed. Fixed in
+# advance from the issue, never tuned on validation.
+DST_BASELINE_QUANTILE, DST_BASELINE_SHORT, DST_BASELINE_LONG = 0.75, 648, 1440
+DST_BASELINE_COLUMNS = ("dst_q75_27d", "dst_q75_60d", "dst_med27d", "dst_above_quiet")
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -157,6 +162,23 @@ def precondition_terms(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def dst_baseline_terms(dst: pd.Series) -> pd.DataFrame:
+    """Slowly varying quiet level of Dst from trailing windows ending at t (issue 199).
+
+    dst_q75_27d and dst_q75_60d are the DST_BASELINE_QUANTILE of Dst over the last
+    DST_BASELINE_SHORT and DST_BASELINE_LONG hours (t included), dst_med27d the median over the
+    short window, and dst_above_quiet = Dst(t) - dst_q75_27d. Missing hours are left out; a
+    window with fewer than half its hours observed gives NaN. `dst` must be on a regular hourly
+    index; only hours up to t enter row t.
+    """
+    out = pd.DataFrame(index=dst.index)
+    for name, window in (("dst_q75_27d", DST_BASELINE_SHORT), ("dst_q75_60d", DST_BASELINE_LONG)):
+        out[name] = dst.rolling(window, min_periods=window // 2).quantile(DST_BASELINE_QUANTILE)
+    out["dst_med27d"] = dst.rolling(DST_BASELINE_SHORT, min_periods=DST_BASELINE_SHORT // 2).median()
+    out["dst_above_quiet"] = dst - out["dst_q75_27d"]
+    return out
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -197,7 +219,7 @@ def build_features(
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
     hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
-    precondition: bool = False, dst_trend: str = "t",
+    precondition: bool = False, dst_trend: str = "t", dst_baseline: bool = False,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -268,7 +290,13 @@ def build_features(
     settled hour, dst_diff1 = Dst(t-1) - Dst(t-2) and dst_diff3 = Dst(t-1) - Dst(t-4), under the same
     names; "none" leaves both out. With newest_dst_error only the "t" layout carries the error in
     its differences, since the other two never read Dst(t).
+    With dst_baseline=True (issue 199) the four columns of dst_baseline_terms are added: the 75th
+    percentile of Dst over the last 27 and 60 days, the 27 day median and Dst(t) minus the 27 day
+    quiet level, from the Dst history of the rows (after dst_skip). Not available together with
+    newest_dst_error. False, the default, adds nothing.
     """
+    if dst_baseline and newest_dst_error is not None:
+        raise ValueError("dst_baseline cannot be combined with newest_dst_error")
     if dst_trend not in DST_TREND_VARIANTS:
         raise ValueError(f"dst_trend must be one of {DST_TREND_VARIANTS}")
     if precondition and not use_solar_wind:
@@ -307,6 +335,9 @@ def build_features(
         cols["dst_diff3"] = dst.shift(1) - dst.shift(4)
     cols["dst_min24"] = dst.rolling(24, min_periods=1).min()
     cols["dst_mean24"] = dst.rolling(24, min_periods=1).mean()
+    if dst_baseline:
+        for name, values in dst_baseline_terms(dst).items():
+            cols[name] = values
     if newest_dst_error is not None:
         error = newest_dst_error.reindex(df.index).astype("float64")
         if error.isna().any():

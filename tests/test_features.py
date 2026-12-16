@@ -9,7 +9,7 @@ import pytest
 
 from oculstorm.features import (
     BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS, build_features,
-    bz_spread_terms, decaying_memory, dipole_tilt, precondition_terms,
+    DST_BASELINE_COLUMNS, bz_spread_terms, decaying_memory, dipole_tilt, dst_baseline_terms, precondition_terms,
 )
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -449,3 +449,41 @@ def test_precondition_terms_use_the_window_t29_to_t6():
     df_short.loc[index[30:40], "bz_gsm"] = np.nan  # now only hours 28 and 29 of that window are observed
     short = precondition_terms(df_short)
     assert np.isnan(short["north_frac24"].iloc[57]) and np.isnan(short["north_frac24_now"].iloc[51])
+
+
+@pytest.mark.requires_data
+def test_dst_baseline_is_off_by_default_and_does_not_depend_on_the_future():
+    """Issue 199: the trailing quiet level adds only its own columns and looks backwards from t."""
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df)
+    X_b, _ = build_features(df, dst_baseline=True)
+    assert not set(DST_BASELINE_COLUMNS) & set(X.columns)
+    assert set(X_b.columns) - set(X.columns) == set(DST_BASELINE_COLUMNS)
+    assert X.equals(X_b[X.columns])
+
+    corrupted = df.copy()
+    corrupted.loc[corrupted.index > CUT, "dst"] = -1234.0
+    X_c, _ = build_features(corrupted, dst_baseline=True)
+    past = X_b[X_b.index <= CUT]
+    assert past.equals(X_c.loc[past.index])
+    future = X_b.index[X_b.index > CUT][:50]
+    assert not X_b.loc[future, list(DST_BASELINE_COLUMNS)].equals(X_c.loc[future, list(DST_BASELINE_COLUMNS)])
+    with pytest.raises(ValueError):
+        build_features(df, dst_baseline=True, newest_dst_error=pd.Series(0.0, index=df.index))
+
+
+def test_dst_baseline_terms_use_trailing_windows_of_648_and_1440_hours():
+    """Hand built Dst: hour number as value, so every quantile of a window is known exactly."""
+    index = pd.date_range("2018-03-01", periods=2000, freq="h")
+    dst = pd.Series(np.arange(2000, dtype="float64"), index=index)
+    out = dst_baseline_terms(dst)
+    t = 1500  # 27 day window: hours 853 .. 1500; 60 day window: hours 61 .. 1500
+    assert out["dst_q75_27d"].iloc[t] == pytest.approx(853 + 0.75 * 647)
+    assert out["dst_med27d"].iloc[t] == pytest.approx(853 + 0.5 * 647)
+    assert out["dst_q75_60d"].iloc[t] == pytest.approx(61 + 0.75 * 1439)
+    assert out["dst_above_quiet"].iloc[t] == pytest.approx(1500 - (853 + 0.75 * 647))
+    assert out["dst_q75_27d"].iloc[:323].isna().all() and out["dst_q75_27d"].iloc[323:].notna().all()
+    assert out["dst_q75_60d"].iloc[:719].isna().all() and out["dst_q75_60d"].iloc[719:].notna().all()
+    gappy = dst.copy()
+    gappy.iloc[1000:1400] = np.nan  # the 27 day window of hour 1500 keeps only 248 observed hours
+    assert np.isnan(dst_baseline_terms(gappy)["dst_q75_27d"].iloc[1500])

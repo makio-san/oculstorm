@@ -317,3 +317,13 @@ def test_precondition_is_off_by_default_and_needs_validation_only(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--precondition"])
     with pytest.raises(SystemExit):
         train_xgb.main()
+
+
+def test_dst_baseline_is_off_by_default_and_needs_validation_only(monkeypatch):
+    """Issue 199: --dst-baseline adds nothing by default and refuses to run outside --validation-only."""
+    parser = train_xgb.build_parser()
+    assert not parser.parse_args([]).dst_baseline
+    assert parser.parse_args(["--dst-baseline", "--validation-only"]).dst_baseline
+    monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--dst-baseline"])
+    with pytest.raises(SystemExit):
+        train_xgb.main()
