@@ -8,8 +8,8 @@ from oculstorm.data import load_hourly
 import pytest
 
 from oculstorm.features import (
-    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_DRIVERS, TIMING_VARIANTS, build_features, bz_spread_terms,
-    decaying_memory,
+    BZ_SPREAD_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_DRIVERS, TIMING_VARIANTS, build_features,
+    DST_BASELINE_COLUMNS, bz_spread_terms, decaying_memory, dipole_tilt, dst_baseline_terms, precondition_terms,
 )
 
 CUT = pd.Timestamp("2024-05-10 12:00")
@@ -222,6 +222,7 @@ def test_boynton_is_off_by_default_and_matches_the_published_formula():
 
 @pytest.mark.requires_data
 @pytest.mark.parametrize("variant", BZ_SPREAD_VARIANTS)
+@NEGATIVE_PRESSURE
 def test_bz_spread_features_do_not_depend_on_the_future(variant):
     """Issue 95: the expected rectified field, its lags and its means look backwards from t only."""
     df = load_hourly("2024-01-01")
@@ -332,3 +333,157 @@ def test_timing_robust_is_off_by_default_and_uses_trailing_windows():
 
     with pytest.raises(ValueError):
         build_features(df, timing_robust="centred")
+
+
+def test_dipole_tilt_reaches_the_solstice_extremes_and_averages_zero_at_the_equinoxes():
+    """Issue 165: about +/-33 deg at the solstices, near 0 on average over an equinox day."""
+    year = pd.date_range("2018-01-01", "2019-01-01", freq="h", inclusive="left")
+    psi = pd.Series(dipole_tilt(year), index=year)
+    assert 32 < psi.max() < 35 and -35 < psi.min() < -32
+    assert psi.idxmax().month == 6 and psi.idxmin().month == 12
+    for day in ("2018-03-20", "2018-09-23"):
+        assert abs(psi[day].mean()) < 1.5
+    assert psi["2018-06-21"].mean() > 20 and psi["2018-12-21"].mean() < -20
+
+
+def test_dipole_tilt_depends_only_on_the_timestamp():
+    hours = pd.DatetimeIndex(["2019-06-21 16:00", "2020-03-20 05:00", "2017-12-21 04:00"])
+    shuffled = hours[[2, 0, 1]]
+    assert np.allclose(dipole_tilt(hours)[[2, 0, 1]], dipole_tilt(shuffled))
+    assert np.array_equal(dipole_tilt(hours), dipole_tilt(pd.DatetimeIndex(list(hours))))
+
+
+def _tilt_table() -> pd.DataFrame:
+    index = pd.date_range("2018-01-01", periods=200, freq="h", name="time")
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({c: rng.normal(5, 1, len(index)) for c in
+                       ["bz_gsm", "by_gsm", "b_mag_avg", "flow_speed", "proton_density", "flow_pressure",
+                        "electric_field", "proton_temp", "f107"]}, index=index)
+    df["flow_speed"] = 400 + 50 * rng.random(len(index))
+    df["dst"] = rng.normal(-10, 5, len(index))
+    return df
+
+
+@NEGATIVE_PRESSURE
+def test_tilt_is_off_by_default_and_does_not_look_ahead():
+    """Issue 165: tilt adds only its own columns; the drivers in b come from hour t."""
+    df = _tilt_table()
+    X, _ = build_features(df)
+    assert not any("tilt" in c for c in X.columns)
+    X_a, _ = build_features(df, tilt="a")
+    X_b, _ = build_features(df, tilt="b")
+    assert X.equals(X_a[X.columns]) and X.equals(X_b[X.columns])
+    assert set(X_a.columns) - set(X.columns) == {"tilt_t", "tilt_t1", "abs_tilt_t"}
+    assert set(X_b.columns) - set(X_a.columns) == {"newell_x_costilt", "pressure_x_abstilt"}
+    t = X_b.index[100]
+    psi = dipole_tilt(pd.DatetimeIndex([t]))[0]
+    assert X_b.loc[t, "tilt_t"] == pytest.approx(psi, abs=1e-4)
+    assert X_b.loc[t, "tilt_t1"] == pytest.approx(dipole_tilt(pd.DatetimeIndex([t + pd.Timedelta(hours=1)]))[0], abs=1e-4)
+    assert X_b.loc[t, "newell_x_costilt"] == pytest.approx(X_b.loc[t, "newell_lag0"] * np.cos(np.radians(psi)), rel=1e-5)
+    assert X_b.loc[t, "pressure_x_abstilt"] == pytest.approx(X_b.loc[t, "sqrt_pressure_lag0"] * abs(psi), rel=1e-5)
+
+    corrupted = df.copy()
+    corrupted.loc[corrupted.index > t] = -1234.0
+    X_c, _ = build_features(corrupted, tilt="b", require_target=False)
+    past = X_b.index[X_b.index <= t]
+    assert X_b.loc[past].equals(X_c.loc[past])
+    with pytest.raises(ValueError):
+        build_features(df, tilt="c")
+    with pytest.raises(ValueError):
+        build_features(df, tilt="b", use_solar_wind=False)
+    assert TILT_VARIANTS == ("a", "b")
+
+
+PRECONDITION_COLUMNS = {"north_frac24", "density_mean24", "log_temp_mean24", "north_frac24_now"}
+
+
+@pytest.mark.requires_data
+@NEGATIVE_PRESSURE
+def test_precondition_is_off_by_default_and_does_not_depend_on_the_future():
+    """Issue 186: the previous day windows add only their own columns and look backwards from t."""
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df)
+    X_p, _ = build_features(df, precondition=True)
+    assert not PRECONDITION_COLUMNS & set(X.columns)
+    assert set(X_p.columns) - set(X.columns) == PRECONDITION_COLUMNS
+    assert X.equals(X_p[X.columns])
+
+    corrupted = df.copy()
+    floats = corrupted.select_dtypes("float").columns
+    corrupted.loc[corrupted.index > CUT, floats] = -1234.0
+    X_c, _ = build_features(corrupted, precondition=True)
+    past = X_p[X_p.index <= CUT]
+    assert past.equals(X_c.loc[past.index])
+    # The lagged window of row t ends at t-6, so it only sees the corrupted hours from CUT + 7 h on.
+    new = sorted(PRECONDITION_COLUMNS)
+    early = X_p.index[(X_p.index > CUT) & (X_p.index <= CUT + pd.Timedelta(hours=6))]
+    lagged = ["north_frac24", "density_mean24", "log_temp_mean24"]
+    assert X_p.loc[early, lagged].equals(X_c.loc[early, lagged])
+    future = X_p.index[X_p.index > CUT][:50]
+    assert not X_p.loc[future, new].equals(X_c.loc[future, new])
+    with pytest.raises(ValueError):
+        build_features(df, precondition=True, use_solar_wind=False)
+
+
+def test_precondition_terms_use_the_window_t29_to_t6():
+    """Hand built table: Bz north on hours 0 .. 23, density equal to the hour number, a gap of missing hours."""
+    index = pd.date_range("2018-03-01", periods=60, freq="h")
+    hours = np.arange(60, dtype="float64")
+    df = pd.DataFrame({
+        "bz_gsm": np.where(hours < 24, 3.0, -2.0), "proton_density": hours, "proton_temp": np.full(60, 1e5),
+    }, index=index)
+    df.loc[index[40:52], "bz_gsm"] = np.nan
+    out = precondition_terms(df)
+    t = 29  # window 0 .. 23: all northward, density 0 .. 23
+    assert out["north_frac24"].iloc[t] == 1.0
+    assert out["density_mean24"].iloc[t] == pytest.approx(11.5)
+    assert out["log_temp_mean24"].iloc[t] == pytest.approx(5.0)
+    assert out["north_frac24_now"].iloc[t] == pytest.approx(18 / 24)  # hours 6 .. 29, 18 of them northward
+    assert out["north_frac24"].iloc[35] == pytest.approx(18 / 24)  # hours 6 .. 29
+    assert out["north_frac24"].iloc[:17].isna().all()  # fewer than 12 hours before t-6
+    assert out["north_frac24"].iloc[17] == 1.0  # hours 0 .. 11
+    # Hours 28 .. 51 with 40 .. 51 missing: 12 observed, all southward, still enough.
+    assert out["north_frac24"].iloc[57] == 0.0
+    assert out["north_frac24_now"].iloc[51] == 0.0
+    df_short = df.copy()
+    df_short.loc[index[30:40], "bz_gsm"] = np.nan  # now only hours 28 and 29 of that window are observed
+    short = precondition_terms(df_short)
+    assert np.isnan(short["north_frac24"].iloc[57]) and np.isnan(short["north_frac24_now"].iloc[51])
+
+
+@pytest.mark.requires_data
+def test_dst_baseline_is_off_by_default_and_does_not_depend_on_the_future():
+    """Issue 199: the trailing quiet level adds only its own columns and looks backwards from t."""
+    df = load_hourly("2024-01-01")
+    X, _ = build_features(df)
+    X_b, _ = build_features(df, dst_baseline=True)
+    assert not set(DST_BASELINE_COLUMNS) & set(X.columns)
+    assert set(X_b.columns) - set(X.columns) == set(DST_BASELINE_COLUMNS)
+    assert X.equals(X_b[X.columns])
+
+    corrupted = df.copy()
+    corrupted.loc[corrupted.index > CUT, "dst"] = -1234.0
+    X_c, _ = build_features(corrupted, dst_baseline=True)
+    past = X_b[X_b.index <= CUT]
+    assert past.equals(X_c.loc[past.index])
+    future = X_b.index[X_b.index > CUT][:50]
+    assert not X_b.loc[future, list(DST_BASELINE_COLUMNS)].equals(X_c.loc[future, list(DST_BASELINE_COLUMNS)])
+    with pytest.raises(ValueError):
+        build_features(df, dst_baseline=True, newest_dst_error=pd.Series(0.0, index=df.index))
+
+
+def test_dst_baseline_terms_use_trailing_windows_of_648_and_1440_hours():
+    """Hand built Dst: hour number as value, so every quantile of a window is known exactly."""
+    index = pd.date_range("2018-03-01", periods=2000, freq="h")
+    dst = pd.Series(np.arange(2000, dtype="float64"), index=index)
+    out = dst_baseline_terms(dst)
+    t = 1500  # 27 day window: hours 853 .. 1500; 60 day window: hours 61 .. 1500
+    assert out["dst_q75_27d"].iloc[t] == pytest.approx(853 + 0.75 * 647)
+    assert out["dst_med27d"].iloc[t] == pytest.approx(853 + 0.5 * 647)
+    assert out["dst_q75_60d"].iloc[t] == pytest.approx(61 + 0.75 * 1439)
+    assert out["dst_above_quiet"].iloc[t] == pytest.approx(1500 - (853 + 0.75 * 647))
+    assert out["dst_q75_27d"].iloc[:323].isna().all() and out["dst_q75_27d"].iloc[323:].notna().all()
+    assert out["dst_q75_60d"].iloc[:719].isna().all() and out["dst_q75_60d"].iloc[719:].notna().all()
+    gappy = dst.copy()
+    gappy.iloc[1000:1400] = np.nan  # the 27 day window of hour 1500 keeps only 248 observed hours
+    assert np.isnan(dst_baseline_terms(gappy)["dst_q75_27d"].iloc[1500])

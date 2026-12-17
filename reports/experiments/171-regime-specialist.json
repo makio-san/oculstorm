@@ -1,0 +1,1236 @@
+{
+  "issue": 171,
+  "experiment": "storm specialist XGBoost change model on the active training hours, routed by the causal quiet gate of issue 32",
+  "horizon_hours": 1,
+  "baseline": "production models/xgb_dst_1h.ubj, not retrained (its validation RMSE equals reports/xgb_baseline.json)",
+  "specialist": {
+    "code": "scripts/train_xgb.py fit_specialist, option --regime-split {hard,soft} with --validation-only",
+    "features": "the 89 production features",
+    "params": "PARAMS of scripts/train_xgb.py, storm weight 1",
+    "fit_rows": "train hours 1995 to 2016 outside the gate",
+    "early_stopping": "validation hours outside the gate",
+    "trees": 1329
+  },
+  "gate": "active = not oculstorm.shrink.quiet_condition(dst_lag0, dst_min24, vbs_mean3) of row t; quiet is dst_lag0 > -30, dst_min24 > -50, vbs_mean3 < 0.5; a missing value is active",
+  "gate_active_share": {
+    "train": 0.374,
+    "validation": 0.2856
+  },
+  "modes": {
+    "hard": "active hours take the specialist",
+    "soft": "active hours take 0.5 * specialist + 0.5 * production, fixed in advance",
+    "quiet hours": "production model in both modes"
+  },
+  "data": "validation 2017-01-01 .. 2021-01-01 (exclusive), table cut before 2021-01-01, test years not used",
+  "inputs": {
+    "clean": "validation as it is",
+    "newest hour error (issue 30 copy)": "oculstorm.augment.newest_hour_error seed 12345 (AR(1), mean -3, sd 4, lag 1 0.6 nT) on the newest Dst hour of every row (scripts/compare_models.newest_hour_features); the gate, both models and persistence see the perturbed inputs, the target is clean"
+  },
+  "scoring_regimes": "by the observed target Dst (oculstorm.metrics.REGIMES); main phase is the target below the settled Dst(t), reported with its storm and intense rows; gate active and gate quiet by the gate of the scored input",
+  "bootstrap": {
+    "method": "oculstorm.metrics.paired_comparison, paired against production",
+    "block_hours": 168,
+    "resamples": 2000,
+    "seed": 0
+  },
+  "promising_bar": "retrain policy: overall MSE at least 2% lower, or storm MSE at least 3% lower with overall at most 1% higher, intervals excluding zero",
+  "results": {
+    "clean": {
+      "n_hours": 35063,
+      "n_active": 10014,
+      "n_storm_hours_active": 362,
+      "n_storm_hours": 362,
+      "hard": {
+        "by_target": {
+          "all": {
+            "n_hours": 35063,
+            "rmse_persistence": 3.3704,
+            "rmse_baseline": 2.6565,
+            "rmse_candidate": 2.6659,
+            "skill_baseline": 0.3788,
+            "skill_candidate": 0.3744,
+            "mse_change_pct": 0.71,
+            "mse_change_pct_ci95": [
+              0.03,
+              1.35
+            ],
+            "rmse_difference": 0.0094,
+            "rmse_difference_ci95": [
+              0.0004,
+              0.0177
+            ],
+            "share_candidate_better": 0.019,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "rmse_persistence": 3.2359,
+            "rmse_baseline": 2.5679,
+            "rmse_candidate": 2.5777,
+            "skill_baseline": 0.3703,
+            "skill_candidate": 0.3655,
+            "mse_change_pct": 0.77,
+            "mse_change_pct_ci95": [
+              0.38,
+              1.21
+            ],
+            "rmse_difference": 0.0098,
+            "rmse_difference_ci95": [
+              0.0048,
+              0.0155
+            ],
+            "share_candidate_better": 0.001,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse_persistence": 9.8253,
+            "rmse_baseline": 7.1727,
+            "rmse_candidate": 7.1727,
+            "skill_baseline": 0.4671,
+            "skill_candidate": 0.4671,
+            "mse_change_pct": -0.0,
+            "mse_change_pct_ci95": [
+              -7.17,
+              6.56
+            ],
+            "rmse_difference": -0.0,
+            "rmse_difference_ci95": [
+              -0.2538,
+              0.2314
+            ],
+            "share_candidate_better": 0.47,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse_persistence": 15.9553,
+            "rmse_baseline": 11.6867,
+            "rmse_candidate": 11.1564,
+            "skill_baseline": 0.4635,
+            "skill_candidate": 0.5111,
+            "mse_change_pct": -8.87,
+            "mse_change_pct_ci95": [
+              -29.79,
+              22.09
+            ],
+            "rmse_difference": -0.5303,
+            "rmse_difference_ci95": [
+              -2.2593,
+              0.9238
+            ],
+            "share_candidate_better": 0.681,
+            "valid_resamples": 1922
+          }
+        },
+        "main_phase (target below Dst(t))": {
+          "all": {
+            "n_hours": 13855,
+            "rmse_persistence": 4.0516,
+            "rmse_baseline": 2.965,
+            "rmse_candidate": 2.9801,
+            "skill_baseline": 0.4644,
+            "skill_candidate": 0.459,
+            "mse_change_pct": 1.02,
+            "mse_change_pct_ci95": [
+              -0.16,
+              2.22
+            ],
+            "rmse_difference": 0.0151,
+            "rmse_difference_ci95": [
+              -0.0024,
+              0.0326
+            ],
+            "share_candidate_better": 0.046,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 13665,
+            "rmse_persistence": 3.8461,
+            "rmse_baseline": 2.8141,
+            "rmse_candidate": 2.8296,
+            "skill_baseline": 0.4646,
+            "skill_candidate": 0.4587,
+            "mse_change_pct": 1.11,
+            "mse_change_pct_ci95": [
+              0.41,
+              1.85
+            ],
+            "rmse_difference": 0.0155,
+            "rmse_difference_ci95": [
+              0.0058,
+              0.0258
+            ],
+            "share_candidate_better": 0.001,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 190,
+            "rmse_persistence": 11.5376,
+            "rmse_baseline": 8.4562,
+            "rmse_candidate": 8.4706,
+            "skill_baseline": 0.4628,
+            "skill_candidate": 0.461,
+            "mse_change_pct": 0.34,
+            "mse_change_pct_ci95": [
+              -7.74,
+              8.46
+            ],
+            "rmse_difference": 0.0144,
+            "rmse_difference_ci95": [
+              -0.3318,
+              0.3418
+            ],
+            "share_candidate_better": 0.444,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 20,
+            "rmse_persistence": 17.3191,
+            "rmse_baseline": 12.9194,
+            "rmse_candidate": 12.3923,
+            "skill_baseline": 0.4435,
+            "skill_candidate": 0.488,
+            "mse_change_pct": -7.99,
+            "mse_change_pct_ci95": [
+              -33.12,
+              27.9
+            ],
+            "rmse_difference": -0.5271,
+            "rmse_difference_ci95": [
+              -2.758,
+              1.4112
+            ],
+            "share_candidate_better": 0.657,
+            "valid_resamples": 1920
+          }
+        },
+        "gate active": {
+          "all": {
+            "n_hours": 10014,
+            "rmse_persistence": 4.6663,
+            "rmse_baseline": 3.4345,
+            "rmse_candidate": 3.4599,
+            "skill_baseline": 0.4583,
+            "skill_candidate": 0.4502,
+            "mse_change_pct": 1.49,
+            "mse_change_pct_ci95": [
+              0.06,
+              2.86
+            ],
+            "rmse_difference": 0.0254,
+            "rmse_difference_ci95": [
+              0.0011,
+              0.0484
+            ],
+            "share_candidate_better": 0.019,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 9652,
+            "rmse_persistence": 4.3555,
+            "rmse_baseline": 3.2107,
+            "rmse_candidate": 3.2389,
+            "skill_baseline": 0.4566,
+            "skill_candidate": 0.447,
+            "mse_change_pct": 1.76,
+            "mse_change_pct_ci95": [
+              0.87,
+              2.8
+            ],
+            "rmse_difference": 0.0282,
+            "rmse_difference_ci95": [
+              0.0139,
+              0.0447
+            ],
+            "share_candidate_better": 0.001,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse_persistence": 9.8253,
+            "rmse_baseline": 7.1727,
+            "rmse_candidate": 7.1727,
+            "skill_baseline": 0.4671,
+            "skill_candidate": 0.4671,
+            "mse_change_pct": -0.0,
+            "mse_change_pct_ci95": [
+              -7.17,
+              6.56
+            ],
+            "rmse_difference": -0.0,
+            "rmse_difference_ci95": [
+              -0.2538,
+              0.2314
+            ],
+            "share_candidate_better": 0.47,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse_persistence": 15.9553,
+            "rmse_baseline": 11.6867,
+            "rmse_candidate": 11.1564,
+            "skill_baseline": 0.4635,
+            "skill_candidate": 0.5111,
+            "mse_change_pct": -8.87,
+            "mse_change_pct_ci95": [
+              -29.79,
+              22.09
+            ],
+            "rmse_difference": -0.5303,
+            "rmse_difference_ci95": [
+              -2.2593,
+              0.9238
+            ],
+            "share_candidate_better": 0.681,
+            "valid_resamples": 1922
+          }
+        },
+        "gate quiet": {
+          "all": {
+            "n_hours": 25049,
+            "rmse_persistence": 2.6826,
+            "rmse_baseline": 2.2721,
+            "rmse_candidate": 2.2721,
+            "skill_baseline": 0.2826,
+            "skill_candidate": 0.2826,
+            "mse_change_pct": 0.0,
+            "mse_change_pct_ci95": [
+              0.0,
+              0.0
+            ],
+            "rmse_difference": 0.0,
+            "rmse_difference_ci95": [
+              0.0,
+              0.0
+            ],
+            "share_candidate_better": 0.0,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 25049,
+            "rmse_persistence": 2.6826,
+            "rmse_baseline": 2.2721,
+            "rmse_candidate": 2.2721,
+            "skill_baseline": 0.2826,
+            "skill_candidate": 0.2826,
+            "mse_change_pct": 0.0,
+            "mse_change_pct_ci95": [
+              0.0,
+              0.0
+            ],
+            "rmse_difference": 0.0,
+            "rmse_difference_ci95": [
+              0.0,
+              0.0
+            ],
+            "share_candidate_better": 0.0,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      },
+      "soft": {
+        "by_target": {
+          "all": {
+            "n_hours": 35063,
+            "rmse_persistence": 3.3704,
+            "rmse_baseline": 2.6565,
+            "rmse_candidate": 2.6572,
+            "skill_baseline": 0.3788,
+            "skill_candidate": 0.3784,
+            "mse_change_pct": 0.06,
+            "mse_change_pct_ci95": [
+              -0.29,
+              0.36
+            ],
+            "rmse_difference": 0.0007,
+            "rmse_difference_ci95": [
+              -0.0039,
+              0.0047
+            ],
+            "share_candidate_better": 0.339,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "rmse_persistence": 3.2359,
+            "rmse_baseline": 2.5679,
+            "rmse_candidate": 2.5695,
+            "skill_baseline": 0.3703,
+            "skill_candidate": 0.3695,
+            "mse_change_pct": 0.13,
+            "mse_change_pct_ci95": [
+              -0.05,
+              0.32
+            ],
+            "rmse_difference": 0.0017,
+            "rmse_difference_ci95": [
+              -0.0006,
+              0.0041
+            ],
+            "share_candidate_better": 0.084,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse_persistence": 9.8253,
+            "rmse_baseline": 7.1727,
+            "rmse_candidate": 7.1422,
+            "skill_baseline": 0.4671,
+            "skill_candidate": 0.4716,
+            "mse_change_pct": -0.85,
+            "mse_change_pct_ci95": [
+              -4.41,
+              2.5
+            ],
+            "rmse_difference": -0.0306,
+            "rmse_difference_ci95": [
+              -0.1558,
+              0.089
+            ],
+            "share_candidate_better": 0.643,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse_persistence": 15.9553,
+            "rmse_baseline": 11.6867,
+            "rmse_candidate": 11.3314,
+            "skill_baseline": 0.4635,
+            "skill_candidate": 0.4956,
+            "mse_change_pct": -5.99,
+            "mse_change_pct_ci95": [
+              -16.12,
+              9.89
+            ],
+            "rmse_difference": -0.3554,
+            "rmse_difference_ci95": [
+              -1.1731,
+              0.4252
+            ],
+            "share_candidate_better": 0.768,
+            "valid_resamples": 1922
+          }
+        },
+        "main_phase (target below Dst(t))": {
+          "all": {
+            "n_hours": 13855,
+            "rmse_persistence": 4.0516,
+            "rmse_baseline": 2.965,
+            "rmse_candidate": 2.9671,
+            "skill_baseline": 0.4644,
+            "skill_candidate": 0.4637,
+            "mse_change_pct": 0.14,
+            "mse_change_pct_ci95": [
+              -0.45,
+              0.72
+            ],
+            "rmse_difference": 0.0021,
+            "rmse_difference_ci95": [
+              -0.0067,
+              0.0105
+            ],
+            "share_candidate_better": 0.292,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 13665,
+            "rmse_persistence": 3.8461,
+            "rmse_baseline": 2.8141,
+            "rmse_candidate": 2.8175,
+            "skill_baseline": 0.4646,
+            "skill_candidate": 0.4634,
+            "mse_change_pct": 0.24,
+            "mse_change_pct_ci95": [
+              -0.09,
+              0.57
+            ],
+            "rmse_difference": 0.0033,
+            "rmse_difference_ci95": [
+              -0.0013,
+              0.008
+            ],
+            "share_candidate_better": 0.077,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 190,
+            "rmse_persistence": 11.5376,
+            "rmse_baseline": 8.4562,
+            "rmse_candidate": 8.4309,
+            "skill_baseline": 0.4628,
+            "skill_candidate": 0.466,
+            "mse_change_pct": -0.6,
+            "mse_change_pct_ci95": [
+              -4.72,
+              3.52
+            ],
+            "rmse_difference": -0.0253,
+            "rmse_difference_ci95": [
+              -0.2027,
+              0.1386
+            ],
+            "share_candidate_better": 0.564,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 20,
+            "rmse_persistence": 17.3191,
+            "rmse_baseline": 12.9194,
+            "rmse_candidate": 12.5441,
+            "skill_baseline": 0.4435,
+            "skill_candidate": 0.4754,
+            "mse_change_pct": -5.72,
+            "mse_change_pct_ci95": [
+              -17.98,
+              13.06
+            ],
+            "rmse_difference": -0.3752,
+            "rmse_difference_ci95": [
+              -1.4284,
+              0.6823
+            ],
+            "share_candidate_better": 0.741,
+            "valid_resamples": 1920
+          }
+        },
+        "gate active": {
+          "all": {
+            "n_hours": 10014,
+            "rmse_persistence": 4.6663,
+            "rmse_baseline": 3.4345,
+            "rmse_candidate": 3.4365,
+            "skill_baseline": 0.4583,
+            "skill_candidate": 0.4576,
+            "mse_change_pct": 0.12,
+            "mse_change_pct_ci95": [
+              -0.61,
+              0.76
+            ],
+            "rmse_difference": 0.002,
+            "rmse_difference_ci95": [
+              -0.0107,
+              0.013
+            ],
+            "share_candidate_better": 0.339,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 9652,
+            "rmse_persistence": 4.3555,
+            "rmse_baseline": 3.2107,
+            "rmse_candidate": 3.2155,
+            "skill_baseline": 0.4566,
+            "skill_candidate": 0.455,
+            "mse_change_pct": 0.3,
+            "mse_change_pct_ci95": [
+              -0.11,
+              0.73
+            ],
+            "rmse_difference": 0.0048,
+            "rmse_difference_ci95": [
+              -0.0017,
+              0.0117
+            ],
+            "share_candidate_better": 0.084,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse_persistence": 9.8253,
+            "rmse_baseline": 7.1727,
+            "rmse_candidate": 7.1422,
+            "skill_baseline": 0.4671,
+            "skill_candidate": 0.4716,
+            "mse_change_pct": -0.85,
+            "mse_change_pct_ci95": [
+              -4.41,
+              2.5
+            ],
+            "rmse_difference": -0.0306,
+            "rmse_difference_ci95": [
+              -0.1558,
+              0.089
+            ],
+            "share_candidate_better": 0.643,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse_persistence": 15.9553,
+            "rmse_baseline": 11.6867,
+            "rmse_candidate": 11.3314,
+            "skill_baseline": 0.4635,
+            "skill_candidate": 0.4956,
+            "mse_change_pct": -5.99,
+            "mse_change_pct_ci95": [
+              -16.12,
+              9.89
+            ],
+            "rmse_difference": -0.3554,
+            "rmse_difference_ci95": [
+              -1.1731,
+              0.4252
+            ],
+            "share_candidate_better": 0.768,
+            "valid_resamples": 1922
+          }
+        },
+        "gate quiet": {
+          "all": {
+            "n_hours": 25049,
+            "rmse_persistence": 2.6826,
+            "rmse_baseline": 2.2721,
+            "rmse_candidate": 2.2721,
+            "skill_baseline": 0.2826,
+            "skill_candidate": 0.2826,
+            "mse_change_pct": 0.0,
+            "mse_change_pct_ci95": [
+              0.0,
+              0.0
+            ],
+            "rmse_difference": 0.0,
+            "rmse_difference_ci95": [
+              0.0,
+              0.0
+            ],
+            "share_candidate_better": 0.0,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 25049,
+            "rmse_persistence": 2.6826,
+            "rmse_baseline": 2.2721,
+            "rmse_candidate": 2.2721,
+            "skill_baseline": 0.2826,
+            "skill_candidate": 0.2826,
+            "mse_change_pct": 0.0,
+            "mse_change_pct_ci95": [
+              0.0,
+              0.0
+            ],
+            "rmse_difference": 0.0,
+            "rmse_difference_ci95": [
+              0.0,
+              0.0
+            ],
+            "share_candidate_better": 0.0,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      }
+    },
+    "newest hour error (issue 30 copy)": {
+      "n_hours": 35063,
+      "n_active": 10337,
+      "n_storm_hours_active": 362,
+      "n_storm_hours": 362,
+      "hard": {
+        "by_target": {
+          "all": {
+            "n_hours": 35063,
+            "rmse_persistence": 6.043,
+            "rmse_baseline": 6.33,
+            "rmse_candidate": 6.3254,
+            "skill_baseline": -0.0972,
+            "skill_candidate": -0.0956,
+            "mse_change_pct": -0.15,
+            "mse_change_pct_ci95": [
+              -0.32,
+              0.01
+            ],
+            "rmse_difference": -0.0046,
+            "rmse_difference_ci95": [
+              -0.01,
+              0.0004
+            ],
+            "share_candidate_better": 0.967,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "rmse_persistence": 5.9748,
+            "rmse_baseline": 6.3074,
+            "rmse_candidate": 6.3037,
+            "skill_baseline": -0.1144,
+            "skill_candidate": -0.1131,
+            "mse_change_pct": -0.12,
+            "mse_change_pct_ci95": [
+              -0.24,
+              -0.0
+            ],
+            "rmse_difference": -0.0037,
+            "rmse_difference_ci95": [
+              -0.0076,
+              -0.0001
+            ],
+            "share_candidate_better": 0.978,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse_persistence": 10.7301,
+            "rmse_baseline": 8.211,
+            "rmse_candidate": 8.141,
+            "skill_baseline": 0.4144,
+            "skill_candidate": 0.4244,
+            "mse_change_pct": -1.7,
+            "mse_change_pct_ci95": [
+              -6.89,
+              4.16
+            ],
+            "rmse_difference": -0.07,
+            "rmse_difference_ci95": [
+              -0.2869,
+              0.1667
+            ],
+            "share_candidate_better": 0.707,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse_persistence": 17.4689,
+            "rmse_baseline": 12.6012,
+            "rmse_candidate": 11.7083,
+            "skill_baseline": 0.4797,
+            "skill_candidate": 0.5508,
+            "mse_change_pct": -13.67,
+            "mse_change_pct_ci95": [
+              -26.05,
+              10.94
+            ],
+            "rmse_difference": -0.8928,
+            "rmse_difference_ci95": [
+              -2.3257,
+              0.3939
+            ],
+            "share_candidate_better": 0.861,
+            "valid_resamples": 1922
+          }
+        },
+        "main_phase (target below Dst(t))": {
+          "all": {
+            "n_hours": 13855,
+            "rmse_persistence": 4.9067,
+            "rmse_baseline": 5.3005,
+            "rmse_candidate": 5.2992,
+            "skill_baseline": -0.167,
+            "skill_candidate": -0.1664,
+            "mse_change_pct": -0.05,
+            "mse_change_pct_ci95": [
+              -0.38,
+              0.3
+            ],
+            "rmse_difference": -0.0013,
+            "rmse_difference_ci95": [
+              -0.0101,
+              0.0081
+            ],
+            "share_candidate_better": 0.614,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 13665,
+            "rmse_persistence": 4.7851,
+            "rmse_baseline": 5.2545,
+            "rmse_candidate": 5.2536,
+            "skill_baseline": -0.2058,
+            "skill_candidate": -0.2054,
+            "mse_change_pct": -0.03,
+            "mse_change_pct_ci95": [
+              -0.3,
+              0.23
+            ],
+            "rmse_difference": -0.0009,
+            "rmse_difference_ci95": [
+              -0.0077,
+              0.006
+            ],
+            "share_candidate_better": 0.604,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 190,
+            "rmse_persistence": 10.4309,
+            "rmse_baseline": 7.9394,
+            "rmse_candidate": 7.9168,
+            "skill_baseline": 0.4207,
+            "skill_candidate": 0.424,
+            "mse_change_pct": -0.57,
+            "mse_change_pct_ci95": [
+              -7.31,
+              7.13
+            ],
+            "rmse_difference": -0.0226,
+            "rmse_difference_ci95": [
+              -0.2809,
+              0.2634
+            ],
+            "share_candidate_better": 0.555,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 20,
+            "rmse_persistence": 15.9762,
+            "rmse_baseline": 10.9443,
+            "rmse_candidate": 10.4066,
+            "skill_baseline": 0.5307,
+            "skill_candidate": 0.5757,
+            "mse_change_pct": -9.59,
+            "mse_change_pct_ci95": [
+              -31.81,
+              41.68
+            ],
+            "rmse_difference": -0.5377,
+            "rmse_difference_ci95": [
+              -2.0728,
+              1.3038
+            ],
+            "share_candidate_better": 0.761,
+            "valid_resamples": 1920
+          }
+        },
+        "gate active": {
+          "all": {
+            "n_hours": 10337,
+            "rmse_persistence": 6.825,
+            "rmse_baseline": 6.7029,
+            "rmse_candidate": 6.6881,
+            "skill_baseline": 0.0355,
+            "skill_candidate": 0.0397,
+            "mse_change_pct": -0.44,
+            "mse_change_pct_ci95": [
+              -0.94,
+              0.03
+            ],
+            "rmse_difference": -0.0148,
+            "rmse_difference_ci95": [
+              -0.0315,
+              0.0012
+            ],
+            "share_candidate_better": 0.967,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 9975,
+            "rmse_persistence": 6.6402,
+            "rmse_baseline": 6.6417,
+            "rmse_candidate": 6.6294,
+            "skill_baseline": -0.0004,
+            "skill_candidate": 0.0033,
+            "mse_change_pct": -0.37,
+            "mse_change_pct_ci95": [
+              -0.74,
+              -0.01
+            ],
+            "rmse_difference": -0.0123,
+            "rmse_difference_ci95": [
+              -0.0248,
+              -0.0002
+            ],
+            "share_candidate_better": 0.978,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse_persistence": 10.7301,
+            "rmse_baseline": 8.211,
+            "rmse_candidate": 8.141,
+            "skill_baseline": 0.4144,
+            "skill_candidate": 0.4244,
+            "mse_change_pct": -1.7,
+            "mse_change_pct_ci95": [
+              -6.89,
+              4.16
+            ],
+            "rmse_difference": -0.07,
+            "rmse_difference_ci95": [
+              -0.2869,
+              0.1667
+            ],
+            "share_candidate_better": 0.707,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse_persistence": 17.4689,
+            "rmse_baseline": 12.6012,
+            "rmse_candidate": 11.7083,
+            "skill_baseline": 0.4797,
+            "skill_candidate": 0.5508,
+            "mse_change_pct": -13.67,
+            "mse_change_pct_ci95": [
+              -26.05,
+              10.94
+            ],
+            "rmse_difference": -0.8928,
+            "rmse_difference_ci95": [
+              -2.3257,
+              0.3939
+            ],
+            "share_candidate_better": 0.861,
+            "valid_resamples": 1922
+          }
+        },
+        "gate quiet": {
+          "all": {
+            "n_hours": 24726,
+            "rmse_persistence": 5.6843,
+            "rmse_baseline": 6.1674,
+            "rmse_candidate": 6.1674,
+            "skill_baseline": -0.1772,
+            "skill_candidate": -0.1772,
+            "mse_change_pct": 0.0,
+            "mse_change_pct_ci95": [
+              0.0,
+              0.0
+            ],
+            "rmse_difference": 0.0,
+            "rmse_difference_ci95": [
+              0.0,
+              0.0
+            ],
+            "share_candidate_better": 0.0,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 24726,
+            "rmse_persistence": 5.6843,
+            "rmse_baseline": 6.1674,
+            "rmse_candidate": 6.1674,
+            "skill_baseline": -0.1772,
+            "skill_candidate": -0.1772,
+            "mse_change_pct": 0.0,
+            "mse_change_pct_ci95": [
+              0.0,
+              0.0
+            ],
+            "rmse_difference": 0.0,
+            "rmse_difference_ci95": [
+              0.0,
+              0.0
+            ],
+            "share_candidate_better": 0.0,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      },
+      "soft": {
+        "by_target": {
+          "all": {
+            "n_hours": 35063,
+            "rmse_persistence": 6.043,
+            "rmse_baseline": 6.33,
+            "rmse_candidate": 6.3258,
+            "skill_baseline": -0.0972,
+            "skill_candidate": -0.0958,
+            "mse_change_pct": -0.13,
+            "mse_change_pct_ci95": [
+              -0.22,
+              -0.05
+            ],
+            "rmse_difference": -0.0041,
+            "rmse_difference_ci95": [
+              -0.007,
+              -0.0016
+            ],
+            "share_candidate_better": 1.0,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 34701,
+            "rmse_persistence": 5.9748,
+            "rmse_baseline": 6.3074,
+            "rmse_candidate": 6.3041,
+            "skill_baseline": -0.1144,
+            "skill_candidate": -0.1133,
+            "mse_change_pct": -0.1,
+            "mse_change_pct_ci95": [
+              -0.17,
+              -0.05
+            ],
+            "rmse_difference": -0.0033,
+            "rmse_difference_ci95": [
+              -0.0052,
+              -0.0014
+            ],
+            "share_candidate_better": 1.0,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse_persistence": 10.7301,
+            "rmse_baseline": 8.211,
+            "rmse_candidate": 8.1441,
+            "skill_baseline": 0.4144,
+            "skill_candidate": 0.4239,
+            "mse_change_pct": -1.62,
+            "mse_change_pct_ci95": [
+              -4.28,
+              1.45
+            ],
+            "rmse_difference": -0.0669,
+            "rmse_difference_ci95": [
+              -0.1781,
+              0.0575
+            ],
+            "share_candidate_better": 0.853,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse_persistence": 17.4689,
+            "rmse_baseline": 12.6012,
+            "rmse_candidate": 12.0496,
+            "skill_baseline": 0.4797,
+            "skill_candidate": 0.5242,
+            "mse_change_pct": -8.56,
+            "mse_change_pct_ci95": [
+              -14.22,
+              3.21
+            ],
+            "rmse_difference": -0.5515,
+            "rmse_difference_ci95": [
+              -1.2254,
+              0.1177
+            ],
+            "share_candidate_better": 0.903,
+            "valid_resamples": 1922
+          }
+        },
+        "main_phase (target below Dst(t))": {
+          "all": {
+            "n_hours": 13855,
+            "rmse_persistence": 4.9067,
+            "rmse_baseline": 5.3005,
+            "rmse_candidate": 5.2967,
+            "skill_baseline": -0.167,
+            "skill_candidate": -0.1653,
+            "mse_change_pct": -0.15,
+            "mse_change_pct_ci95": [
+              -0.32,
+              0.03
+            ],
+            "rmse_difference": -0.0039,
+            "rmse_difference_ci95": [
+              -0.0086,
+              0.0009
+            ],
+            "share_candidate_better": 0.944,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 13665,
+            "rmse_persistence": 4.7851,
+            "rmse_baseline": 5.2545,
+            "rmse_candidate": 5.2516,
+            "skill_baseline": -0.2058,
+            "skill_candidate": -0.2045,
+            "mse_change_pct": -0.11,
+            "mse_change_pct_ci95": [
+              -0.25,
+              0.02
+            ],
+            "rmse_difference": -0.0029,
+            "rmse_difference_ci95": [
+              -0.0065,
+              0.0005
+            ],
+            "share_candidate_better": 0.948,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 190,
+            "rmse_persistence": 10.4309,
+            "rmse_baseline": 7.9394,
+            "rmse_candidate": 7.8869,
+            "skill_baseline": 0.4207,
+            "skill_candidate": 0.4283,
+            "mse_change_pct": -1.32,
+            "mse_change_pct_ci95": [
+              -4.83,
+              2.64
+            ],
+            "rmse_difference": -0.0524,
+            "rmse_difference_ci95": [
+              -0.1881,
+              0.0987
+            ],
+            "share_candidate_better": 0.749,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 20,
+            "rmse_persistence": 15.9762,
+            "rmse_baseline": 10.9443,
+            "rmse_candidate": 10.5123,
+            "skill_baseline": 0.5307,
+            "skill_candidate": 0.567,
+            "mse_change_pct": -7.74,
+            "mse_change_pct_ci95": [
+              -18.51,
+              18.11
+            ],
+            "rmse_difference": -0.4321,
+            "rmse_difference_ci95": [
+              -1.1571,
+              0.5945
+            ],
+            "share_candidate_better": 0.865,
+            "valid_resamples": 1920
+          }
+        },
+        "gate active": {
+          "all": {
+            "n_hours": 10337,
+            "rmse_persistence": 6.825,
+            "rmse_baseline": 6.7029,
+            "rmse_candidate": 6.6896,
+            "skill_baseline": 0.0355,
+            "skill_candidate": 0.0393,
+            "mse_change_pct": -0.39,
+            "mse_change_pct_ci95": [
+              -0.65,
+              -0.15
+            ],
+            "rmse_difference": -0.0132,
+            "rmse_difference_ci95": [
+              -0.0219,
+              -0.0051
+            ],
+            "share_candidate_better": 1.0,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 9975,
+            "rmse_persistence": 6.6402,
+            "rmse_baseline": 6.6417,
+            "rmse_candidate": 6.6308,
+            "skill_baseline": -0.0004,
+            "skill_candidate": 0.0028,
+            "mse_change_pct": -0.33,
+            "mse_change_pct_ci95": [
+              -0.52,
+              -0.15
+            ],
+            "rmse_difference": -0.0109,
+            "rmse_difference_ci95": [
+              -0.0172,
+              -0.0049
+            ],
+            "share_candidate_better": 1.0,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 362,
+            "rmse_persistence": 10.7301,
+            "rmse_baseline": 8.211,
+            "rmse_candidate": 8.1441,
+            "skill_baseline": 0.4144,
+            "skill_candidate": 0.4239,
+            "mse_change_pct": -1.62,
+            "mse_change_pct_ci95": [
+              -4.28,
+              1.45
+            ],
+            "rmse_difference": -0.0669,
+            "rmse_difference_ci95": [
+              -0.1781,
+              0.0575
+            ],
+            "share_candidate_better": 0.853,
+            "valid_resamples": 2000
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 35,
+            "rmse_persistence": 17.4689,
+            "rmse_baseline": 12.6012,
+            "rmse_candidate": 12.0496,
+            "skill_baseline": 0.4797,
+            "skill_candidate": 0.5242,
+            "mse_change_pct": -8.56,
+            "mse_change_pct_ci95": [
+              -14.22,
+              3.21
+            ],
+            "rmse_difference": -0.5515,
+            "rmse_difference_ci95": [
+              -1.2254,
+              0.1177
+            ],
+            "share_candidate_better": 0.903,
+            "valid_resamples": 1922
+          }
+        },
+        "gate quiet": {
+          "all": {
+            "n_hours": 24726,
+            "rmse_persistence": 5.6843,
+            "rmse_baseline": 6.1674,
+            "rmse_candidate": 6.1674,
+            "skill_baseline": -0.1772,
+            "skill_candidate": -0.1772,
+            "mse_change_pct": 0.0,
+            "mse_change_pct_ci95": [
+              0.0,
+              0.0
+            ],
+            "rmse_difference": 0.0,
+            "rmse_difference_ci95": [
+              0.0,
+              0.0
+            ],
+            "share_candidate_better": 0.0,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 24726,
+            "rmse_persistence": 5.6843,
+            "rmse_baseline": 6.1674,
+            "rmse_candidate": 6.1674,
+            "skill_baseline": -0.1772,
+            "skill_candidate": -0.1772,
+            "mse_change_pct": 0.0,
+            "mse_change_pct_ci95": [
+              0.0,
+              0.0
+            ],
+            "rmse_difference": 0.0,
+            "rmse_difference_ci95": [
+              0.0,
+              0.0
+            ],
+            "share_candidate_better": 0.0,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      }
+    }
+  },
+  "run_time_seconds": 82.4
+}

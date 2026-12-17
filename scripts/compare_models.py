@@ -8,8 +8,10 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --live-replay-anchor [--out PATH]
        python scripts/compare_models.py --symh-trend [--out PATH]
        python scripts/compare_models.py --monitor-position [--out PATH]
+       python scripts/compare_models.py --sw-end [--out PATH]
        python scripts/compare_models.py --hp30-driver [--no-realtime-copy] [--out PATH]
        python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
+       python scripts/compare_models.py --kyoto-anchor [--ground-cache DIR] [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -48,6 +50,11 @@ dst, fits the production XGBoost configuration with and without the end of hour 
 for the seeds 0, 1 and 2 (validation predictions only, the test years are never predicted), and
 compares each seed, the seed means and the candidate seed 0 against models/xgb_dst_1h.ubj with
 the paired block bootstrap of oculstorm.metrics.paired_comparison.
+With --sw-end (experiment, validation only, issue 190) it downloads the same 5 minute files once
+(oculstorm.sw_end, deleted afterwards), checks the hour convention of the 5 minute Bz against OMNI2
+bz_gsm, fits the production XGBoost configuration without and with the end of hour solar wind
+drivers, and both again on top of the end of hour SYM-H, for the seeds 0, 1 and 2 on a table cut
+before 2021, and compares them per regime and on main phase hours with the paired block bootstrap.
 With --monitor-position (experiment, validation only, issue 135) it does the same with the upstream
 and off Sun-Earth line distance of the L1 monitor (oculstorm.monitor_position, from the same 5 minute
 files), scores every regime by distance bucket and on ACE IMF hours only, and scores the same fitted
@@ -64,6 +71,10 @@ copies is instead rebuilt as the settled previous hour plus the hourly change of
 magnetometers (oculstorm.ground_dst), downloaded for the validation years into --ground-cache (by
 default a scratch directory under data/raw/ that is deleted at the end). The input gate of the issue
 is applied to the chosen ground variant before any model is scored.
+With --kyoto-anchor (experiment, validation only, issue 140) the newest Dst hour of the issue 30
+copy is rebuilt from the Kyoto station set (KAK, HON, SJG and, for the offline bound, HER) of the
+INTERMAGNET GIN service with the Kyoto mean cosine normalisation and the scale fixed at 1, and the
+production models fed it are compared with the same models fed the uncorrected copy.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -1524,6 +1535,187 @@ def hp30_experiment(out_path: Path, seeds=HP30_SEEDS, realtime: bool = True) -> 
     print(f"wrote {out_path}")
 
 
+SW_END_SEEDS = (0, 1, 2)
+MAIN_PHASE = "main phase (storm, Dst falling)"
+
+
+def sw_end_alignment(frame: pd.DataFrame, bz: pd.Series, lags=(-2, -1, 0, 1, 2)) -> dict:
+    """Correlation of the hourly mean of 5 minute Bz at t with OMNI2 bz_gsm at t+lag, levels and first differences."""
+    from oculstorm.sw_end import alignment
+
+    hourly = frame.reindex(bz.index)
+
+    def named(values: dict) -> dict:
+        return {f"{lag:+d}" if lag else "0": round(v, 4) for lag, v in values.items()}
+
+    by_period = {}
+    for name, (first, last) in SYMH_PERIODS.items():
+        values = alignment(hourly.loc[first:last].diff(), bz.loc[first:last].diff())
+        by_period[name] = [round(values[lag], 3) for lag in (-1, 0, 1)]
+    levels, diffs = named(alignment(hourly, bz, lags)), named(alignment(hourly.diff(), bz.diff(), lags))
+    return {
+        "method": "correlation of the hourly mean of the 5 minute Bz GSM at t (records starting in hour t) with OMNI2 bz_gsm at "
+                  "t+lag, 1995 .. 2020, levels and first differences (oculstorm.sw_end.alignment)",
+        "levels": levels,
+        "first_differences": diffs,
+        "first_differences_by_period_lag_-1_0_+1": by_period,
+        "peaks_at_lag_0": max(levels, key=levels.get) == "0" and max(diffs, key=diffs.get) == "0",
+    }
+
+
+def regime_comparison(y: np.ndarray, reference: np.ndarray, baseline: np.ndarray, candidate: np.ndarray) -> dict:
+    """paired_comparison per regime plus the main phase hours: storm targets below the Dst of the issue hour."""
+    from oculstorm.metrics import paired_comparison
+
+    out = paired_comparison(y, reference, baseline, candidate)
+    main = (y <= -50) & (y < reference)
+    out[MAIN_PHASE] = paired_comparison(y, reference, baseline, candidate, rows=main)["storm (Dst <= -50)"]
+    return out
+
+
+def sw_end_experiment(out_path: Path, seeds=SW_END_SEEDS) -> None:
+    """Issue 190 on validation: XGBoost with and without the end of hour solar wind drivers, also on top of SYM-H."""
+    import importlib.util
+
+    import xgboost as xgb
+
+    from oculstorm import sw_end
+    from oculstorm.data import TEST_START, load_hourly, split
+    from oculstorm.features import SW_END_FEATURES, build_features
+    from oculstorm.metrics import persistence
+    from oculstorm.symh import FEATURES as SYMH_FEATURES
+
+    spec = importlib.util.spec_from_file_location("train_xgb", ROOT / "scripts" / "train_xgb.py")
+    train_xgb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(train_xgb)
+
+    started = time.time()
+    df = load_hourly()
+    df = df[df.index < TEST_START]  # nothing of the test years reaches a feature, a fit or a score
+    try:
+        frame = sw_end.hourly_features()
+    finally:
+        sw_end.clean()
+    assert frame.index.max() < pd.Timestamp(TEST_START)
+    download_seconds = round(time.time() - started)
+    check = sw_end_alignment(frame, df["bz_gsm"])
+    symh_check = symh_alignment(frame, df["dst"])
+    coverage = {name: round(float(frame[name].reindex(df.index).notna().mean()), 4) for name in SW_END_FEATURES}
+    print("Bz alignment, first differences at lag -2 .. +2:", check["first_differences"], flush=True)
+    print("SYM-H alignment, first differences:", symh_check["first_differences"], flush=True)
+    print("coverage of the train and validation hours:", coverage, flush=True)
+
+    designs = {"baseline": {}, "swend": {"sw_end": frame}, "symh": {"symh": frame}, "symh_swend": {"symh": frame, "sw_end": frame}}
+    tables = {kind: build_features(df, **features) for kind, features in designs.items()}
+    X_va, y_va = split(tables["baseline"][0])[1], split(tables["baseline"][1])[1]
+    for kind, (X, _) in tables.items():
+        assert split(X)[1].index.equals(X_va.index), kind
+    truth, reference = y_va.to_numpy(), persistence(X_va)
+
+    preds, runs = {}, {}
+    fit_started = time.time()
+    for kind, (X, y) in tables.items():
+        for s in seeds:
+            t0 = time.time()
+            model, val_pred, _ = train_xgb.fit(X, y, params=train_xgb.PARAMS | {"random_state": s}, test=False)
+            name = f"{kind}_s{s}"
+            preds[name] = val_pred
+            runs[name] = {"trees": train_xgb.n_trees(model), "seconds": round(time.time() - t0)}
+            new = [c for c in X.columns if c in SW_END_FEATURES or c in SYMH_FEATURES]
+            if new:
+                gain = pd.Series(model.get_booster().get_score(importance_type="total_gain"))
+                share = (gain / gain.sum()).sort_values(ascending=False)
+                runs[name]["gain_share"] = {c: round(float(share.get(c, 0.0)), 4) for c in new}
+                runs[name]["gain_rank"] = {c: int(share.index.get_loc(c)) + 1 if c in share.index else None for c in new}
+                runs[name]["gain_share_sw_end_total"] = round(float(sum(share.get(c, 0.0) for c in SW_END_FEATURES)), 4)
+            print(name, runs[name], flush=True)
+    fit_seconds = round(time.time() - fit_started)
+
+    booster = xgb.XGBRegressor()
+    booster.load_model(ROOT / "models" / "xgb_dst_1h.ubj")
+    names = booster.get_booster().feature_names
+    production = X_va["dst_lag0"].to_numpy() + booster.predict(X_va[names])
+    same = float(np.max(np.abs(production - preds[f"baseline_s{seeds[0]}"])))
+
+    def mean(kind: str) -> np.ndarray:
+        return np.mean([preds[f"{kind}_s{s}"] for s in seeds], axis=0)
+
+    def compare(baseline: np.ndarray, candidate: np.ndarray) -> dict:
+        return regime_comparison(truth, reference, baseline, candidate)
+
+    comparisons = {f"swend_s{s}_vs_baseline_s{s}": compare(preds[f"baseline_s{s}"], preds[f"swend_s{s}"]) for s in seeds}
+    comparisons["swend_seed_mean_vs_baseline_seed_mean"] = compare(mean("baseline"), mean("swend"))
+    comparisons[f"swend_s{seeds[0]}_vs_production"] = compare(production, preds[f"swend_s{seeds[0]}"])
+    comparisons["symh_swend_seed_mean_vs_symh_seed_mean"] = compare(mean("symh"), mean("symh_swend"))
+    comparisons["symh_seed_mean_vs_baseline_seed_mean"] = compare(mean("baseline"), mean("symh"))
+    comparisons["symh_swend_seed_mean_vs_baseline_seed_mean"] = compare(mean("baseline"), mean("symh_swend"))
+    decisive = [f"swend_s{s}_vs_baseline_s{s}" for s in seeds] + ["swend_seed_mean_vs_baseline_seed_mean"]
+    bar = {name: policy_passes(c) for name, c in comparisons.items()}
+    result = "promising" if all(bar[name] for name in decisive) else (
+        "worse" if comparisons["swend_seed_mean_vs_baseline_seed_mean"]["all"]["mse_change_pct_ci95"][0] > 0 else "no-gain")
+    m = comparisons["swend_seed_mean_vs_baseline_seed_mean"]
+    on_symh = comparisons["symh_swend_seed_mean_vs_symh_seed_mean"]
+
+    def text(c: dict, regime: str) -> str:
+        r = c[regime]
+        return f"{r['mse_change_pct']:+.2f}% ({r['mse_change_pct_ci95'][0]} to {r['mse_change_pct_ci95'][1]})"
+
+    out = {
+        "issue": 190,
+        "title": "End of hour solar wind drivers from 5 minute OMNI as inputs for the 1 hour forecast",
+        "result": result,
+        "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; the hourly table is cut before 2021 and the test "
+                 "years are not downloaded, predicted or scored",
+        "horizon_hours": 1,
+        "reproduce": "OMP_NUM_THREADS=3 python scripts/compare_models.py --sw-end (needs data/kaggle/omni2_hourly.parquet)",
+        "configuration": {
+            "option": "build_features(sw_end=frame), --sw-end in scripts/train_xgb.py (tag _swend, needs --validation-only); default None, off",
+            "source": "OMNI high resolution 5 minute files omni_5min1995.asc .. omni_5min2020.asc, By and Bz GSM, flow speed, flow "
+                      "pressure and SYM/H fields (hroformat.txt), fetched year by year into data/sw_end in one pass and deleted; only "
+                      "hourly features kept",
+            "features": {
+                "bz_end, vbs_end, newell_end, pressure_end": "mean of the 5 minute values of the records starting at minute 45, 50, 55 of "
+                                                              "hour t minus the mean of the 12 records of hour t; needs 2 of 3 and 6 of 12 "
+                                                              "valid records (as oculstorm.symh); VBs and Newell per record with the "
+                                                              "formulas of oculstorm.features._coupling, pressure is the flow pressure in nPa",
+                "bz_slope30, vbs_slope30": "least squares slope of the 6 records starting at minute 30 .. 55 of hour t, x at record "
+                                           "centres (per hour); needs 4 of 6",
+            },
+            "causality": "row t uses only 5 minute records that start inside hour t; tests/test_sw_end.py changes every record after "
+                         "the end of hour t and checks the features of row t and earlier are unchanged",
+            "xgboost_features": f"production {tables['baseline'][0].shape[1]} plus the six columns at lag 0 ({tables['swend'][0].shape[1]}); "
+                                f"on top of symh_end and symh_slope30: {tables['symh_swend'][0].shape[1]}",
+            "models": "production hyperparameters (PARAMS in scripts/train_xgb.py), storm weight 1, early stopping on validation as "
+                      f"in production, seeds {', '.join(map(str, seeds))} for every design; production is models/xgb_dst_1h.ubj",
+            "main_phase": "storm hours (target Dst <= -50 nT) where the target is below the Dst of the issue hour",
+            "gru": "not run; XGBoost first as the issue asks",
+        },
+        "coverage_of_train_and_validation_hours": coverage,
+        "alignment_check": check,
+        "symh_alignment_check": symh_check,
+        "bootstrap": {
+            "method": "oculstorm.metrics.paired_comparison (block_bootstrap_rmse, paired); main phase with rows=main phase mask",
+            "block_hours": 168, "resamples": 2000, "seed": 0,
+            "intervals": "95% for candidate minus baseline RMSE and for the MSE change in percent; resamples with no hour of the "
+                         "regime are dropped (valid_resamples)",
+        },
+        "baseline_check": {"max_abs_difference_baseline_s0_vs_production_nT": round(same, 6),
+                           "trees_baseline_s0": runs[f"baseline_s{seeds[0]}"]["trees"]},
+        "runs": runs,
+        "comparisons": comparisons,
+        "meets_retrain_policy_bar": bar,
+        "decided_on": decisive,
+        "verdict": (f"XGBoost seed mean against the production configuration: overall validation MSE {text(m, 'all')}, storm "
+                    f"{text(m, 'storm (Dst <= -50)')}, main phase {text(m, MAIN_PHASE)}. On top of the end of hour SYM-H: overall "
+                    f"{text(on_symh, 'all')}, storm {text(on_symh, 'storm (Dst <= -50)')}."),
+        "run_time_seconds": {"download_and_features": download_seconds, "xgb_fits": fit_seconds, "total": round(time.time() - started)},
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(out, indent=1) + "\n")
+    print(json.dumps({k: {r: v[r]["mse_change_pct"] for r in v} for k, v in comparisons.items()}, indent=1))
+    print(f"result: {result}; wrote {out_path}")
+
+
 def ground_inputs(hours: pd.DatetimeIndex, settled: pd.Series, cache: Path) -> dict:
     """Ground rebuilds of the newest Dst hour on `hours` and the checks of their input error (issue 119)."""
     from oculstorm.ground_dst import (STATIONS, clean_change, dipole_latitude, fit_scale, hourly_change, hourly_series, rebuild,
@@ -1998,6 +2190,210 @@ def gated_anchor_experiment(out_path: Path, cache: Path | None) -> None:
         print(f"  policy bar {block['meets_policy_bar_vs_production']}\n  issue bar {block['meets_issue_bar']}")
 
 
+KYOTO_SETS = {"kyoto3": ("KAK", "HON", "SJG"), "kyoto4": ("KAK", "HON", "SJG", "HER")}
+
+
+def kyoto_ground(hours: pd.DatetimeIndex, settled: pd.Series, cache: Path) -> dict:
+    """Kyoto station rebuilds of the newest Dst hour on `hours` and the checks of their input error (issue 140)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from oculstorm.ground_dst import (SQ_DAYS, STATIONS_KYOTO, clean_change, dipole_latitude, fit_scale, gin_hourly_series,
+                                      hourly_change, kyoto_change, rebuild, remove_sq)
+    from oculstorm.ground_input_check import error_stats
+
+    warmup = (hours[0] - pd.Timedelta(days=SQ_DAYS + 8)).strftime("%Y-%m-01")  # Sq days and the previous hour of the first hour
+    end = str(hours[-1] + pd.Timedelta(hours=1))
+    assert pd.Timestamp(end) <= pd.Timestamp("2021-01-01"), "issue 140 reads the validation years only"
+    latitudes = {name: dipole_latitude(*STATIONS_KYOTO[name]) for name in STATIONS_KYOTO}
+    with ThreadPoolExecutor(len(STATIONS_KYOTO)) as pool:  # one station per thread, months in order
+        fetched = dict(zip(STATIONS_KYOTO, pool.map(lambda n: gin_hourly_series(n, warmup, end, cache), STATIONS_KYOTO)))
+    hourly = {name: series for name, (series, _) in fetched.items()}
+    data_types = {name: kinds for name, (_, kinds) in fetched.items()}
+    cleaned = {}
+    for name in STATIONS_KYOTO:  # issue 127 cleaning, unchanged: spikes and Sq on the cosine scaled change
+        cosine = np.cos(np.radians(latitudes[name]))
+        cleaned[name] = (remove_sq(clean_change(hourly_change(hourly[name]) / cosine)) * cosine).reindex(hours)
+    target_change = settled - settled.shift(1)
+    halves = [("2017-2018", hours < "2019-01-01"), ("2019-2020", hours >= "2019-01-01")]
+
+    ground, rebuilt, scales = {}, {}, {}
+    for set_name, names in KYOTO_SETS.items():
+        g = kyoto_change({n: cleaned[n] for n in names}, latitudes)
+        ground[set_name] = g
+        rebuilt[f"{set_name}, scale 1"] = rebuild(settled, g, 1.0)
+        scale = pd.Series(np.nan, index=hours)
+        scales[set_name] = {}
+        for (fit_name, fit_mask), (score_name, score_mask) in [(halves[0], halves[1]), (halves[1], halves[0])]:
+            s = fit_scale(target_change[fit_mask], g[fit_mask])
+            scale[score_mask] = s
+            scales[set_name][f"fit {fit_name}, score {score_name}"] = round(s, 4)
+        rebuilt[f"{set_name}, fitted scale"] = rebuild(settled, g, scale.to_numpy())
+    rebuilt["no ground change (Dst(t-1))"] = settled.shift(1)
+
+    errors = {name: r - settled for name, r in rebuilt.items()}
+    common = errors["kyoto3, scale 1"].notna()
+    checks = {name: error_stats(e, settled) for name, e in errors.items()}
+    checks["no ground change (Dst(t-1)), on the kyoto3 hours"] = error_stats(errors["no ground change (Dst(t-1))"].where(common), settled)
+    checks["kyoto4, scale 1, on the kyoto3 hours"] = error_stats(errors["kyoto4, scale 1"].where(common), settled)
+    in_hours = lambda x: x.reindex(hours)  # noqa: E731
+    per_station = {name: {"dipole_latitude": round(latitudes[name], 2),
+                          "hourly_means": int(in_hours(hourly[name]).notna().sum()),
+                          "changes_after_cleaning": int(cleaned[name].notna().sum()),
+                          "corr_cleaned_with_dst_change": round(float(cleaned[name].corr(target_change)), 4),
+                          "data_types": sorted(set(data_types[name].values())),
+                          "months_without_data": [m for m, c in in_hours(hourly[name]).groupby(hours.to_period("M")).count().items()
+                                                  if c == 0]}
+                   for name in STATIONS_KYOTO}
+    for name in per_station:
+        per_station[name]["months_without_data"] = [str(m) for m in per_station[name]["months_without_data"]]
+    stations_per_hour = pd.DataFrame({n: cleaned[n] for n in KYOTO_SETS["kyoto4"]}).notna().sum(axis=1)
+    alignment = {name: {f"lag {lag}": round(float(g.corr(target_change.shift(-lag))), 4) for lag in (-1, 0, 1)}
+                 for name, g in ground.items()}
+    return {"rebuilt": rebuilt, "scales": scales, "alignment": alignment, "per_station": per_station, "checks": checks,
+            "stations_per_hour": {str(k): int(v) for k, v in stations_per_hour.value_counts().sort_index().items()},
+            "coverage": {"hours": len(hours), **{name: int(r.notna().sum()) for name, r in rebuilt.items()}}}
+
+
+def kyoto_anchor_experiment(out_path: Path, cache: Path | None) -> None:
+    """Validation only: production models fed the newest Dst hour rebuilt from the Kyoto stations (issue 140).
+
+    Baseline is production as it runs live: the same models fed the uncorrected quick-look copy of issue 30.
+    Candidates are the same models fed Dst_in(t) = Dst(t-1) + s * G(t), G the Kyoto normalised, issue 127
+    cleaned change of KAK, HON, SJG (kyoto3, live feasible) or plus HER (kyoto4, offline bound), s = 1 as the
+    issue fixes it; the fitted scale is reported for the input only. Where no station has the hour, the
+    uncorrected quick-look value is kept.
+    """
+    import shutil
+    import tempfile
+    from oculstorm.anchor import revision_correction
+    from oculstorm.augment import NEWEST_ERROR, newest_hour_error
+    from oculstorm.data import TEST_START, VAL_START, load_hourly
+    from oculstorm.metrics import paired_comparison
+
+    started = time.time()
+    seed = 12345  # the issue 30 validation copy
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    settled = load_hourly()["dst"].reindex(hours).astype(float)
+    scratch = cache is None
+    if scratch:
+        (ROOT / "data" / "raw").mkdir(parents=True, exist_ok=True)
+        cache = Path(tempfile.mkdtemp(prefix="ground_kyoto_", dir=ROOT / "data" / "raw"))
+    try:
+        ground = kyoto_ground(hours, settled, cache)
+    finally:
+        if scratch:
+            shutil.rmtree(cache, ignore_errors=True)
+    download_seconds = round(time.time() - started)
+    for name, check in ground["checks"].items():
+        print(f"{name}: {check}")
+    print(f"scales {ground['scales']}\nalignment {ground['alignment']}\nper station {ground['per_station']}")
+
+    error = newest_hour_error(hours, seed)
+    inputs = {"anchor 59": error - revision_correction(error)["e_hat"]}
+    for set_name in KYOTO_SETS:
+        e = ground["rebuilt"][f"{set_name}, scale 1"] - settled
+        inputs[f"{set_name} s1"] = e.where(e.notna(), error)
+    families = ["gru", "xgboost"]
+    raw = validation_predictions(error)
+    oracle = validation_predictions()
+    runs = {name: validation_predictions(e) for name, e in inputs.items()}
+    frame = pd.DataFrame({"observed": raw["observed"], "persistence": raw["persistence"]})
+    for m in families:
+        frame[m] = raw[m]
+        frame[f"{m} oracle"] = oracle[m]
+        for name in inputs:
+            frame[f"{m} {name}"] = runs[name][m]
+    frame = frame.dropna()
+    assert frame.index.max() < pd.Timestamp(TEST_START)
+
+    y = frame["observed"].to_numpy()
+    comparisons, bar = {}, {}
+    for m in families:
+        comparisons[m] = {}
+        for name in [*inputs, "oracle"]:
+            c = paired_comparison(y, frame["persistence"], frame[m], frame[f"{m} {name}"])
+            comparisons[m][name] = c
+            if name in ("anchor 59", "oracle"):
+                continue
+            d_all, d_storm = c["all"], c["storm (Dst <= -50)"]
+            overall = d_all["mse_change_pct"] <= -2 and d_all["rmse_difference_ci95"][1] < 0
+            storm = (d_storm["mse_change_pct"] <= -3 and d_storm["rmse_difference_ci95"][1] < 0
+                     and d_all["mse_change_pct"] <= 1)
+            bar[f"{m} {name}"] = {"overall": bool(overall), "storm": bool(storm), "passes": bool(overall or storm)}
+
+    def regression(m: str, name: str, regime: str) -> bool:
+        """The interval of the MSE change excludes zero on the worse side."""
+        return comparisons[m][name][regime]["mse_change_pct_ci95"][0] > 0
+
+    storm_guard = {f"{m} {name}": {"storm regression": regression(m, name, "storm (Dst <= -50)"),
+                                   "intense regression": regression(m, name, "intense (Dst <= -100)")}
+                   for m in families for name in inputs if name != "anchor 59"}
+    passed = {k for k, v in bar.items() if v["passes"]}
+    primary = [f"{m} kyoto3 s1" for m in families]
+    promising = any(k in passed and not any(storm_guard[k].values()) for k in primary)
+    if promising:
+        result = "promising"
+    elif any(k in passed for k in primary):  # as issue 127: the bar is met overall, but storm or intense hours regress
+        result = "needs-human: kyoto3 meets the retrain policy bar overall, but storm or intense hours regress with intervals excluding zero"
+    else:
+        result = "no-gain"
+    report = {
+        "issue": 140,
+        "title": "Rebuild the newest Dst hour from the Kyoto station set with the Kyoto normalisation and scale 1",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used; ground data from "
+                "the INTERMAGNET GIN web service at BGS (publicationState best-avail, which is definitive for these years, not "
+                "the first reported real-time minutes), downloaded for 2016-11 to 2020-12 only and deleted after the run",
+        "scope": "validation 2017 to 2020 only, as assigned; the issue's step 1 input gate on 2010 to 2016 was not run",
+        "recipe": {
+            "ground change": "per station the change of the hourly mean H (sqrt(X^2 + Y^2)), issue 127 cleaning unchanged "
+                             "(changes above 50 nT after the cosine dropped, minus the median change at the same UT hour of "
+                             "the previous 27 days), then G(t) = mean_i(dH_i(t)) / mean_i(cos(dipole latitude_i)) over the "
+                             "stations that have hour t (oculstorm.ground_dst.kyoto_change)",
+            "kyoto3": "KAK, HON, SJG: the set the real-time service has today",
+            "kyoto4": "KAK, HON, SJG, HER: offline upper bound, HER is not on the real-time service now",
+            "kakioka minutes": "KAK hourly mean of t:00 to t:50 only, what the live run at about t+1:08 can see",
+            "rebuild": "Dst_in(t) = Dst(t-1) + s * G(t) with s = 1; where no station has the hour the uncorrected quick-look "
+                       "value of the copy is kept",
+            "fitted scale": "s fitted through the origin on one half of validation and applied to the other, input check only",
+            "hour convention": "G(t) from the minutes t:00 to t:59 (t:50 for KAK), the OMNI hour labelled t; 45 valid minutes",
+        },
+        "baseline": f"production: the same models fed the uncorrected issue 30 copy (oculstorm.augment.newest_hour_error, seed "
+                    f"{seed}, mean {NEWEST_ERROR[0]:g} nT, sd {NEWEST_ERROR[1]:g} nT, coefficient {NEWEST_ERROR[2]:g}); "
+                    "persistence is the uncorrected quick-look value",
+        "references": {"anchor 59": "issue 59 variant A correction of the same copy",
+                       "oracle": "the settled Dst(t): the ceiling",
+                       "issue 127 cleaned (USGS HON, SJG, GUA, fitted scale)": "reports/experiments/127-ground-anchor-validation.json"},
+        "per_station": ground["per_station"],
+        "stations_per_hour_kyoto4": ground["stations_per_hour"],
+        "coverage": ground["coverage"],
+        "alignment": ground["alignment"],
+        "fitted_scales": ground["scales"],
+        "input_error_vs_settled_dst": ground["checks"],
+        "rmse_newest_input": {name: round(float(np.sqrt(np.nanmean(e**2))), 3) for name, e in {"uncorrected": error, **inputs}.items()},
+        "n_hours": len(frame),
+        "comparisons_vs_production": comparisons,
+        "bootstrap": {"method": "oculstorm.metrics.paired_comparison", "block_hours": 168, "resamples": 2000, "seed": 0},
+        "promising_bar": "retrain policy against production: overall MSE at least 2% lower, or storm MSE at least 3% lower with "
+                         "overall at most 1% higher, intervals excluding zero; the issue adds that storm and intense hours must "
+                         "not regress with an interval excluding zero (storm_guard), otherwise agents:needs-human as issue 127",
+        "meets_retrain_policy_bar": bar,
+        "storm_guard": storm_guard,
+        "result": result,
+    }
+    report["seconds"] = {"download_and_inputs": download_seconds, "total": round(time.time() - started)}
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+
+    print(f"input rmse {report['rmse_newest_input']}")
+    for m in families:
+        for name, c in comparisons[m].items():
+            print(f"{m} {name}: " + "  ".join(f"{r} {v['mse_change_pct']:+.2f}% {v['mse_change_pct_ci95']}" for r, v in c.items()
+                                              if v.get("n_hours")))
+    print(f"bar {bar}\nstorm guard {storm_guard}\nresult {report['result']}\nwrote {out_path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -2009,13 +2405,15 @@ def main() -> None:
     parser.add_argument("--gate", choices=GATES, default="none", help="with --anchor-correct: quiet uses the newest hour remedies only in the causal quiet condition of issue 32 (issue 157, validation only, downloads USGS ground data)")
     parser.add_argument("--live-replay-anchor", action="store_true", help="validation pass-through of the newest Dst hour, then replay the issue 59 correction on the archived live log (issue 131)")
     parser.add_argument("--symh-trend", action="store_true", help="validation only: XGBoost with and without the end of hour SYM-H features, seeds 0 1 2 (issue 120)")
+    parser.add_argument("--sw-end", action="store_true", help="validation only: XGBoost with and without the end of hour solar wind drivers, also on top of SYM-H, seeds 0 1 2 (issue 190)")
     parser.add_argument("--monitor-position", action="store_true", help="validation only: XGBoost with and without the L1 monitor position, seeds 0 1 2 (issue 135)")
     parser.add_argument("--hp30-driver", action="store_true", help="validation only: XGBoost with and without the GFZ Hp30 features, variants A and B, seeds 0 1 2 (issue 136)")
     parser.add_argument("--no-realtime-copy", action="store_true", help="with --hp30-driver: score clean validation only, skip the real-time ACE copy")
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
-    parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor or --anchor-correct --gate quiet in DIR (default: a scratch directory under data/raw/, deleted after the run)")
-    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend, --monitor-position or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json, 135-monitor-position.json or 119-ground-anchor.json)")
+    parser.add_argument("--kyoto-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the Kyoto stations of INTERMAGNET with scale 1 at 1 hour (issue 140)")
+    parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor or --anchor-correct --gate quiet, or the Kyoto station means for --kyoto-anchor, in DIR (default: a scratch directory under data/raw/, deleted after the run)")
+    parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend, --monitor-position, --kyoto-anchor or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json, 135-monitor-position.json, 140-kyoto-stations-anchor.json or 119-ground-anchor.json)")
     args = parser.parse_args()
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
@@ -2038,11 +2436,17 @@ def main() -> None:
     if args.symh_trend:
         symh_experiment(args.out or REPORTS / "experiments" / "120-symh-trend.json")
         return
+    if args.sw_end:
+        sw_end_experiment(args.out or REPORTS / "experiments" / "190-sw-end-of-hour.json")
+        return
     if args.monitor_position:
         position_experiment(args.out or REPORTS / "experiments" / "135-monitor-position.json")
         return
     if args.hp30_driver:
         hp30_experiment(args.out or REPORTS / "experiments" / "136-hp30-ground-driver.json", realtime=not args.no_realtime_copy)
+        return
+    if args.kyoto_anchor:
+        kyoto_anchor_experiment(args.out or REPORTS / "experiments" / "140-kyoto-stations-anchor.json", args.ground_cache)
         return
     if args.ground_anchor:
         default = "127-ground-anchor-validation.json" if args.ground_variant == "cleaned" else "119-ground-anchor.json"

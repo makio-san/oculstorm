@@ -44,6 +44,7 @@ BLOCK = 6
 BINS = 10
 LEAD = max(JITTER_DELAYS)  # issue hours need this much history in front of them for every copy
 BAND = (0.1, 0.9)
+DISAGREEMENT_COLUMNS = ("bz_gsm", "by_gsm")  # issue 160: the IMF components the two monitors are compared on
 
 
 def fit_error_pool(omni: pd.DataFrame, realtime: pd.DataFrame, block: int = BLOCK, bins: int = BINS) -> dict:
@@ -76,15 +77,22 @@ def cell_of(bz, speed, edges: dict, bins: int) -> np.ndarray:
     return np.where(np.isfinite(bz) & np.isfinite(speed), cell, -1)
 
 
-def draw(realtime: pd.DataFrame, pool: dict, k: int, seed: int = 0, phase: bool = True) -> list[pd.DataFrame]:
+def draw(realtime: pd.DataFrame, pool: dict, k: int, seed: int = 0, phase: bool = True, scale=None) -> list[pd.DataFrame]:
     """K perturbed copies of `realtime` (raw inputs), pressure and electric field recomputed.
 
     For each block of `pool['block']` hours the residual block comes from the train year cell of
     the real-time Bz and speed at the first hour of the block, carried forward from earlier hours
     when missing (never from later hours), or from all blocks when nothing is known yet. Missing
     real-time values stay missing; density, temperature, speed and Bt are kept at or above 0.
+
+    `scale` (issue 160, off by default) is one factor per row of `realtime`: each residual block is
+    multiplied by the factor at its first hour (1 where missing). The random draws do not depend on
+    it, so a scaled and an unscaled call with the same seed use the same residual blocks.
     """
     rng = np.random.default_rng(seed)
+    factor = None if scale is None else np.nan_to_num(np.asarray(scale, dtype=float), nan=1.0)
+    if factor is not None and len(factor) != len(realtime):
+        raise ValueError("scale needs one factor per row of the real-time table")
     block, residual = pool["block"], pool["residual"]
     raw = realtime[RAW_INPUTS]
     values = raw.to_numpy(dtype=float)
@@ -104,6 +112,8 @@ def draw(realtime: pd.DataFrame, pool: dict, k: int, seed: int = 0, phase: bool 
                 options = pool["starts"]
             start = int(options[rng.integers(0, len(options))])
             noise[head:stop] = residual[start:start + stop - head]
+            if factor is not None:
+                noise[head:stop] *= factor[head]
         perturbed = values + noise
         perturbed[:, positive] = np.where(np.isfinite(perturbed[:, positive]), np.maximum(perturbed[:, positive], 0.0), np.nan)
         copies.append(derive(pd.DataFrame(perturbed, index=raw.index, columns=RAW_INPUTS)))
@@ -124,13 +134,32 @@ def jitter_shares(omni: pd.DataFrame, l1: pd.DataFrame, delays=JITTER_DELAYS, bl
     return {int(d): round(float((best == i).mean()), 4) for i, d in enumerate(delays)}
 
 
-def jitter_draw(l1: pd.DataFrame, pool: dict, k: int, shares: dict, seed: int = 0) -> tuple[list[pd.DataFrame], list[int]]:
-    """Variant B: each copy is the L1 table delayed by a drawn causal delay, then perturbed as in `draw`."""
+def jitter_draw(l1: pd.DataFrame, pool: dict, k: int, shares: dict, seed: int = 0,
+                scale=None) -> tuple[list[pd.DataFrame], list[int]]:
+    """Variant B: each copy is the L1 table delayed by a drawn causal delay, then perturbed as in `draw`.
+
+    `scale` is passed to `draw` per row of `l1` (the issue hour axis), whatever the drawn delay.
+    """
     rng = np.random.default_rng(seed + 1000)
     delays = list(shares)
     chosen = [int(d) for d in rng.choice(delays, size=k, p=np.asarray([shares[d] for d in delays]) / sum(shares.values()))]
-    copies = [draw(rt.delayed(l1, d), pool, 1, seed=seed + 2000 + i)[0] for i, d in enumerate(chosen)]
+    copies = [draw(rt.delayed(l1, d), pool, 1, seed=seed + 2000 + i, scale=scale)[0] for i, d in enumerate(chosen)]
     return copies, chosen
+
+
+def disagreement(primary: pd.DataFrame, secondary: pd.DataFrame, window: int = 3,
+                 columns=DISAGREEMENT_COLUMNS) -> pd.Series:
+    """Issue 160: trailing `window` hour RMS of the hourly difference of `columns` between two monitors, in nT.
+
+    Per hour, the squared difference is averaged over `columns` (missing if either monitor misses
+    one of them), then over the hours t - window + 1 .. t that hold it. The value of hour t is
+    missing when the two monitors do not both report in hour t. Only hours up to t are read.
+    """
+    secondary = secondary.reindex(primary.index)
+    diff = primary[list(columns)].to_numpy(dtype=float) - secondary[list(columns)].to_numpy(dtype=float)
+    square = pd.Series((diff ** 2).mean(axis=1), index=primary.index)  # NaN where a value is missing
+    trailing = square.rolling(window, min_periods=1).mean() ** 0.5
+    return trailing.where(square.notna()).rename("disagreement_nT")
 
 
 def ensemble_forecasts(omni: pd.DataFrame, copies: list[pd.DataFrame], predict) -> pd.DataFrame:

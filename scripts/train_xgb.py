@@ -5,10 +5,13 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--colsample-bytree C] [--n-estimators T] [--seed S] [--objective {squarederror,pseudohuber,absolute}]
        [--huber-slope D] [--dst-offset-aug K] [--sw-noise-aug LEVEL] [--sw-noise-copies K]
        [--sw-noise-seed S] [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S] [--gap-age]
-       [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--driver-block {all,imf,no-density}]
+       [--dst-skip S] [--dst-newest-noise K] [--dst-newest-flag K] [--revision-inputs {both,prev}]
+       [--driver-block {all,imf,no-density}]
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
-       [--train-inputs {omni,ace_rt,omni+ace_rt}] [--symh-trend] [--monitor-position] [--hp30]
-       [--validation-only] [--backtest-shift S] [--fixed-trees N]
+       [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
+       [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
+       [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}] [--precondition]
+       [--dst-trend {t,settled,none}] [--dst-baseline] [--sw-end]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -21,7 +24,10 @@ start from Dst(t-S), so the persistence rows are S+H hour persistence;
 --dst-newest-noise K trains on K extra copies of the train years whose newest Dst hour carries
 an AR(1) error and adds _nnK; --dst-newest-flag K trains on the same copies and adds the
 feature dst_newest_unsettled (0 on clean rows, the error level of the copy on noisy rows) and
-the tag _nfK.
+the tag _nfK. --revision-inputs both (issue 158, needs --dst-newest-flag) also adds
+dst_prev_revision, the error of the previous newest hour r(t-1), and dst_revision_mean, its online
+mean m(t) (oculstorm.anchor.revision_inputs), built from the error series of each noisy copy and 0
+on clean rows, and the tag _rvm; prev adds dst_prev_revision only and the tag _rv.
 --driver-block imf drops every feature that needs the plasma (speed, density, temperature and what is
 derived from them) and adds the tag _imf; no-density drops density, temperature and pressure only and
 adds _nodens (issue 65, see oculstorm/reduced.py); the default all is the production feature set.
@@ -45,10 +51,20 @@ regime and scores the 0.5 quantile as the point forecast;
 solar wind delayed 1 hour in place of OMNI (oculstorm.realtime_inputs, Dst and F10.7 from OMNI)
 and adds _acert; omni+ace_rt keeps the OMNI train years and adds the ACE copy, tag _omniacert.
 Early stopping, validation and test keep OMNI inputs. The default omni changes nothing.
+--monotone drivers (issue 110, off by default) makes the predicted change non-increasing in every
+southward driving input (vbs_*, newell_*, electric_field_*, their means and memories) and
+non-decreasing in bz_gsm_*, with XGBoost monotone_constraints, tag _mono; drivers_dst also makes it
+non-increasing in dst_lag0 (decay toward zero), tag _monod. --max-bin B sets the histogram bins
+(default 256, the XGBoost default) and adds _mbB when it differs.
 --symh-trend (issue 120, off by default, needs --validation-only) adds symh_end and symh_slope30,
 the end of hour SYM-H level relative to the hourly mean and the slope of the last 30 minutes of
 hour t, from the 5 minute OMNI files of 1995 to 2020 (oculstorm.symh, downloaded into data/symh
 and deleted afterwards), and the tag _symh.
+--sw-end (issue 190, off by default, needs --validation-only) adds bz_end, vbs_end, newell_end and
+pressure_end (mean of the last 15 minutes of hour t minus the hourly mean) and bz_slope30 and
+vbs_slope30 (slope of the last 30 minutes), from the 5 minute OMNI records of hour t only
+(oculstorm.sw_end, same files as --symh-trend, downloaded into data/sw_end and deleted afterwards),
+and the tag _swend.
 --monitor-position (issue 135, off by default, needs --validation-only) adds sc_x and sc_rperp,
 the upstream and off Sun-Earth line distance (GSE, Earth radii) of the L1 monitor behind the OMNI
 solar wind of hour t, from the same 5 minute files (oculstorm.monitor_position, downloaded into
@@ -61,6 +77,24 @@ not predicted;
 --backtest-shift S and --fixed-trees N are the refit backtest of issue 44 and imply --validation-only:
 the first fits on the train years up to S years before validation and early stops on those S years,
 the second fits on all train years with N trees and no early stopping; both are scored on validation)
+--regime-split hard (issue 171, off by default, needs --validation-only) also fits a storm specialist
+change model on the training hours outside the causal quiet gate of issue 32 (oculstorm.regime,
+early stopping on the active validation hours) and scores a forecast that takes the specialist in
+active hours and the production configuration in quiet hours; soft takes the fixed mean of both
+in active hours.
+--tilt a (issue 165, off by default, needs --validation-only) adds the dipole tilt angle of hours t and
+t+1 and its absolute value at t (oculstorm.features.dipole_tilt) and the tag _tilta; --tilt b also
+adds newell_lag0 * cos(tilt) and sqrt_pressure_lag0 * |tilt| and the tag _tiltb.
+--precondition (issue 186, off by default, needs --validation-only) adds the previous day
+preconditioning inputs of oculstorm.features.precondition_terms: the northward IMF share and the
+mean proton density and log10 temperature over hours t-29 .. t-6, and the northward share over
+t-23 .. t, and the tag _precond.
+--dst-trend (issue 196, needs --validation-only) sets the Dst trend columns: t, the default, is the
+production dst_diff1 = Dst(t) - Dst(t-1) and dst_diff3 = Dst(t) - Dst(t-3); settled ends both at the
+last settled hour, Dst(t-1) - Dst(t-2) and Dst(t-1) - Dst(t-4), tag _dtS; none drops both, tag _dtN.
+--dst-baseline (issue 199, off by default, needs --validation-only) adds the trailing quiet level of
+Dst of oculstorm.features.dst_baseline_terms: the 75th percentile of Dst over the last 27 and 60 days,
+the 27 day median and Dst(t) minus the 27 day quiet level, and the tag _dstbase.
 """
 import argparse
 import json
@@ -74,13 +108,15 @@ import xgboost as xgb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from oculstorm.anchor import REVISION_INPUTS, revision_inputs  # noqa: E402
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import (  # noqa: E402
-    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_VARIANTS, build_features, suffix, weight_tag,
+    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, DST_TREND_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_VARIANTS, build_features, suffix, weight_tag,
 )
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
-from oculstorm.metrics import REGIMES, evaluate, persistence, storm_weights, trend_persistence  # noqa: E402
+from oculstorm.metrics import REGIMES, evaluate, paired_comparison, persistence, storm_weights, trend_persistence  # noqa: E402
+from oculstorm.regime import MODES as REGIME_MODES, active_hours, route  # noqa: E402
 
 PARAMS = dict(
     n_estimators=3000,
@@ -137,6 +173,34 @@ def interval_scores(y: pd.Series, quantile_pred: np.ndarray, lower: int = 0, upp
     return pd.DataFrame(rows)
 
 
+MONOTONE_VARIANTS = ("drivers", "drivers_dst")
+# Sign of the physical response of the change Dst(t+h) - Dst(t) to each driver, by feature name prefix
+# (Burton and O'Brien and McPherron injection): more southward driving gives a more negative change.
+# OMNI E = -V Bz, so a positive electric_field is southward. Pressure, density, speed, By and the
+# Dst history other than dst_lag0 are left unconstrained.
+MONOTONE_PREFIXES = {"vbs_": -1, "newell_": -1, "electric_field_": -1, "bz_gsm_": 1}
+MAX_BIN = 256  # XGBoost default for tree_method="hist"; PARAMS leaves it out
+
+
+def monotone_constraints(columns, variant: str | None) -> dict[str, int]:
+    """XGBoost monotone_constraints by feature name for a --monotone variant (issue 110), empty when off.
+
+    Only constrained features are listed; every other feature is free (0).
+    """
+    if variant is None:
+        return {}
+    if variant not in MONOTONE_VARIANTS:
+        raise ValueError(f"unknown monotone variant {variant!r}")
+    out = {}
+    for col in columns:
+        for prefix, sign in MONOTONE_PREFIXES.items():
+            if col.startswith(prefix):
+                out[col] = sign
+    if variant == "drivers_dst" and "dst_lag0" in columns:
+        out["dst_lag0"] = -1  # the more negative Dst(t), the larger the recovery toward zero
+    return out
+
+
 def objective_params(objective: str, huber_slope: float = 3.0) -> dict:
     """Extra XGBoost params for a robust loss, empty for the default squared error."""
     if OBJECTIVES[objective] is None:
@@ -172,13 +236,15 @@ NOISE_LEVELS = (1.0, 0.5)  # share of the newest hour error in the first and the
 def noisy_copies(
     df: pd.DataFrame, copies: int, horizon: int, n_lags: int = N_LAGS, seed: int = 1,
     memory: tuple[float, ...] = (), gap_age: bool = False, flag: bool = False, boynton: str | None = None,
-    bz_spread: str | None = None, timing_robust: str | None = None,
+    bz_spread: str | None = None, timing_robust: str | None = None, revision: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Train years of `copies` copies whose newest Dst hour carries an AR(1) error (issue 30), features and target.
 
     Copy k uses NOISE_LEVELS[k] of the error. With flag=True (issue 49) every copy also gets
     the column dst_newest_unsettled set to its error level. Only the Dst(t) seen from row t is wrong; the
     older lags and the target are clean. Only rows before the validation years are returned.
+    With revision set to a variant of oculstorm.anchor.revision_inputs (issue 158) every copy
+    also gets the revision inputs of its own error series: row t sees the error of hour t-1.
     """
     if not 0 <= copies <= len(NOISE_LEVELS):
         raise ValueError(f"at most {len(NOISE_LEVELS)} noisy copies")
@@ -187,7 +253,8 @@ def noisy_copies(
         error = newest_hour_error(df.index, seed + k, NOISE_LEVELS[k])
         X_k, y_k = build_features(df, horizon=horizon, n_lags=n_lags, memory=memory, gap_age=gap_age, newest_dst_error=error,
                                   newest_flag=NOISE_LEVELS[k] if flag else None, boynton=boynton, bz_spread=bz_spread,
-                                  timing_robust=timing_robust)
+                                  timing_robust=timing_robust,
+                                  revision=revision_inputs(error, revision) if revision else None)
         parts.append((split(X_k)[0], split(y_k)[0]))
     return pd.concat([p[0] for p in parts]), pd.concat([p[1] for p in parts])
 
@@ -269,6 +336,24 @@ def fit(
     return model, val_pred, test_pred
 
 
+def fit_specialist(X: pd.DataFrame, y: pd.Series, peak: float = 1.0, params: dict | None = None) -> xgb.XGBRegressor:
+    """Storm specialist of issue 171: the change model fitted on the active training hours only.
+
+    Active means outside the causal quiet gate (oculstorm.regime.active_hours), computed from the
+    feature columns of row t. Early stopping uses the active validation hours. The test years are
+    never used. Predict with add_persistence(X, model.predict(X)) and combine with regime.route.
+    """
+    delta = y - X["dst_lag0"]
+    active = pd.Series(active_hours(X), index=X.index)
+    (X_tr, X_va, _), (d_tr, d_va, _), (y_tr, y_va, _), (a_tr, a_va, _) = split(X), split(delta), split(y), split(active)
+    X_tr, d_tr, y_tr = X_tr[a_tr.to_numpy()], d_tr[a_tr.to_numpy()], y_tr[a_tr.to_numpy()]
+    X_va, d_va, y_va = X_va[a_va.to_numpy()], d_va[a_va.to_numpy()], y_va[a_va.to_numpy()]
+    model = xgb.XGBRegressor(**(PARAMS if params is None else params))
+    model.fit(X_tr, d_tr, sample_weight=storm_weights(y_tr, peak), eval_set=[(X_va, d_va)],
+              sample_weight_eval_set=[storm_weights(y_va, peak)], verbose=False)
+    return model
+
+
 def add_persistence(X: pd.DataFrame, change: np.ndarray) -> np.ndarray:
     """Dst(t) plus the predicted change; a multi-quantile change has one column per quantile."""
     base = X["dst_lag0"].to_numpy()
@@ -311,6 +396,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="train on K extra copies of the train years with an AR(1) error on the newest Dst hour (0 = off)")
     parser.add_argument("--dst-newest-flag", type=int, default=0, metavar="K", choices=range(len(NOISE_LEVELS) + 1),
                         help="as --dst-newest-noise K, plus the feature dst_newest_unsettled: 0 on clean rows, the error level on the copies (0 = off)")
+    parser.add_argument("--revision-inputs", choices=REVISION_INPUTS, default=None,
+                        help="with --dst-newest-flag, add the error of the previous newest hour (prev) and its online mean (both), "
+                             "0 on clean rows (issue 158); off by default")
     parser.add_argument("--driver-block", choices=list(DRIVER_BLOCKS), default="all",
                         help="solar wind features kept: all (default, production), imf (no plasma) or no-density")
     parser.add_argument("--boynton", choices=BOYNTON_VARIANTS, default=None,
@@ -324,17 +412,37 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"fit one multi-quantile change model at {QUANTILES} and print the 80%% interval coverage and width (needs --validation-only)")
     parser.add_argument("--train-inputs", choices=list(TRAIN_INPUTS), default="omni",
                         help="solar wind of the train years: omni (default), ace_rt (real-time ACE 2001 to 2016, issue 50) or omni+ace_rt")
+    parser.add_argument("--monotone", choices=MONOTONE_VARIANTS, default=None,
+                        help="issue 110: physics monotone constraints on the southward drivers (drivers) and also on dst_lag0 (drivers_dst); off by default")
+    parser.add_argument("--max-bin", type=int, default=MAX_BIN, help=f"XGBoost max_bin of the hist method (default {MAX_BIN})")
     parser.add_argument("--symh-trend", action="store_true",
                         help="add the end of hour SYM-H level and 30 minute slope of hour t (issue 120, needs --validation-only); off by default")
     parser.add_argument("--monitor-position", action="store_true",
                         help="add the upstream and off Sun-Earth line distance of the L1 monitor of hour t (issue 135, needs --validation-only); off by default")
     parser.add_argument("--hp30", action="store_true",
                         help="add the GFZ Hp30 ground activity index of the half hours up to t:30 (issue 136, needs --validation-only); off by default")
+    parser.add_argument("--sw-end", action="store_true",
+                        help="add the end of hour solar wind drivers of the 5 minute OMNI records of hour t (issue 190, needs --validation-only)")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
     parser.add_argument("--backtest-shift", type=int, default=0, metavar="S",
                         help="fit on the train years up to S years before validation and early stop on those S years (0 = off); implies --validation-only")
     parser.add_argument("--fixed-trees", type=int, default=0, metavar="N",
                         help="fit on all train years with exactly N trees, no early stopping (0 = off); implies --validation-only")
+    parser.add_argument("--regime-split", choices=REGIME_MODES, default=None,
+                        help="issue 171: route active hours (outside the issue 32 quiet gate) to a storm specialist fitted on active "
+                             "training hours (hard) or to its mean with the production model (soft); needs --validation-only, off by default")
+    parser.add_argument("--tilt", choices=TILT_VARIANTS, default=None,
+                        help="issue 165: add the dipole tilt of hours t and t+1 and |tilt| (a), plus its products with the "
+                             "Newell function and sqrt pressure (b); needs --validation-only, off by default")
+    parser.add_argument("--precondition", action="store_true",
+                        help="issue 186: add the northward IMF share and the mean proton density and temperature of hours "
+                             "t-29 .. t-6 and the northward share of t-23 .. t; needs --validation-only, off by default")
+    parser.add_argument("--dst-trend", choices=DST_TREND_VARIANTS, default="t",
+                        help="issue 196: end dst_diff1 and dst_diff3 at Dst(t) (t, production), at the last settled hour "
+                             "Dst(t-1) (settled) or drop them (none); settled and none need --validation-only")
+    parser.add_argument("--dst-baseline", action="store_true",
+                        help="issue 199: add the 75th percentile of Dst over the last 27 and 60 days, the 27 day median and "
+                             "Dst(t) minus the 27 day quiet level; needs --validation-only, off by default")
     return parser
 
 
@@ -355,6 +463,8 @@ def main() -> None:
         parser.error("--dst-newest-noise and --dst-newest-flag cannot be combined; the flag option adds the same copies")
     if args.dst_newest_flag and args.dst_offset_aug:
         parser.error("--dst-newest-flag cannot be combined with --dst-offset-aug")
+    if args.revision_inputs and not args.dst_newest_flag:
+        parser.error("--revision-inputs needs --dst-newest-flag; the revisions come from its noisy copies")
     if args.backtest_shift and args.fixed_trees:
         parser.error("--backtest-shift and --fixed-trees are separate runs")
     backtest = args.backtest_shift or args.fixed_trees
@@ -368,6 +478,11 @@ def main() -> None:
         parser.error("--symh-trend needs --validation-only; SYM-H is only fetched for the train and validation years")
     if args.symh_trend and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
         parser.error("--symh-trend cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
+    if args.sw_end and not args.validation_only:
+        parser.error("--sw-end needs --validation-only; the 5 minute OMNI files are only fetched for the train and validation years")
+    if args.sw_end and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"
+                        or args.train_inputs != "omni"):
+        parser.error("--sw-end cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag, --driver-block or --train-inputs")
     if args.monitor_position and not args.validation_only:
         parser.error("--monitor-position needs --validation-only; the monitor positions are only fetched for the train and validation years")
     if args.monitor_position and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.train_inputs != "omni"):
@@ -378,9 +493,33 @@ def main() -> None:
         parser.error("--hp30 cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --train-inputs")
     if args.quantiles and (not args.validation_only or args.objective != "squarederror"):
         parser.error("--quantiles needs --validation-only and cannot be combined with --objective")
+    if args.regime_split and not args.validation_only:
+        parser.error("--regime-split needs --validation-only")
+    if args.regime_split and (backtest or args.quantiles or args.dst_offset_aug or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise
+                              or args.dst_newest_flag or args.train_inputs != "omni"):
+        parser.error("--regime-split takes no augmentation, --train-inputs, --quantiles or backtest option")
+    if args.tilt and not args.validation_only:
+        parser.error("--tilt needs --validation-only")
+    if args.tilt and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
+        parser.error("--tilt cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
+    if args.precondition and not args.validation_only:
+        parser.error("--precondition needs --validation-only")
+    if args.precondition and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
+        parser.error("--precondition cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
+    if args.dst_trend != "t" and not args.validation_only:
+        parser.error("--dst-trend settled or none needs --validation-only")
+    if args.dst_trend != "t" and (args.dst_skip or args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--dst-trend settled or none cannot be combined with --dst-skip, --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
+    if args.dst_baseline and not args.validation_only:
+        parser.error("--dst-baseline needs --validation-only")
+    if args.dst_baseline and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--dst-baseline cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
+    revision = args.revision_inputs
+    if revision:  # clean rows: every revision is 0
+        flag_feature["revision"] = revision_inputs(pd.Series(0.0, index=pd.DatetimeIndex([], name="time")), revision)
     h, peak, n_lags = args.horizon, args.storm_weight, args.n_lags
     params = {**PARAMS, **{name: getattr(args, name) for name in TUNABLE}, **objective_params(args.objective, args.huber_slope),
               **(quantile_params() if args.quantiles else {})}
@@ -395,16 +534,27 @@ def main() -> None:
     variant += "_age" if args.gap_age else ""
     variant += {"all": "", "imf": "_imf", "no-density": "_nodens"}[args.driver_block]
     variant += (f"_ds{skip}" if skip else "") + (f"_nf{flagged}" if flagged else f"_nn{newest}" if newest else "")
+    variant += {None: "", "both": "_rvm", "prev": "_rv"}[revision]
     variant += f"_by{args.boynton}" if args.boynton else ""
     variant += f"_bzs{args.bz_spread}" if args.bz_spread else ""
     timing = args.timing_robust
     variant += {None: "", "add": "_tr", "replace": "_trr"}[timing]
     variant += TRAIN_INPUTS[args.train_inputs]
+    variant += {None: "", "drivers": "_mono", "drivers_dst": "_monod"}[args.monotone]
+    variant += f"_mb{args.max_bin}" if args.max_bin != MAX_BIN else ""
     variant += "_symh" if args.symh_trend else ""
+    variant += "_swend" if args.sw_end else ""
     variant += "_pos" if args.monitor_position else ""
     variant += "_hp30" if args.hp30 else ""
+    variant += f"_tilt{args.tilt}" if args.tilt else ""
+    variant += "_precond" if args.precondition else ""
+    variant += {"t": "", "settled": "_dtS", "none": "_dtN"}[args.dst_trend]
+    variant += "_dstbase" if args.dst_baseline else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
-                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature)
+                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature,
+                    **({"tilt": args.tilt} if args.tilt else {}), **({"precondition": True} if args.precondition else {}),
+                    **({"dst_trend": args.dst_trend} if args.dst_trend != "t" else {}),
+                    **({"dst_baseline": True} if args.dst_baseline else {}))
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
@@ -414,6 +564,13 @@ def main() -> None:
             features["symh"] = symh.hourly_features()
         finally:
             symh.clean()
+    if args.sw_end:
+        from oculstorm import sw_end
+
+        try:
+            features["sw_end"] = sw_end.hourly_features()
+        finally:
+            sw_end.clean()
     if args.monitor_position:
         from oculstorm import monitor_position
 
@@ -430,6 +587,9 @@ def main() -> None:
             hp30.clean()
     X, y = build_features(df, **features)
     X = X[block_columns(X.columns, args.driver_block)]
+    constraints = monotone_constraints(X.columns, args.monotone)
+    params = {**params, **({"monotone_constraints": constraints} if constraints else {}),
+              **({"max_bin": args.max_bin} if args.max_bin != MAX_BIN else {})}
     (_, X_va, X_te), (_, y_va, y_te) = split(X), split(y)
     print(f"horizon: {h}h  storm weight: {peak:g}  ring current: {args.ring_current}  lags: {n_lags}  features: {X.shape[1]}  train: {len(split(X)[0]):,}  val: {len(split(X)[1]):,}")
     if params != PARAMS:
@@ -446,9 +606,11 @@ def main() -> None:
     if gapped:
         print(f"gap augmentation: rate {args.gap_aug_rate:g}, {len(gapped)} copies of the training years, {sum(len(x) for x, _ in gapped):,} extra rows")
     newest_rows = [noisy_copies(df, newest, h, n_lags, memory=memory, gap_age=args.gap_age, flag=bool(flagged),
-                                boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing)] if newest else []
+                                boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing,
+                                revision=revision)] if newest else []
     if newest_rows:
-        print(f"newest hour noise: {newest} copies, {len(newest_rows[0][0]):,} extra train rows" + (", flagged" if flagged else ""))
+        print(f"newest hour noise: {newest} copies, {len(newest_rows[0][0]):,} extra train rows" + (", flagged" if flagged else "")
+              + (f", revision inputs {revision}" if revision else ""))
     if skip:
         print(f"Dst history ends at t-{skip}: persistence below is Dst(t-{skip}), {skip + h} hours before the target")
     extra = offset + noisy + gapped + newest_rows
@@ -471,16 +633,32 @@ def main() -> None:
             print(f"\nValidation {QUANTILES[0]:g} to {QUANTILES[-1]:g} quantile interval:")
             print(interval_scores(y_va, val_pred).round(4).to_string(index=False))
             val_pred = np.sort(val_pred, axis=1)[:, QUANTILES.index(0.5)]
-        val_scores = evaluate(y_va, {"persistence": persistence(X_va), "xgboost (solar wind + Dst)": val_pred})
+        predictions = {"persistence": persistence(X_va), "xgboost (solar wind + Dst)": val_pred}
+        if args.regime_split:
+            specialist = fit_specialist(X, y, peak, params)
+            active = active_hours(X_va)
+            routed = route(val_pred, add_persistence(X_va, specialist.predict(X_va)), active, args.regime_split)
+            print(f"regime split {args.regime_split}: specialist trees {n_trees(specialist)}, active hours "
+                  f"train {active_hours(split(X)[0]).mean():.1%}, validation {active.mean():.1%}")
+            predictions[f"regime split {args.regime_split}"] = routed
+        val_scores = evaluate(y_va, predictions)
         print("\nValidation:")
         print(val_scores.round(4).to_string(index=False))
+        if args.regime_split:
+            print("\nMSE change of the regime split against the single model (paired 168 h block bootstrap):")
+            for regime, r in paired_comparison(y_va, predictions["persistence"], val_pred, routed).items():
+                if r["n_hours"]:
+                    print(f"  {regime} ({r['n_hours']:,} h): {r['mse_change_pct']:+.2f}% {r['mse_change_pct_ci95']}")
         return
 
     X_dst, _ = build_features(df, use_solar_wind=False, horizon=h, n_lags=n_lags, dst_skip=skip, **flag_feature)
     model, val_pred, pred = fit(X, y, peak, params, extra=extra, train=train)
     extra_dst = [offset_copies(df, args.dst_offset_aug, h, False, n_lags)] if args.dst_offset_aug else []
     extra_dst += newest_rows  # fit keeps only the Dst only columns
-    model_dst, _, pred_dst = fit(X_dst, y, peak, params, extra=extra_dst)
+    dst_constraints = monotone_constraints(X_dst.columns, args.monotone)  # the Dst only model has no driver columns
+    params_dst = {k: v for k, v in params.items() if k != "monotone_constraints"}
+    params_dst = {**params_dst, **({"monotone_constraints": dst_constraints} if dst_constraints else {})}
+    model_dst, _, pred_dst = fit(X_dst, y, peak, params_dst, extra=extra_dst)
     print(f"test: {len(X_te):,}  trees: full={model.best_iteration + 1}, dst-only={model_dst.best_iteration + 1}")
 
     predictions = {
@@ -519,11 +697,14 @@ def main() -> None:
         "dst_skip": skip,
         "dst_newest_noise": args.dst_newest_noise,
         "dst_newest_flag": flagged,
+        "revision_inputs": revision,
         "driver_block": args.driver_block,
         "boynton": args.boynton,
         "bz_spread": args.bz_spread,
         "timing_robust": timing,
         "train_inputs": args.train_inputs,
+        "monotone": args.monotone,
+        "max_bin": args.max_bin,
         "train": f"1995-01-01 .. {VAL_START} (exclusive)",
         "validation": f"{VAL_START} .. {TEST_START} (exclusive)",
         "test": f"{TEST_START} .. {y_te.index.max()}",

@@ -91,3 +91,72 @@ def test_fixed_epochs_ignore_validation_and_replay_the_schedule():
         assert torch.equal(a, b)
     other, _ = train_gru.train_one(0, windows, {"train": parts["train"]}, scale, fixed_epochs=2)
     assert any(not torch.equal(a, b) for a, b in zip(model.state_dict().values(), other.state_dict().values()))
+
+
+def test_newest_flag_batch_moves_only_the_newest_dst_hour_and_sets_its_flag():
+    windows, parts, _ = _small_parts()
+    before = windows.copy()
+    rows = parts["train"]["row"].to_numpy()[:5]
+    shift = np.arange(1, 6, dtype="float32")
+    clean = train_gru.batch_inputs(windows, rows, flag=True).numpy()
+    moved = train_gru.batch_inputs(windows, rows, flag=True, newest_shift=shift).numpy()
+    np.testing.assert_array_equal(windows, before)  # the shared view is never written to
+    assert clean.shape == (5, windows.shape[1], windows.shape[2] + 1)
+    np.testing.assert_array_equal(clean[..., :-1], windows[rows])
+    assert not clean[..., -1].any()
+    np.testing.assert_array_equal(moved[:, :-1], clean[:, :-1])  # older hours stay clean
+    np.testing.assert_allclose(moved[:, -1, 0], clean[:, -1, 0] + shift)
+    np.testing.assert_array_equal(moved[:, -1, 1:-1], clean[:, -1, 1:-1])
+    assert (moved[:, -1, -1] == 1).all()
+
+
+def test_widened_production_state_gives_the_same_forecast_with_the_flag_off():
+    windows, parts, _ = _small_parts()
+    torch.manual_seed(0)
+    model = train_gru.DstGRU(windows.shape[2], train_gru.HIDDEN)
+    wide = train_gru.DstGRU(windows.shape[2] + 1, train_gru.HIDDEN)
+    wide.load_state_dict(train_gru.widen_state(model.state_dict()))
+    rows = parts["val"]["row"].to_numpy()
+    np.testing.assert_allclose(train_gru.predict(wide, windows, rows, flag=True), train_gru.predict(model, windows, rows), atol=1e-6)
+
+
+def test_newest_flag_training_keeps_targets_clean_and_the_default_unchanged():
+    windows, parts, scale = _small_parts()
+    error = np.full(len(parts["train"]), 0.5, dtype="float32")
+    flagged, info = train_gru.train_one(0, windows, {"train": parts["train"]}, scale, fixed_epochs=1, newest_error=error)
+    assert flagged.gru.input_size == windows.shape[2] + 1 and info["epochs"] == 1
+    plain, _ = train_gru.train_one(0, windows, {"train": parts["train"]}, scale, fixed_epochs=1)
+    again, _ = train_gru.train_one(0, windows, {"train": parts["train"]}, scale, fixed_epochs=1)
+    for a, b in zip(plain.state_dict().values(), again.state_dict().values()):
+        assert torch.equal(a, b)
+
+
+def test_newest_flag_errors_cover_fit_and_scored_rows_only():
+    df = _table("2016-10-01", "2021-02-01")
+    windows, parts = train_gru.backtest_parts(df)
+    train, copy, shift = train_gru.newest_flag_errors(df, parts)
+    assert len(train) == len(parts["train"]) and len(copy) == len(shift) == len(parts["score"])
+    assert np.isfinite(train).all() and np.isfinite(copy).all()
+    np.testing.assert_allclose(shift * channel_stats(df)["std"]["dst"], copy, rtol=1e-5)
+
+
+def test_loss_option_defaults_to_huber3_and_tags_only_the_variants():
+    assert train_gru.build_parser().parse_args([]).loss == "huber3"
+    assert train_gru.loss_tag("huber3") == ""
+    assert {train_gru.loss_tag("mse"), train_gru.loss_tag("huber10")} == {"_mse", "_hub10"}
+    pred, target = torch.tensor([0.0, 0.0]), torch.tensor([1.0, 8.0])
+    # Huber delta 3 is linear beyond 3, delta 10 and squared error are quadratic up to 8
+    torch.testing.assert_close(train_gru.loss_function("huber3")(pred, target), torch.tensor([0.5, 3 * (8 - 1.5)]))
+    torch.testing.assert_close(train_gru.loss_function("huber10")(pred, target), torch.tensor([0.5, 32.0]))
+    torch.testing.assert_close(train_gru.loss_function("mse")(pred, target), torch.tensor([1.0, 64.0]))
+
+
+def test_default_loss_gives_the_same_model_as_before(monkeypatch):
+    monkeypatch.setattr(train_gru, "MAX_EPOCHS", 2)
+    windows, parts, scale = _small_parts()
+    base, _ = train_gru.train_one(0, windows, parts, scale)
+    named, _ = train_gru.train_one(0, windows, parts, scale, loss="huber3")
+    squared, _ = train_gru.train_one(0, windows, parts, scale, loss="mse")
+    rows = parts["val"]["row"].to_numpy()
+    np.testing.assert_array_equal(train_gru.predict(base, windows, rows), train_gru.predict(named, windows, rows))
+    assert np.isfinite(train_gru.predict(squared, windows, rows)).all()
