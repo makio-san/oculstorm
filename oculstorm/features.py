@@ -22,6 +22,7 @@ TILT_VARIANTS = ("a", "b")  # a: tilt of t and t+1 and |tilt|, b: also its produ
 # Layout of the Dst trend columns (issue 196): t ends them at Dst(t) (production), settled at Dst(t-1),
 # none drops dst_diff1 and dst_diff3.
 DST_TREND_VARIANTS = ("t", "settled", "none")
+SW_END_FEATURES = ("bz_end", "vbs_end", "newell_end", "pressure_end", "bz_slope30", "vbs_slope30")  # issue 190, oculstorm.sw_end
 # IGRF-13 north geomagnetic pole of epoch 2015 (degrees); one fixed pole, the secular drift is second order.
 DIPOLE_POLE_LAT, DIPOLE_POLE_LON = 80.4, -72.6
 # Previous day preconditioning window of issue 186: 24 hours ending PRECONDITION_GAP hours before t
@@ -220,6 +221,7 @@ def build_features(
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
     hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
     precondition: bool = False, dst_trend: str = "t", dst_baseline: bool = False,
+    sw_end: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -294,6 +296,10 @@ def build_features(
     percentile of Dst over the last 27 and 60 days, the 27 day median and Dst(t) minus the 27 day
     quiet level, from the Dst history of the rows (after dst_skip). Not available together with
     newest_dst_error. False, the default, adds nothing.
+    sw_end (issue 190) is a frame indexed by hour with the columns of oculstorm.sw_end.FEATURES
+    (bz_end, vbs_end, newell_end, pressure_end, bz_slope30, vbs_slope30), built from the 5 minute
+    records of hour t only; all six are added at lag 0, and hours the frame does not cover get
+    NaN. None, the default, adds nothing (needs the solar wind).
     """
     if dst_baseline and newest_dst_error is not None:
         raise ValueError("dst_baseline cannot be combined with newest_dst_error")
@@ -317,6 +323,8 @@ def build_features(
         raise ValueError("ring_current cannot be combined with dst_skip or newest_dst_error")
     if dst_skip and newest_dst_error is not None:
         raise ValueError("dst_skip and newest_dst_error cannot be combined")
+    if sw_end is not None and not use_solar_wind:
+        raise ValueError("sw_end needs the solar wind")
     if monitor_position is not None and not use_solar_wind:
         raise ValueError("monitor_position needs the solar wind")
     if timing_robust is not None and timing_robust not in TIMING_VARIANTS:
@@ -350,6 +358,9 @@ def build_features(
     if symh is not None:
         for name in ("symh_end", "symh_slope30"):
             cols[name] = symh[name].reindex(df.index).astype("float64")
+    if sw_end is not None:
+        for name in SW_END_FEATURES:
+            cols[name] = sw_end[name].reindex(df.index).astype("float64")
     if hp30 is not None:
         for name in ("hp30_last", "hp30_max3", "hp30_mean6"):
             cols[name] = hp30[name].reindex(df.index).astype("float64")

@@ -11,7 +11,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
        [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}] [--precondition]
-       [--dst-trend {t,settled,none}] [--dst-baseline]
+       [--dst-trend {t,settled,none}] [--dst-baseline] [--sw-end]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -60,6 +60,11 @@ non-increasing in dst_lag0 (decay toward zero), tag _monod. --max-bin B sets the
 the end of hour SYM-H level relative to the hourly mean and the slope of the last 30 minutes of
 hour t, from the 5 minute OMNI files of 1995 to 2020 (oculstorm.symh, downloaded into data/symh
 and deleted afterwards), and the tag _symh.
+--sw-end (issue 190, off by default, needs --validation-only) adds bz_end, vbs_end, newell_end and
+pressure_end (mean of the last 15 minutes of hour t minus the hourly mean) and bz_slope30 and
+vbs_slope30 (slope of the last 30 minutes), from the 5 minute OMNI records of hour t only
+(oculstorm.sw_end, same files as --symh-trend, downloaded into data/sw_end and deleted afterwards),
+and the tag _swend.
 --monitor-position (issue 135, off by default, needs --validation-only) adds sc_x and sc_rperp,
 the upstream and off Sun-Earth line distance (GSE, Earth radii) of the L1 monitor behind the OMNI
 solar wind of hour t, from the same 5 minute files (oculstorm.monitor_position, downloaded into
@@ -416,6 +421,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="add the upstream and off Sun-Earth line distance of the L1 monitor of hour t (issue 135, needs --validation-only); off by default")
     parser.add_argument("--hp30", action="store_true",
                         help="add the GFZ Hp30 ground activity index of the half hours up to t:30 (issue 136, needs --validation-only); off by default")
+    parser.add_argument("--sw-end", action="store_true",
+                        help="add the end of hour solar wind drivers of the 5 minute OMNI records of hour t (issue 190, needs --validation-only)")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
     parser.add_argument("--backtest-shift", type=int, default=0, metavar="S",
                         help="fit on the train years up to S years before validation and early stop on those S years (0 = off); implies --validation-only")
@@ -471,6 +478,11 @@ def main() -> None:
         parser.error("--symh-trend needs --validation-only; SYM-H is only fetched for the train and validation years")
     if args.symh_trend and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
         parser.error("--symh-trend cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
+    if args.sw_end and not args.validation_only:
+        parser.error("--sw-end needs --validation-only; the 5 minute OMNI files are only fetched for the train and validation years")
+    if args.sw_end and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"
+                        or args.train_inputs != "omni"):
+        parser.error("--sw-end cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag, --driver-block or --train-inputs")
     if args.monitor_position and not args.validation_only:
         parser.error("--monitor-position needs --validation-only; the monitor positions are only fetched for the train and validation years")
     if args.monitor_position and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.train_inputs != "omni"):
@@ -531,6 +543,7 @@ def main() -> None:
     variant += {None: "", "drivers": "_mono", "drivers_dst": "_monod"}[args.monotone]
     variant += f"_mb{args.max_bin}" if args.max_bin != MAX_BIN else ""
     variant += "_symh" if args.symh_trend else ""
+    variant += "_swend" if args.sw_end else ""
     variant += "_pos" if args.monitor_position else ""
     variant += "_hp30" if args.hp30 else ""
     variant += f"_tilt{args.tilt}" if args.tilt else ""
@@ -551,6 +564,13 @@ def main() -> None:
             features["symh"] = symh.hourly_features()
         finally:
             symh.clean()
+    if args.sw_end:
+        from oculstorm import sw_end
+
+        try:
+            features["sw_end"] = sw_end.hourly_features()
+        finally:
+            sw_end.clean()
     if args.monitor_position:
         from oculstorm import monitor_position
 
