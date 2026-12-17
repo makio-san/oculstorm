@@ -2,7 +2,7 @@
 
 Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --ensemble [--out PATH]
-       python scripts/compare_models.py --shrink [--out PATH]
+       python scripts/compare_models.py --shrink [--shrink-bins size|sign] [--out PATH]
        python scripts/compare_models.py --bias-correct [--out PATH]
        python scripts/compare_models.py --anchor-correct [--gate quiet [--ground-cache DIR]] [--out PATH]
        python scripts/compare_models.py --live-replay-anchor [--out PATH]
@@ -23,7 +23,8 @@ weights on one half, scores them on the other (both ways round) and writes --out
 With --shrink (experiment, validation only, issue 32) it multiplies the predicted change of the
 same production models by a factor alpha in causally quiet conditions, cross-fits alpha on the
 two halves of validation and scores it against alpha 1, on clean inputs and on a copy whose
-newest Dst hour carries a real-time like error.
+newest Dst hour carries a real-time like error. With --shrink-bins sign (issue 206) the factor is
+fitted per sign of the predicted change (alpha_down, alpha_up, and a variant with a flat bin).
 
 With --bias-correct (experiment, validation only, issue 60) it subtracts a decaying average of
 the settled errors of the same production models from their forecasts, cross-fits the weight on
@@ -417,6 +418,132 @@ def shrink_experiment(out_path: Path) -> None:
                 for d, v in result["differences"].items():
                     print(f"    {d:<36} MSE {v['mse_change_percent']:+6.2f}% {v['mse_change_percent_ci95']}  "
                           f"RMSE {v['rmse_value']:+.4f} {v['rmse_ci95']}")
+
+
+def sign_shrink_experiment(out_path: Path) -> None:
+    """Validation only (issue 206): cross-fit one shrink factor per sign of the predicted change in the quiet gate."""
+    from oculstorm.data import TEST_START, VAL_START
+    from oculstorm.metrics import skill
+    from oculstorm.shrink import (ERROR_COEFFICIENT, ERROR_MEAN, ERROR_SD, FLAT_EDGE, MIN_FIT_HOURS, QUIET_DST, QUIET_MIN24,
+                                  QUIET_VBS, ar1_error, fit_alpha, fit_sign_alphas, quiet_condition, shrink, sign_bin)
+
+    started = time.time()
+    seed = 32  # the same issue 30 like copy as issue 32
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    error = pd.Series(ar1_error(len(hours), seed), index=hours)
+    inputs = {"clean": None, "perturbed newest Dst hour": error}
+    families = ["gru", "xgboost"]
+    quiet_name = "causal quiet condition (the shrunk hours)"
+    results = {}
+    for input_name, dst_error in inputs.items():
+        frame = validation_predictions(dst_error)
+        frame["quiet"] = quiet_condition(frame["dst_lag0"], frame["dst_min24"], frame["vbs_mean3"])
+        halves = {"2017-2018": frame[frame.index < "2019-01-01"], "2019-2020": frame[frame.index >= "2019-01-01"]}
+        folds, held_out = {}, []
+        for fit_name, score_name in [("2017-2018", "2019-2020"), ("2019-2020", "2017-2018")]:
+            fit, held = halves[fit_name], halves[score_name].copy()
+            fold = {"fit_hours_quiet": int(fit["quiet"].sum()), "n_hours_scored": len(held), "alpha_single": {}, "alpha_s1": {},
+                    "alpha_s2": {}}
+            for m in families:
+                change = fit[m] - fit["dst_lag0"]
+                single = fit_alpha(fit["observed"], fit["dst_lag0"], change, fit["quiet"])
+                s1 = fit_sign_alphas(fit["observed"], fit["dst_lag0"], change, fit["quiet"])
+                s2 = fit_sign_alphas(fit["observed"], fit["dst_lag0"], change, fit["quiet"], flat=True)
+                held_change = held[m] - held["dst_lag0"]
+                held[f"{m} single alpha"] = shrink(held["dst_lag0"], held_change, single, held["quiet"])
+                held[f"{m} S1"] = shrink(held["dst_lag0"], held_change, s1, held["quiet"])
+                held[f"{m} S2"] = shrink(held["dst_lag0"], held_change, s2, held["quiet"])
+                fold["alpha_single"][m] = round(single, 4)
+                fold["alpha_s1"][m] = {b: round(a, 4) for b, a in s1.items()}
+                fold["alpha_s2"][m] = {b: round(a, 4) for b, a in s2.items()}
+            held_out.append(held)
+            folds[f"fit {fit_name}, score {score_name}"] = fold
+        pooled = pd.concat(held_out).sort_index()
+        assert pooled.index.max() < pd.Timestamp(TEST_START) and len(pooled) == len(frame)
+
+        y, quiet = pooled["observed"].to_numpy(), pooled["quiet"].to_numpy()
+        block = {"n_hours": len(pooled), "n_hours_quiet_condition": int(quiet.sum()), "folds": folds, "gated_hours_by_sign": {},
+                 "scores_vs_production": {}, "scores_vs_single_alpha": {}, "skill_vs_persistence": {}, "promising": {}}
+        for m in families:
+            change = (pooled[m] - pooled["dst_lag0"]).to_numpy()
+            by_sign = {}
+            for name, bins in [("S1", sign_bin(change)), ("S2", sign_bin(change, flat=True))]:
+                by_sign[name] = {}
+                for b in sorted(set(bins)):
+                    sel = quiet & (bins == b)
+                    by_sign[name][b] = {
+                        "hours": int(sel.sum()), "share": round(float(sel.sum() / quiet.sum()), 4),
+                        "mean_observed_change": round(float(np.mean(y[sel] - pooled["dst_lag0"].to_numpy()[sel])), 3),
+                        "mse": {v: round(float(np.mean((y[sel] - pooled[v].to_numpy()[sel]) ** 2)), 3)
+                                for v in ["persistence", m, f"{m} single alpha", f"{m} {name}"]},
+                    }
+            block["gated_hours_by_sign"][m] = by_sign
+            variants = [m, f"{m} single alpha", f"{m} S1", f"{m} S2"]
+            scores = score(pooled, ["persistence", *variants], reference=m, extra={quiet_name: quiet})
+            block["scores_vs_production"][m] = scores
+            block["scores_vs_single_alpha"][m] = score(pooled, [f"{m} single alpha", f"{m} S1", f"{m} S2"],
+                                                       reference=f"{m} single alpha", extra={quiet_name: quiet})
+            block["skill_vs_persistence"][m] = {
+                regime: {v: round(skill(y[mask], pooled[v].to_numpy()[mask], pooled["persistence"].to_numpy()[mask]), 4) for v in variants}
+                for regime, mask in [*((r, f(y)) for r, f in REGIMES.items()), (quiet_name, quiet)] if mask.any()
+            }
+            for v in variants[1:]:
+                d_all = scores["all"]["differences"][f"{v} minus {m}"]
+                d_storm = scores["storm (Dst <= -50)"]["differences"][f"{v} minus {m}"]
+                overall = d_all["mse_change_percent"] <= -2 and d_all["rmse_ci95"][1] < 0
+                storm = d_storm["mse_change_percent"] <= -3 and d_storm["rmse_ci95"][1] < 0 and d_all["mse_change_percent"] <= 1
+                block["promising"][v] = bool(overall or storm)
+        results[input_name] = block
+
+    report = {
+        "issue": 206,
+        "experiment": "sign dependent shrink of the predicted change in the quiet gate: forecast = Dst(t) + alpha_sign * change",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used",
+        "quiet_condition": f"dst_lag0 > {QUIET_DST:g} and dst_min24 > {QUIET_MIN24:g} and vbs_mean3 < {QUIET_VBS:g}, from the inputs as "
+                           "the model saw them at t (on the copy from the perturbed newest hour); alpha = 1 outside it",
+        "variants": {
+            "single alpha": "issue 32: one alpha in the quiet gate",
+            "S1": "alpha_down for predicted change < 0, alpha_up for change >= 0, in the quiet gate",
+            "S2": f"S1 with a third bin flat for |change| <= {FLAT_EDGE:g} nT",
+        },
+        "sign_source": "forecast minus dst_lag0 at t, as the model saw dst_lag0; never the target",
+        "alpha": f"least squares on the gated hours of each bin of the fitting half, clipped to [0, 1]; 1 with fewer than {MIN_FIT_HOURS} hours",
+        "cross_fit": "fit 2017 to 2018 and score 2019 to 2020, then the reverse; scores are on the pooled out of fold hours",
+        "inputs": {
+            "clean": "validation as it is",
+            "perturbed newest Dst hour": f"issue 30 copy: Dst(t) + e(t) as the newest hour of every forecast, e an AR(1) series with mean "
+                                         f"{ERROR_MEAN:g} nT, standard deviation {ERROR_SD:g} nT, coefficient {ERROR_COEFFICIENT:g}, seed {seed}; "
+                                         "earlier hours and the target are clean",
+            "not_run": "issue 124 live statistics copy: its generator (oculstorm.augment.live_newest_error) is not on main",
+        },
+        "scoring_regimes": "by the observed target Dst, as in oculstorm.metrics.REGIMES, plus the causal quiet condition",
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired against production (alpha 1) and against the single alpha",
+                      "block_hours": 168, "resamples": 2000, "seed": 0},
+        "promising_bar": "retrain policy on the pooled out of fold hours against production: overall MSE at least 2% lower, or storm "
+                         "MSE at least 3% lower with overall at most 1% higher, intervals excluding zero",
+        "results": results,
+    }
+    report["seconds"] = round(time.time() - started)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+
+    for input_name, block in results.items():
+        print(f"\n== {input_name}: {block['n_hours']:,} hours, {block['n_hours_quiet_condition']:,} in the quiet condition")
+        for name, fold in block["folds"].items():
+            print(f"  {name}: single {fold['alpha_single']}  S1 {fold['alpha_s1']}  S2 {fold['alpha_s2']}")
+        for m in families:
+            print(f"  {m} gated hours by sign: {block['gated_hours_by_sign'][m]}")
+            for key in ("scores_vs_production", "scores_vs_single_alpha"):
+                for regime, result in block[key][m].items():
+                    if not result["n_hours"]:
+                        continue
+                    print(f"  [{key}] {regime} ({result['n_hours']:,} h): " + "  ".join(f"{k} {r['value']:.3f}" for k, r in result["rmse"].items()))
+                    for d, v in result["differences"].items():
+                        print(f"    {d:<40} MSE {v['mse_change_percent']:+6.2f}% {v['mse_change_percent_ci95']}  "
+                              f"RMSE {v['rmse_value']:+.4f} {v['rmse_ci95']}")
+        print(f"  promising {block['promising']}")
 
 
 def bias_experiment(out_path: Path) -> None:
@@ -2400,6 +2527,7 @@ def main() -> None:
     parser.add_argument("--storm-weight", type=float, help="also compare the storm-weighted runs with this weight")
     parser.add_argument("--ensemble", action="store_true", help="validation only: fit and score GRU plus XGBoost weights at 1 hour")
     parser.add_argument("--shrink", action="store_true", help="validation only: cross-fit a shrink factor for the predicted change in quiet conditions at 1 hour")
+    parser.add_argument("--shrink-bins", choices=["size", "sign"], default="size", help="with --shrink: size runs issue 32 (one alpha and |change| bins), sign runs issue 206 (alpha_down and alpha_up, with and without a flat bin)")
     parser.add_argument("--bias-correct", action="store_true", help="validation only: cross-fit a decaying average bias correction of the forecasts at 1 hour")
     parser.add_argument("--anchor-correct", action="store_true", help="validation only: correct the unsettled newest Dst hour by the error predicted from past revisions at 1 hour")
     parser.add_argument("--gate", choices=GATES, default="none", help="with --anchor-correct: quiet uses the newest hour remedies only in the causal quiet condition of issue 32 (issue 157, validation only, downloads USGS ground data)")
@@ -2417,6 +2545,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
+        return
+    if args.shrink and args.shrink_bins == "sign":
+        sign_shrink_experiment(args.out or REPORTS / "experiments" / "206-sign-shrink.json")
         return
     if args.shrink:
         shrink_experiment(args.out or REPORTS / "experiments" / "32-shrink.json")
