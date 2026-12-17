@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 
 from oculstorm.features import build_features
-from oculstorm.shrink import BINS, ar1_error, change_bin, fit_alpha, fit_bin_alphas, least_squares_alpha, quiet_condition, shrink
+from oculstorm.shrink import (BINS, SIGN_BINS, SIGN_BINS_FLAT, ar1_error, change_bin, fit_alpha, fit_bin_alphas, fit_sign_alphas,
+                              least_squares_alpha, quiet_condition, shrink, sign_bin)
 
 SPEC = importlib.util.spec_from_file_location("compare_models_shrink", Path(__file__).resolve().parent.parent / "scripts" / "compare_models.py")
 compare_models = importlib.util.module_from_spec(SPEC)
@@ -60,6 +61,24 @@ def test_bin_alphas_follow_the_absolute_predicted_change():
     assert np.allclose(shrink(np.zeros(4000), change, alphas, np.ones(4000, dtype=bool)), y)
 
 
+def test_sign_bins_follow_the_sign_of_the_predicted_change():
+    change = [-3.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0]
+    assert list(sign_bin(change)) == ["down", "down", "down", "up", "up", "up", "up"]
+    assert list(sign_bin(change, flat=True)) == ["down", "flat", "flat", "flat", "flat", "flat", "up"]
+    rng = np.random.default_rng(3)
+    change = rng.normal(scale=3, size=4000)
+    y = np.where(change < 0, 0.1 * change, 0.8 * change)
+    quiet = np.ones(4000, dtype=bool)
+    alphas = fit_sign_alphas(y, np.zeros(4000), change, quiet)
+    assert set(alphas) == set(SIGN_BINS)
+    assert abs(alphas["down"] - 0.1) < 1e-9 and abs(alphas["up"] - 0.8) < 1e-9
+    assert np.allclose(shrink(np.zeros(4000), change, alphas, quiet), y)
+    flat = fit_sign_alphas(y, np.zeros(4000), change, quiet, flat=True)
+    assert set(flat) == set(SIGN_BINS_FLAT)
+    # outside the quiet hours the full change is kept whatever the sign
+    assert list(shrink([0.0, 0.0], [-2.0, 2.0], {"down": 0.0, "up": 0.5}, [False, True])) == [-2.0, 1.0]
+
+
 def test_shrink_leaves_the_other_hours_alone():
     base, change = np.array([1.0, 1.0]), np.array([4.0, 4.0])
     assert list(shrink(base, change, 0.5, [True, False])) == [3.0, 5.0]
@@ -92,3 +111,4 @@ def test_newest_hour_features_equal_a_table_with_only_that_hour_changed():
 def test_shrink_is_off_by_default():
     parser_source = (Path(compare_models.__file__)).read_text()
     assert 'add_argument("--shrink", action="store_true"' in parser_source
+    assert 'add_argument("--shrink-bins", choices=["size", "sign"], default="size"' in parser_source
