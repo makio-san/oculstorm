@@ -1,0 +1,3907 @@
+{
+ "issue": 197,
+ "title": "Online quantile tracking of the 80% GRU error band with delayed settled feedback",
+ "split": "static band, starting edges and eta chosen on validation 2017-01-01 .. 2018-12-31; scored on 2019-01-01 .. 2020-12-31; the 2017 to 2020 table compares with the production band of docs/error_bands.json (fitted in sample on 2017 to 2020); no training; nothing from 2021 onwards is read",
+ "command": "python -m oculstorm.conformal",
+ "configuration": {
+  "base_forecast": "production 1 hour GRU, mean of models/gru_dst_1h_seed*.pt, via scripts/compare_models.py validation_predictions",
+  "band": "80%: alpha 0.1 per side, lower and upper offsets tracked separately",
+  "update": "q_high += eta * (miss_above - alpha); q_low -= eta * (miss_below - alpha)",
+  "delay_hours": 2,
+  "etas_nT": [
+   0.05,
+   0.2,
+   0.5
+  ],
+  "variants": {
+   "plain": "offsets start at the static quiet q10 and q90 fitted on 2017 to 2018, no regime base",
+   "regime": "static regime band (issue-time Dst) plus a tracked shift per side starting at 0",
+   "avg": "equal weight average of the edges of the three etas"
+  },
+  "eta_rule": "per variant, among the bands with 2017 to 2018 coverage within 75% to 85% on all three scenarios, the lowest clean interval score; if none, the smallest worst coverage gap",
+  "scenarios": {
+   "a_clean": "OMNI inputs as they are",
+   "b_newest_error": "issue 30 newest hour Dst error, AR(1) mean -3.0 sd 4.0 coef 0.6, seed 12345, seen by the GRU and by the regime pick",
+   "c_newest_error_m4.7": "same with mean -4.7 sd 4.0, seed 12345"
+  },
+  "regimes_scored": "by the observed Dst of the target hour: all, quiet (> -50), storm (<= -50), intense (<= -100)",
+  "interval_score": "Winkler: width + 10 * distance outside the band",
+  "static_fit_2017_2018": [
+   {
+    "name": "quiet",
+    "label": "Dst > -50 nT",
+    "above": -50,
+    "hours": 17208,
+    "q10": -2.96,
+    "q90": 3.11
+   },
+   {
+    "name": "storm",
+    "label": "-100 < Dst <= -50 nT",
+    "above": -100,
+    "hours": 277,
+    "q10": -6.07,
+    "q90": 7.47
+   },
+   {
+    "name": "intense",
+    "label": "Dst <= -100 nT",
+    "above": null,
+    "hours": 35,
+    "q10": -15.61,
+    "q90": 14.99
+   }
+  ]
+ },
+ "chosen": {
+  "plain": "plain_avg",
+  "regime": "regime_avg"
+ },
+ "summary_scored_2019_2020": {
+  "a_clean": {
+   "static_fit_2017_2018": {
+    "all": {
+     "coverage": 0.8583,
+     "above": 0.0612,
+     "below": 0.0804,
+     "mean_width": 6.091,
+     "interval_score": 8.148
+    },
+    "storm": {
+     "coverage": 0.64,
+     "above": 0.02,
+     "below": 0.34,
+     "mean_width": 10.701,
+     "interval_score": 20.882
+    }
+   },
+   "plain_avg": {
+    "all": {
+     "coverage": 0.8047,
+     "above": 0.097,
+     "below": 0.0983,
+     "mean_width": 5.241,
+     "interval_score": 7.967
+    },
+    "storm": {
+     "coverage": 0.62,
+     "above": 0.04,
+     "below": 0.34,
+     "mean_width": 6.558,
+     "interval_score": 18.149
+    }
+   },
+   "regime_avg": {
+    "all": {
+     "coverage": 0.8044,
+     "above": 0.0973,
+     "below": 0.0983,
+     "mean_width": 5.25,
+     "interval_score": 7.971
+    },
+    "storm": {
+     "coverage": 0.66,
+     "above": 0.02,
+     "below": 0.32,
+     "mean_width": 11.089,
+     "interval_score": 20.195
+    }
+   }
+  },
+  "b_newest_error": {
+   "static_fit_2017_2018": {
+    "all": {
+     "coverage": 0.3638,
+     "above": 0.5275,
+     "below": 0.1086,
+     "mean_width": 6.102,
+     "interval_score": 31.212
+    },
+    "storm": {
+     "coverage": 0.82,
+     "above": 0.04,
+     "below": 0.14,
+     "mean_width": 11.747,
+     "interval_score": 20.588
+    }
+   },
+   "plain_avg": {
+    "all": {
+     "coverage": 0.8015,
+     "above": 0.0995,
+     "below": 0.099,
+     "mean_width": 13.334,
+     "interval_score": 18.242
+    },
+    "storm": {
+     "coverage": 0.78,
+     "above": 0.02,
+     "below": 0.2,
+     "mean_width": 13.305,
+     "interval_score": 22.114
+    }
+   },
+   "regime_avg": {
+    "all": {
+     "coverage": 0.8015,
+     "above": 0.0996,
+     "below": 0.0989,
+     "mean_width": 13.352,
+     "interval_score": 18.255
+    },
+    "storm": {
+     "coverage": 0.84,
+     "above": 0.02,
+     "below": 0.14,
+     "mean_width": 18.924,
+     "interval_score": 25.369
+    }
+   }
+  },
+  "c_newest_error_m4.7": {
+   "static_fit_2017_2018": {
+    "all": {
+     "coverage": 0.2718,
+     "above": 0.6734,
+     "below": 0.0548,
+     "mean_width": 6.112,
+     "interval_score": 41.525
+    },
+    "storm": {
+     "coverage": 0.68,
+     "above": 0.2,
+     "below": 0.12,
+     "mean_width": 12.345,
+     "interval_score": 20.517
+    }
+   },
+   "plain_avg": {
+    "all": {
+     "coverage": 0.8022,
+     "above": 0.0992,
+     "below": 0.0986,
+     "mean_width": 13.26,
+     "interval_score": 18.142
+    },
+    "storm": {
+     "coverage": 0.74,
+     "above": 0.02,
+     "below": 0.24,
+     "mean_width": 13.275,
+     "interval_score": 22.587
+    }
+   },
+   "regime_avg": {
+    "all": {
+     "coverage": 0.8023,
+     "above": 0.0991,
+     "below": 0.0987,
+     "mean_width": 13.283,
+     "interval_score": 18.16
+    },
+    "storm": {
+     "coverage": 0.84,
+     "above": 0.02,
+     "below": 0.14,
+     "mean_width": 19.447,
+     "interval_score": 25.93
+    }
+   }
+  }
+ },
+ "summary_full_2017_2020": {
+  "a_clean": {
+   "static_production": {
+    "all": {
+     "coverage": 0.8,
+     "above": 0.1002,
+     "below": 0.0997,
+     "mean_width": 5.664,
+     "interval_score": 9.184
+    },
+    "storm": {
+     "coverage": 0.6409,
+     "above": 0.0691,
+     "below": 0.2901,
+     "mean_width": 12.91,
+     "interval_score": 29.281
+    }
+   },
+   "plain_avg": {
+    "all": {
+     "coverage": 0.8045,
+     "above": 0.097,
+     "below": 0.0985,
+     "mean_width": 5.806,
+     "interval_score": 9.141
+    },
+    "storm": {
+     "coverage": 0.5359,
+     "above": 0.1354,
+     "below": 0.3287,
+     "mean_width": 8.193,
+     "interval_score": 31.569
+    }
+   },
+   "regime_avg": {
+    "all": {
+     "coverage": 0.8043,
+     "above": 0.0972,
+     "below": 0.0985,
+     "mean_width": 5.834,
+     "interval_score": 9.089
+    },
+    "storm": {
+     "coverage": 0.7099,
+     "above": 0.047,
+     "below": 0.2431,
+     "mean_width": 14.721,
+     "interval_score": 28.243
+    }
+   }
+  },
+  "b_newest_error": {
+   "static_production": {
+    "all": {
+     "coverage": 0.3317,
+     "above": 0.5494,
+     "below": 0.1189,
+     "mean_width": 5.69,
+     "interval_score": 33.366
+    },
+    "storm": {
+     "coverage": 0.6547,
+     "above": 0.1575,
+     "below": 0.1878,
+     "mean_width": 13.534,
+     "interval_score": 30.669
+    }
+   },
+   "plain_avg": {
+    "all": {
+     "coverage": 0.8,
+     "above": 0.1012,
+     "below": 0.0988,
+     "mean_width": 13.611,
+     "interval_score": 18.824
+    },
+    "storm": {
+     "coverage": 0.6602,
+     "above": 0.1077,
+     "below": 0.232,
+     "mean_width": 15.11,
+     "interval_score": 30.475
+    }
+   },
+   "regime_avg": {
+    "all": {
+     "coverage": 0.7999,
+     "above": 0.1011,
+     "below": 0.099,
+     "mean_width": 13.636,
+     "interval_score": 18.821
+    },
+    "storm": {
+     "coverage": 0.8315,
+     "above": 0.0276,
+     "below": 0.1409,
+     "mean_width": 22.186,
+     "interval_score": 30.895
+    }
+   }
+  },
+  "c_newest_error_m4.7": {
+   "static_production": {
+    "all": {
+     "coverage": 0.2484,
+     "above": 0.6909,
+     "below": 0.0607,
+     "mean_width": 5.708,
+     "interval_score": 43.808
+    },
+    "storm": {
+     "coverage": 0.6326,
+     "above": 0.2486,
+     "below": 0.1188,
+     "mean_width": 13.929,
+     "interval_score": 31.662
+    }
+   },
+   "plain_avg": {
+    "all": {
+     "coverage": 0.8004,
+     "above": 0.1016,
+     "below": 0.0981,
+     "mean_width": 13.55,
+     "interval_score": 18.752
+    },
+    "storm": {
+     "coverage": 0.6575,
+     "above": 0.105,
+     "below": 0.2376,
+     "mean_width": 15.078,
+     "interval_score": 30.783
+    }
+   },
+   "regime_avg": {
+    "all": {
+     "coverage": 0.8008,
+     "above": 0.1012,
+     "below": 0.098,
+     "mean_width": 13.583,
+     "interval_score": 18.757
+    },
+    "storm": {
+     "coverage": 0.8425,
+     "above": 0.0276,
+     "below": 0.1298,
+     "mean_width": 22.49,
+     "interval_score": 31.197
+    }
+   }
+  }
+ },
+ "paired_differences": {
+  "scored_2019_2020": {
+   "a_clean": {
+    "plain_avg minus static_fit_2017_2018": {
+     "all": {
+      "interval_score": {
+       "value": -0.181,
+       "ci95": [
+        -0.235,
+        -0.129
+       ]
+      },
+      "mean_width": {
+       "value": -0.85,
+       "ci95": [
+        -0.959,
+        -0.744
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": -2.733,
+       "ci95": [
+        -4.937,
+        0.998
+       ]
+      },
+      "mean_width": {
+       "value": -4.144,
+       "ci95": [
+        -5.293,
+        -2.896
+       ]
+      }
+     }
+    },
+    "regime_avg minus static_fit_2017_2018": {
+     "all": {
+      "interval_score": {
+       "value": -0.177,
+       "ci95": [
+        -0.231,
+        -0.126
+       ]
+      },
+      "mean_width": {
+       "value": -0.842,
+       "ci95": [
+        -0.952,
+        -0.735
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": -0.687,
+       "ci95": [
+        -1.748,
+        0.14
+       ]
+      },
+      "mean_width": {
+       "value": 0.388,
+       "ci95": [
+        -0.264,
+        0.774
+       ]
+      }
+     }
+    }
+   },
+   "b_newest_error": {
+    "plain_avg minus static_fit_2017_2018": {
+     "all": {
+      "interval_score": {
+       "value": -12.97,
+       "ci95": [
+        -13.603,
+        -12.379
+       ]
+      },
+      "mean_width": {
+       "value": 7.232,
+       "ci95": [
+        7.116,
+        7.361
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": 1.525,
+       "ci95": [
+        -0.306,
+        4.293
+       ]
+      },
+      "mean_width": {
+       "value": 1.558,
+       "ci95": [
+        0.513,
+        2.718
+       ]
+      }
+     }
+    },
+    "regime_avg minus static_fit_2017_2018": {
+     "all": {
+      "interval_score": {
+       "value": -12.957,
+       "ci95": [
+        -13.59,
+        -12.358
+       ]
+      },
+      "mean_width": {
+       "value": 7.25,
+       "ci95": [
+        7.135,
+        7.381
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": 4.781,
+       "ci95": [
+        1.667,
+        6.791
+       ]
+      },
+      "mean_width": {
+       "value": 7.176,
+       "ci95": [
+        6.749,
+        7.654
+       ]
+      }
+     }
+    }
+   },
+   "c_newest_error_m4.7": {
+    "plain_avg minus static_fit_2017_2018": {
+     "all": {
+      "interval_score": {
+       "value": -23.383,
+       "ci95": [
+        -24.27,
+        -22.498
+       ]
+      },
+      "mean_width": {
+       "value": 7.148,
+       "ci95": [
+        7.029,
+        7.281
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": 2.071,
+       "ci95": [
+        -0.785,
+        5.733
+       ]
+      },
+      "mean_width": {
+       "value": 0.93,
+       "ci95": [
+        0.232,
+        1.895
+       ]
+      }
+     }
+    },
+    "regime_avg minus static_fit_2017_2018": {
+     "all": {
+      "interval_score": {
+       "value": -23.365,
+       "ci95": [
+        -24.249,
+        -22.476
+       ]
+      },
+      "mean_width": {
+       "value": 7.171,
+       "ci95": [
+        7.054,
+        7.302
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": 5.413,
+       "ci95": [
+        2.252,
+        8.933
+       ]
+      },
+      "mean_width": {
+       "value": 7.102,
+       "ci95": [
+        6.667,
+        7.594
+       ]
+      }
+     }
+    }
+   }
+  },
+  "full_2017_2020": {
+   "a_clean": {
+    "plain_avg minus static_production": {
+     "all": {
+      "interval_score": {
+       "value": -0.043,
+       "ci95": [
+        -0.092,
+        0.012
+       ]
+      },
+      "mean_width": {
+       "value": 0.142,
+       "ci95": [
+        0.015,
+        0.267
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": 2.288,
+       "ci95": [
+        -0.724,
+        5.01
+       ]
+      },
+      "mean_width": {
+       "value": -4.717,
+       "ci95": [
+        -6.311,
+        -2.67
+       ]
+      }
+     }
+    },
+    "regime_avg minus static_production": {
+     "all": {
+      "interval_score": {
+       "value": -0.095,
+       "ci95": [
+        -0.14,
+        -0.056
+       ]
+      },
+      "mean_width": {
+       "value": 0.17,
+       "ci95": [
+        0.047,
+        0.291
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": -1.039,
+       "ci95": [
+        -2.317,
+        -0.208
+       ]
+      },
+      "mean_width": {
+       "value": 1.812,
+       "ci95": [
+        1.243,
+        2.32
+       ]
+      }
+     }
+    }
+   },
+   "b_newest_error": {
+    "plain_avg minus static_production": {
+     "all": {
+      "interval_score": {
+       "value": -14.543,
+       "ci95": [
+        -15.03,
+        -14.041
+       ]
+      },
+      "mean_width": {
+       "value": 7.921,
+       "ci95": [
+        7.831,
+        8.038
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": -0.194,
+       "ci95": [
+        -2.317,
+        1.95
+       ]
+      },
+      "mean_width": {
+       "value": 1.576,
+       "ci95": [
+        -0.044,
+        3.616
+       ]
+      }
+     }
+    },
+    "regime_avg minus static_production": {
+     "all": {
+      "interval_score": {
+       "value": -14.545,
+       "ci95": [
+        -15.028,
+        -14.037
+       ]
+      },
+      "mean_width": {
+       "value": 7.946,
+       "ci95": [
+        7.863,
+        8.053
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": 0.226,
+       "ci95": [
+        -1.713,
+        2.151
+       ]
+      },
+      "mean_width": {
+       "value": 8.652,
+       "ci95": [
+        8.17,
+        9.053
+       ]
+      }
+     }
+    }
+   },
+   "c_newest_error_m4.7": {
+    "plain_avg minus static_production": {
+     "all": {
+      "interval_score": {
+       "value": -25.056,
+       "ci95": [
+        -25.771,
+        -24.329
+       ]
+      },
+      "mean_width": {
+       "value": 7.842,
+       "ci95": [
+        7.751,
+        7.959
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": -0.879,
+       "ci95": [
+        -3.366,
+        1.776
+       ]
+      },
+      "mean_width": {
+       "value": 1.148,
+       "ci95": [
+        -0.398,
+        3.069
+       ]
+      }
+     }
+    },
+    "regime_avg minus static_production": {
+     "all": {
+      "interval_score": {
+       "value": -25.051,
+       "ci95": [
+        -25.77,
+        -24.331
+       ]
+      },
+      "mean_width": {
+       "value": 7.875,
+       "ci95": [
+        7.792,
+        7.981
+       ]
+      }
+     },
+     "storm": {
+      "interval_score": {
+       "value": -0.465,
+       "ci95": [
+        -2.765,
+        2.282
+       ]
+      },
+      "mean_width": {
+       "value": 8.561,
+       "ci95": [
+        8.146,
+        8.919
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ "bands": {
+  "fit_2017_2018": {
+   "a_clean": {
+    "plain_eta0.05": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.8008,
+      "above": 0.0993,
+      "below": 0.0999,
+      "mean_width": 6.262,
+      "interval_score": 10.388,
+      "lowest_monthly_coverage": 0.7514,
+      "lowest_month": "2017-09"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8071,
+      "above": 0.0978,
+      "below": 0.0951,
+      "mean_width": 6.246,
+      "interval_score": 9.941
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.4551,
+      "above": 0.1827,
+      "below": 0.3622,
+      "mean_width": 7.121,
+      "interval_score": 35.025
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3143,
+      "above": 0.2571,
+      "below": 0.4286,
+      "mean_width": 7.087,
+      "interval_score": 63.798
+     }
+    },
+    "plain_eta0.2": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.8,
+      "above": 0.0999,
+      "below": 0.1001,
+      "mean_width": 6.306,
+      "interval_score": 10.383,
+      "lowest_monthly_coverage": 0.7755,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8054,
+      "above": 0.0988,
+      "below": 0.0958,
+      "mean_width": 6.275,
+      "interval_score": 9.948
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.5032,
+      "above": 0.1603,
+      "below": 0.3365,
+      "mean_width": 8.055,
+      "interval_score": 34.382
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3143,
+      "above": 0.2571,
+      "below": 0.4286,
+      "mean_width": 8.384,
+      "interval_score": 60.882
+     }
+    },
+    "plain_eta0.5": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.8001,
+      "above": 0.0999,
+      "below": 0.1001,
+      "mean_width": 6.546,
+      "interval_score": 10.395,
+      "lowest_monthly_coverage": 0.7876,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.804,
+      "above": 0.0995,
+      "below": 0.0965,
+      "mean_width": 6.479,
+      "interval_score": 9.996
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.5833,
+      "above": 0.1218,
+      "below": 0.2949,
+      "mean_width": 10.19,
+      "interval_score": 32.352
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3714,
+      "above": 0.2286,
+      "below": 0.4,
+      "mean_width": 10.584,
+      "interval_score": 56.11
+     }
+    },
+    "plain_avg": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.8043,
+      "above": 0.097,
+      "below": 0.0987,
+      "mean_width": 6.371,
+      "interval_score": 10.317,
+      "lowest_monthly_coverage": 0.7755,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8094,
+      "above": 0.0961,
+      "below": 0.0945,
+      "mean_width": 6.333,
+      "interval_score": 9.893
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.5224,
+      "above": 0.1506,
+      "below": 0.3269,
+      "mean_width": 8.455,
+      "interval_score": 33.72
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3143,
+      "above": 0.2571,
+      "below": 0.4286,
+      "mean_width": 8.685,
+      "interval_score": 60.136
+     }
+    },
+    "regime_eta0.05": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.8008,
+      "above": 0.0993,
+      "below": 0.0999,
+      "mean_width": 6.309,
+      "interval_score": 10.256,
+      "lowest_monthly_coverage": 0.7608,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8027,
+      "above": 0.1,
+      "below": 0.0973,
+      "mean_width": 6.16,
+      "interval_score": 9.902
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6955,
+      "above": 0.0609,
+      "below": 0.2436,
+      "mean_width": 14.544,
+      "interval_score": 29.766
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.0571,
+      "below": 0.1714,
+      "mean_width": 28.949,
+      "interval_score": 36.446
+     }
+    },
+    "regime_eta0.2": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.8,
+      "above": 0.0999,
+      "below": 0.1001,
+      "mean_width": 6.366,
+      "interval_score": 10.265,
+      "lowest_monthly_coverage": 0.7782,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8017,
+      "above": 0.1007,
+      "below": 0.0976,
+      "mean_width": 6.209,
+      "interval_score": 9.912
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.7083,
+      "above": 0.0545,
+      "below": 0.2372,
+      "mean_width": 15.027,
+      "interval_score": 29.761
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.0571,
+      "below": 0.1714,
+      "mean_width": 29.62,
+      "interval_score": 36.39
+     }
+    },
+    "regime_eta0.5": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.8001,
+      "above": 0.0999,
+      "below": 0.1001,
+      "mean_width": 6.582,
+      "interval_score": 10.3,
+      "lowest_monthly_coverage": 0.789,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8011,
+      "above": 0.1008,
+      "below": 0.0981,
+      "mean_width": 6.405,
+      "interval_score": 9.956
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.7436,
+      "above": 0.0481,
+      "below": 0.2083,
+      "mean_width": 16.34,
+      "interval_score": 29.261
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.8,
+      "above": 0.0571,
+      "below": 0.1429,
+      "mean_width": 31.049,
+      "interval_score": 36.433
+     }
+    },
+    "regime_avg": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.8042,
+      "above": 0.097,
+      "below": 0.0988,
+      "mean_width": 6.419,
+      "interval_score": 10.209,
+      "lowest_monthly_coverage": 0.7796,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8057,
+      "above": 0.0979,
+      "below": 0.0964,
+      "mean_width": 6.258,
+      "interval_score": 9.858
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.7179,
+      "above": 0.0513,
+      "below": 0.2308,
+      "mean_width": 15.304,
+      "interval_score": 29.532
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.0571,
+      "below": 0.1714,
+      "mean_width": 29.872,
+      "interval_score": 36.353
+     }
+    },
+    "static_fit_2017_2018": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7998,
+      "above": 0.1001,
+      "below": 0.1002,
+      "mean_width": 6.237,
+      "interval_score": 10.305,
+      "lowest_monthly_coverage": 0.6764,
+      "lowest_month": "2017-09"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8021,
+      "above": 0.1006,
+      "below": 0.0973,
+      "mean_width": 6.099,
+      "interval_score": 9.94
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6699,
+      "above": 0.0705,
+      "below": 0.2596,
+      "mean_width": 13.85,
+      "interval_score": 30.465
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7429,
+      "above": 0.0857,
+      "below": 0.1714,
+      "mean_width": 28.163,
+      "interval_score": 36.093
+     }
+    },
+    "static_production": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7695,
+      "above": 0.1209,
+      "below": 0.1095,
+      "mean_width": 5.737,
+      "interval_score": 10.349,
+      "lowest_monthly_coverage": 0.6583,
+      "lowest_month": "2017-09"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7719,
+      "above": 0.1217,
+      "below": 0.1064,
+      "mean_width": 5.599,
+      "interval_score": 9.981
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.641,
+      "above": 0.0769,
+      "below": 0.2821,
+      "mean_width": 13.352,
+      "interval_score": 30.621
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7429,
+      "above": 0.0857,
+      "below": 0.1714,
+      "mean_width": 28.08,
+      "interval_score": 36.108
+     }
+    }
+   },
+   "b_newest_error": {
+    "plain_eta0.05": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7922,
+      "above": 0.1075,
+      "below": 0.1003,
+      "mean_width": 13.722,
+      "interval_score": 19.518,
+      "lowest_monthly_coverage": 0.621,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7953,
+      "above": 0.107,
+      "below": 0.0976,
+      "mean_width": 13.709,
+      "interval_score": 19.283
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6186,
+      "above": 0.1314,
+      "below": 0.25,
+      "mean_width": 14.426,
+      "interval_score": 32.516
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 14.25,
+      "interval_score": 52.039
+     }
+    },
+    "plain_eta0.2": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7982,
+      "above": 0.1018,
+      "below": 0.1001,
+      "mean_width": 13.879,
+      "interval_score": 19.442,
+      "lowest_monthly_coverage": 0.7473,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8011,
+      "above": 0.1013,
+      "below": 0.0976,
+      "mean_width": 13.855,
+      "interval_score": 19.215
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6346,
+      "above": 0.1282,
+      "below": 0.2372,
+      "mean_width": 15.213,
+      "interval_score": 31.958
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 15.201,
+      "interval_score": 49.768
+     }
+    },
+    "plain_eta0.5": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7993,
+      "above": 0.1006,
+      "below": 0.1001,
+      "mean_width": 14.066,
+      "interval_score": 19.531,
+      "lowest_monthly_coverage": 0.7782,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8015,
+      "above": 0.1004,
+      "below": 0.0982,
+      "mean_width": 14.021,
+      "interval_score": 19.317
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6763,
+      "above": 0.1154,
+      "below": 0.2083,
+      "mean_width": 16.558,
+      "interval_score": 31.37
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 16.699,
+      "interval_score": 46.305
+     }
+    },
+    "plain_avg": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7985,
+      "above": 0.103,
+      "below": 0.0986,
+      "mean_width": 13.889,
+      "interval_score": 19.406,
+      "lowest_monthly_coverage": 0.7245,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8013,
+      "above": 0.1026,
+      "below": 0.0961,
+      "mean_width": 13.862,
+      "interval_score": 19.181
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.641,
+      "above": 0.1218,
+      "below": 0.2372,
+      "mean_width": 15.399,
+      "interval_score": 31.815
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 15.383,
+      "interval_score": 49.37
+     }
+    },
+    "regime_eta0.05": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7922,
+      "above": 0.1075,
+      "below": 0.1003,
+      "mean_width": 13.768,
+      "interval_score": 19.49,
+      "lowest_monthly_coverage": 0.621,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7917,
+      "above": 0.1089,
+      "below": 0.0994,
+      "mean_width": 13.612,
+      "interval_score": 19.263
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.8173,
+      "above": 0.0288,
+      "below": 0.1538,
+      "mean_width": 22.357,
+      "interval_score": 31.997
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9143,
+      "above": 0.0,
+      "below": 0.0857,
+      "mean_width": 36.993,
+      "interval_score": 38.804
+     }
+    },
+    "regime_eta0.2": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7982,
+      "above": 0.1018,
+      "below": 0.1001,
+      "mean_width": 13.899,
+      "interval_score": 19.421,
+      "lowest_monthly_coverage": 0.7473,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7977,
+      "above": 0.1031,
+      "below": 0.0993,
+      "mean_width": 13.74,
+      "interval_score": 19.197
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.8269,
+      "above": 0.0288,
+      "below": 0.1442,
+      "mean_width": 22.641,
+      "interval_score": 31.757
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 37.446,
+      "interval_score": 38.839
+     }
+    },
+    "regime_eta0.5": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7993,
+      "above": 0.1006,
+      "below": 0.1001,
+      "mean_width": 14.094,
+      "interval_score": 19.52,
+      "lowest_monthly_coverage": 0.7782,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7986,
+      "above": 0.1019,
+      "below": 0.0995,
+      "mean_width": 13.93,
+      "interval_score": 19.301
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.8365,
+      "above": 0.0288,
+      "below": 0.1346,
+      "mean_width": 23.128,
+      "interval_score": 31.625
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 38.109,
+      "interval_score": 38.845
+     }
+    },
+    "regime_avg": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7982,
+      "above": 0.1027,
+      "below": 0.0991,
+      "mean_width": 13.92,
+      "interval_score": 19.388,
+      "lowest_monthly_coverage": 0.7245,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7977,
+      "above": 0.104,
+      "below": 0.0983,
+      "mean_width": 13.761,
+      "interval_score": 19.164
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.8301,
+      "above": 0.0288,
+      "below": 0.141,
+      "mean_width": 22.708,
+      "interval_score": 31.781
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 37.516,
+      "interval_score": 38.79
+     }
+    },
+    "static_fit_2017_2018": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.3629,
+      "above": 0.5189,
+      "below": 0.1182,
+      "mean_width": 6.279,
+      "interval_score": 32.415,
+      "lowest_monthly_coverage": 0.2944,
+      "lowest_month": "2017-06"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.3577,
+      "above": 0.5252,
+      "below": 0.117,
+      "mean_width": 6.132,
+      "interval_score": 32.424
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6474,
+      "above": 0.1699,
+      "below": 0.1827,
+      "mean_width": 14.404,
+      "interval_score": 31.876
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.1429,
+      "below": 0.0857,
+      "mean_width": 29.138,
+      "interval_score": 34.771
+     }
+    },
+    "static_production": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.3304,
+      "above": 0.5457,
+      "below": 0.124,
+      "mean_width": 5.779,
+      "interval_score": 33.964,
+      "lowest_monthly_coverage": 0.2611,
+      "lowest_month": "2017-06"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.325,
+      "above": 0.5524,
+      "below": 0.1227,
+      "mean_width": 5.631,
+      "interval_score": 33.993
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6282,
+      "above": 0.1763,
+      "below": 0.1955,
+      "mean_width": 13.91,
+      "interval_score": 32.314
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.1429,
+      "below": 0.0857,
+      "mean_width": 29.088,
+      "interval_score": 34.77
+     }
+    }
+   },
+   "c_newest_error_m4.7": {
+    "plain_eta0.05": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7922,
+      "above": 0.1097,
+      "below": 0.0981,
+      "mean_width": 13.698,
+      "interval_score": 19.535,
+      "lowest_monthly_coverage": 0.6089,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7954,
+      "above": 0.1094,
+      "below": 0.0952,
+      "mean_width": 13.685,
+      "interval_score": 19.295
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6186,
+      "above": 0.125,
+      "below": 0.2564,
+      "mean_width": 14.422,
+      "interval_score": 32.778
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3714,
+      "above": 0.2286,
+      "below": 0.4,
+      "mean_width": 14.23,
+      "interval_score": 52.408
+     }
+    },
+    "plain_eta0.2": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7981,
+      "above": 0.1023,
+      "below": 0.0995,
+      "mean_width": 13.828,
+      "interval_score": 19.395,
+      "lowest_monthly_coverage": 0.746,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8009,
+      "above": 0.1021,
+      "below": 0.097,
+      "mean_width": 13.803,
+      "interval_score": 19.162
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6442,
+      "above": 0.1154,
+      "below": 0.2404,
+      "mean_width": 15.203,
+      "interval_score": 32.239
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 15.259,
+      "interval_score": 49.811
+     }
+    },
+    "plain_eta0.5": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7993,
+      "above": 0.1009,
+      "below": 0.0999,
+      "mean_width": 13.994,
+      "interval_score": 19.474,
+      "lowest_monthly_coverage": 0.7769,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8015,
+      "above": 0.1007,
+      "below": 0.0978,
+      "mean_width": 13.949,
+      "interval_score": 19.253
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6763,
+      "above": 0.109,
+      "below": 0.2147,
+      "mean_width": 16.475,
+      "interval_score": 31.622
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 16.699,
+      "interval_score": 46.691
+     }
+    },
+    "plain_avg": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7986,
+      "above": 0.1039,
+      "below": 0.0975,
+      "mean_width": 13.84,
+      "interval_score": 19.364,
+      "lowest_monthly_coverage": 0.7218,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.8014,
+      "above": 0.1037,
+      "below": 0.095,
+      "mean_width": 13.813,
+      "interval_score": 19.133
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6442,
+      "above": 0.1186,
+      "below": 0.2372,
+      "mean_width": 15.366,
+      "interval_score": 32.096
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 15.396,
+      "interval_score": 49.636
+     }
+    },
+    "regime_eta0.05": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7922,
+      "above": 0.1097,
+      "below": 0.0981,
+      "mean_width": 13.747,
+      "interval_score": 19.513,
+      "lowest_monthly_coverage": 0.6089,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7916,
+      "above": 0.1112,
+      "below": 0.0973,
+      "mean_width": 13.585,
+      "interval_score": 19.283
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.8301,
+      "above": 0.0288,
+      "below": 0.141,
+      "mean_width": 22.685,
+      "interval_score": 32.166
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9143,
+      "above": 0.0,
+      "below": 0.0857,
+      "mean_width": 36.993,
+      "interval_score": 39.101
+     }
+    },
+    "regime_eta0.2": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7981,
+      "above": 0.1023,
+      "below": 0.0995,
+      "mean_width": 13.87,
+      "interval_score": 19.387,
+      "lowest_monthly_coverage": 0.746,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7974,
+      "above": 0.1037,
+      "below": 0.099,
+      "mean_width": 13.706,
+      "interval_score": 19.158
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.8397,
+      "above": 0.0288,
+      "below": 0.1314,
+      "mean_width": 22.937,
+      "interval_score": 32.017
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9143,
+      "above": 0.0,
+      "below": 0.0857,
+      "mean_width": 37.429,
+      "interval_score": 38.902
+     }
+    },
+    "regime_eta0.5": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7993,
+      "above": 0.1009,
+      "below": 0.0999,
+      "mean_width": 14.034,
+      "interval_score": 19.469,
+      "lowest_monthly_coverage": 0.7769,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7985,
+      "above": 0.1022,
+      "below": 0.0994,
+      "mean_width": 13.865,
+      "interval_score": 19.241
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.8429,
+      "above": 0.0288,
+      "below": 0.1282,
+      "mean_width": 23.312,
+      "interval_score": 32.01
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 38.109,
+      "interval_score": 39.015
+     }
+    },
+    "regime_avg": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.7993,
+      "above": 0.1033,
+      "below": 0.0974,
+      "mean_width": 13.884,
+      "interval_score": 19.354,
+      "lowest_monthly_coverage": 0.7218,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.7985,
+      "above": 0.1047,
+      "below": 0.0968,
+      "mean_width": 13.719,
+      "interval_score": 19.124
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.8429,
+      "above": 0.0288,
+      "below": 0.1282,
+      "mean_width": 22.978,
+      "interval_score": 32.042
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 37.511,
+      "interval_score": 38.916
+     }
+    },
+    "static_fit_2017_2018": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.2785,
+      "above": 0.6612,
+      "below": 0.0603,
+      "mean_width": 6.306,
+      "interval_score": 42.154,
+      "lowest_monthly_coverage": 0.225,
+      "lowest_month": "2017-06"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.2719,
+      "above": 0.6689,
+      "below": 0.0593,
+      "mean_width": 6.152,
+      "interval_score": 42.325
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.6442,
+      "above": 0.2404,
+      "below": 0.1154,
+      "mean_width": 14.769,
+      "interval_score": 32.747
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.8,
+      "above": 0.1429,
+      "below": 0.0571,
+      "mean_width": 29.138,
+      "interval_score": 35.742
+     }
+    },
+    "static_production": {
+     "all": {
+      "hours": 17520,
+      "coverage": 0.2517,
+      "above": 0.6847,
+      "below": 0.0636,
+      "mean_width": 5.805,
+      "interval_score": 44.109,
+      "lowest_monthly_coverage": 0.2014,
+      "lowest_month": "2017-06"
+     },
+     "quiet": {
+      "hours": 17208,
+      "coverage": 0.2449,
+      "above": 0.6925,
+      "below": 0.0626,
+      "mean_width": 5.651,
+      "interval_score": 44.304
+     },
+     "storm": {
+      "hours": 312,
+      "coverage": 0.625,
+      "above": 0.2564,
+      "below": 0.1186,
+      "mean_width": 14.274,
+      "interval_score": 33.378
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.8,
+      "above": 0.1429,
+      "below": 0.0571,
+      "mean_width": 29.088,
+      "interval_score": 35.741
+     }
+    }
+   }
+  },
+  "scored_2019_2020": {
+   "a_clean": {
+    "plain_eta0.05": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8001,
+      "above": 0.1,
+      "below": 0.0999,
+      "mean_width": 5.142,
+      "interval_score": 7.983,
+      "lowest_monthly_coverage": 0.7688,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8008,
+      "above": 0.1002,
+      "below": 0.099,
+      "mean_width": 5.141,
+      "interval_score": 7.952
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.56,
+      "above": 0.04,
+      "below": 0.4,
+      "mean_width": 5.569,
+      "interval_score": 18.813
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "plain_eta0.2": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8003,
+      "above": 0.0999,
+      "below": 0.0998,
+      "mean_width": 5.197,
+      "interval_score": 8.008,
+      "lowest_monthly_coverage": 0.7849,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8008,
+      "above": 0.1001,
+      "below": 0.0991,
+      "mean_width": 5.194,
+      "interval_score": 7.978
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.62,
+      "above": 0.04,
+      "below": 0.34,
+      "mean_width": 6.368,
+      "interval_score": 18.494
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "plain_eta0.5": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8001,
+      "above": 0.1,
+      "below": 0.0999,
+      "mean_width": 5.385,
+      "interval_score": 8.083,
+      "lowest_monthly_coverage": 0.7903,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8004,
+      "above": 0.1003,
+      "below": 0.0993,
+      "mean_width": 5.378,
+      "interval_score": 8.056
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.68,
+      "above": 0.02,
+      "below": 0.3,
+      "mean_width": 7.736,
+      "interval_score": 17.322
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "plain_avg": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8047,
+      "above": 0.097,
+      "below": 0.0983,
+      "mean_width": 5.241,
+      "interval_score": 7.967,
+      "lowest_monthly_coverage": 0.7823,
+      "lowest_month": "2020-08"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8052,
+      "above": 0.0972,
+      "below": 0.0976,
+      "mean_width": 5.238,
+      "interval_score": 7.938
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.62,
+      "above": 0.04,
+      "below": 0.34,
+      "mean_width": 6.558,
+      "interval_score": 18.149
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_eta0.05": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8001,
+      "above": 0.1,
+      "below": 0.0999,
+      "mean_width": 5.155,
+      "interval_score": 7.983,
+      "lowest_monthly_coverage": 0.7688,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8007,
+      "above": 0.1002,
+      "below": 0.0991,
+      "mean_width": 5.14,
+      "interval_score": 7.947
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.62,
+      "above": 0.02,
+      "below": 0.36,
+      "mean_width": 10.164,
+      "interval_score": 20.641
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_eta0.2": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8003,
+      "above": 0.0999,
+      "below": 0.0998,
+      "mean_width": 5.201,
+      "interval_score": 8.011,
+      "lowest_monthly_coverage": 0.7849,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8007,
+      "above": 0.1002,
+      "below": 0.0992,
+      "mean_width": 5.184,
+      "interval_score": 7.975
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.66,
+      "above": 0.02,
+      "below": 0.32,
+      "mean_width": 10.916,
+      "interval_score": 20.514
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_eta0.5": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8001,
+      "above": 0.1,
+      "below": 0.0999,
+      "mean_width": 5.393,
+      "interval_score": 8.089,
+      "lowest_monthly_coverage": 0.7903,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8003,
+      "above": 0.1003,
+      "below": 0.0995,
+      "mean_width": 5.374,
+      "interval_score": 8.056
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.74,
+      "above": 0.02,
+      "below": 0.24,
+      "mean_width": 12.187,
+      "interval_score": 19.74
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_avg": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8044,
+      "above": 0.0973,
+      "below": 0.0983,
+      "mean_width": 5.25,
+      "interval_score": 7.971,
+      "lowest_monthly_coverage": 0.7823,
+      "lowest_month": "2020-08"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8048,
+      "above": 0.0975,
+      "below": 0.0976,
+      "mean_width": 5.233,
+      "interval_score": 7.936
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.66,
+      "above": 0.02,
+      "below": 0.32,
+      "mean_width": 11.089,
+      "interval_score": 20.195
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "static_fit_2017_2018": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8583,
+      "above": 0.0612,
+      "below": 0.0804,
+      "mean_width": 6.091,
+      "interval_score": 8.148,
+      "lowest_monthly_coverage": 0.8139,
+      "lowest_month": "2019-09"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.859,
+      "above": 0.0613,
+      "below": 0.0797,
+      "mean_width": 6.078,
+      "interval_score": 8.111
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.64,
+      "above": 0.02,
+      "below": 0.34,
+      "mean_width": 10.701,
+      "interval_score": 20.882
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "static_production": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8305,
+      "above": 0.0795,
+      "below": 0.09,
+      "mean_width": 5.591,
+      "interval_score": 8.021,
+      "lowest_monthly_coverage": 0.7778,
+      "lowest_month": "2019-09"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8311,
+      "above": 0.0797,
+      "below": 0.0892,
+      "mean_width": 5.578,
+      "interval_score": 7.984
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.64,
+      "above": 0.02,
+      "below": 0.34,
+      "mean_width": 10.152,
+      "interval_score": 20.924
+     },
+     "intense": {
+      "hours": 0
+     }
+    }
+   },
+   "b_newest_error": {
+    "plain_eta0.05": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8003,
+      "above": 0.1,
+      "below": 0.0998,
+      "mean_width": 13.224,
+      "interval_score": 18.21,
+      "lowest_monthly_coverage": 0.7823,
+      "lowest_month": "2019-01"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8003,
+      "above": 0.1002,
+      "below": 0.0995,
+      "mean_width": 13.224,
+      "interval_score": 18.198
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.78,
+      "above": 0.02,
+      "below": 0.2,
+      "mean_width": 13.315,
+      "interval_score": 22.367
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "plain_eta0.2": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8,
+      "above": 0.1002,
+      "below": 0.0999,
+      "mean_width": 13.321,
+      "interval_score": 18.282,
+      "lowest_monthly_coverage": 0.789,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8,
+      "above": 0.1004,
+      "below": 0.0996,
+      "mean_width": 13.321,
+      "interval_score": 18.271
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.78,
+      "above": 0.02,
+      "below": 0.2,
+      "mean_width": 13.244,
+      "interval_score": 22.199
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "plain_eta0.5": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8,
+      "above": 0.1001,
+      "below": 0.0999,
+      "mean_width": 13.457,
+      "interval_score": 18.418,
+      "lowest_monthly_coverage": 0.793,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8001,
+      "above": 0.1003,
+      "below": 0.0995,
+      "mean_width": 13.457,
+      "interval_score": 18.408
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.76,
+      "above": 0.02,
+      "below": 0.22,
+      "mean_width": 13.356,
+      "interval_score": 21.78
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "plain_avg": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8015,
+      "above": 0.0995,
+      "below": 0.099,
+      "mean_width": 13.334,
+      "interval_score": 18.242,
+      "lowest_monthly_coverage": 0.789,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8016,
+      "above": 0.0998,
+      "below": 0.0987,
+      "mean_width": 13.334,
+      "interval_score": 18.231
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.78,
+      "above": 0.02,
+      "below": 0.2,
+      "mean_width": 13.305,
+      "interval_score": 22.114
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_eta0.05": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8003,
+      "above": 0.1,
+      "below": 0.0998,
+      "mean_width": 13.241,
+      "interval_score": 18.226,
+      "lowest_monthly_coverage": 0.7823,
+      "lowest_month": "2019-01"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8001,
+      "above": 0.1002,
+      "below": 0.0996,
+      "mean_width": 13.225,
+      "interval_score": 18.204
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.84,
+      "above": 0.02,
+      "below": 0.14,
+      "mean_width": 18.974,
+      "interval_score": 25.767
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_eta0.2": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8,
+      "above": 0.1002,
+      "below": 0.0999,
+      "mean_width": 13.339,
+      "interval_score": 18.299,
+      "lowest_monthly_coverage": 0.7876,
+      "lowest_month": "2020-10"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.7999,
+      "above": 0.1004,
+      "below": 0.0998,
+      "mean_width": 13.323,
+      "interval_score": 18.278
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.84,
+      "above": 0.02,
+      "below": 0.14,
+      "mean_width": 18.894,
+      "interval_score": 25.466
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_eta0.5": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8,
+      "above": 0.1001,
+      "below": 0.0999,
+      "mean_width": 13.474,
+      "interval_score": 18.429,
+      "lowest_monthly_coverage": 0.7917,
+      "lowest_month": "2020-10"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8,
+      "above": 0.1003,
+      "below": 0.0997,
+      "mean_width": 13.459,
+      "interval_score": 18.411
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.82,
+      "above": 0.02,
+      "below": 0.16,
+      "mean_width": 18.903,
+      "interval_score": 24.878
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_avg": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8015,
+      "above": 0.0996,
+      "below": 0.0989,
+      "mean_width": 13.352,
+      "interval_score": 18.255,
+      "lowest_monthly_coverage": 0.7876,
+      "lowest_month": "2020-10"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8014,
+      "above": 0.0998,
+      "below": 0.0988,
+      "mean_width": 13.336,
+      "interval_score": 18.235
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.84,
+      "above": 0.02,
+      "below": 0.14,
+      "mean_width": 18.924,
+      "interval_score": 25.369
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "static_fit_2017_2018": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.3638,
+      "above": 0.5275,
+      "below": 0.1086,
+      "mean_width": 6.102,
+      "interval_score": 31.212,
+      "lowest_monthly_coverage": 0.3159,
+      "lowest_month": "2020-08"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.3625,
+      "above": 0.5289,
+      "below": 0.1086,
+      "mean_width": 6.086,
+      "interval_score": 31.242
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.82,
+      "above": 0.04,
+      "below": 0.14,
+      "mean_width": 11.747,
+      "interval_score": 20.588
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "static_production": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.333,
+      "above": 0.5532,
+      "below": 0.1138,
+      "mean_width": 5.602,
+      "interval_score": 32.77,
+      "lowest_monthly_coverage": 0.2957,
+      "lowest_month": "2020-08"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.3316,
+      "above": 0.5547,
+      "below": 0.1137,
+      "mean_width": 5.586,
+      "interval_score": 32.805
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.82,
+      "above": 0.04,
+      "below": 0.14,
+      "mean_width": 11.186,
+      "interval_score": 20.405
+     },
+     "intense": {
+      "hours": 0
+     }
+    }
+   },
+   "c_newest_error_m4.7": {
+    "plain_eta0.05": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8003,
+      "above": 0.0999,
+      "below": 0.0998,
+      "mean_width": 13.194,
+      "interval_score": 18.117,
+      "lowest_monthly_coverage": 0.7823,
+      "lowest_month": "2019-01"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8004,
+      "above": 0.1002,
+      "below": 0.0994,
+      "mean_width": 13.194,
+      "interval_score": 18.103
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.74,
+      "above": 0.02,
+      "below": 0.24,
+      "mean_width": 13.265,
+      "interval_score": 22.865
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "plain_eta0.2": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8001,
+      "above": 0.1001,
+      "below": 0.0998,
+      "mean_width": 13.228,
+      "interval_score": 18.189,
+      "lowest_monthly_coverage": 0.789,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8002,
+      "above": 0.1003,
+      "below": 0.0995,
+      "mean_width": 13.228,
+      "interval_score": 18.176
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.76,
+      "above": 0.02,
+      "below": 0.22,
+      "mean_width": 13.184,
+      "interval_score": 22.807
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "plain_eta0.5": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8,
+      "above": 0.1001,
+      "below": 0.0999,
+      "mean_width": 13.358,
+      "interval_score": 18.312,
+      "lowest_monthly_coverage": 0.793,
+      "lowest_month": "2020-03"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8002,
+      "above": 0.1003,
+      "below": 0.0995,
+      "mean_width": 13.358,
+      "interval_score": 18.301
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.74,
+      "above": 0.02,
+      "below": 0.24,
+      "mean_width": 13.376,
+      "interval_score": 22.143
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "plain_avg": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8022,
+      "above": 0.0992,
+      "below": 0.0986,
+      "mean_width": 13.26,
+      "interval_score": 18.142,
+      "lowest_monthly_coverage": 0.789,
+      "lowest_month": "2020-10"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8024,
+      "above": 0.0994,
+      "below": 0.0982,
+      "mean_width": 13.26,
+      "interval_score": 18.129
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.74,
+      "above": 0.02,
+      "below": 0.24,
+      "mean_width": 13.275,
+      "interval_score": 22.587
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_eta0.05": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8003,
+      "above": 0.0999,
+      "below": 0.0998,
+      "mean_width": 13.217,
+      "interval_score": 18.136,
+      "lowest_monthly_coverage": 0.7823,
+      "lowest_month": "2019-01"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8001,
+      "above": 0.1002,
+      "below": 0.0998,
+      "mean_width": 13.199,
+      "interval_score": 18.113
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.86,
+      "above": 0.02,
+      "below": 0.12,
+      "mean_width": 19.518,
+      "interval_score": 26.271
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_eta0.2": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8001,
+      "above": 0.1001,
+      "below": 0.0998,
+      "mean_width": 13.247,
+      "interval_score": 18.209,
+      "lowest_monthly_coverage": 0.7863,
+      "lowest_month": "2020-10"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.7999,
+      "above": 0.1003,
+      "below": 0.0998,
+      "mean_width": 13.229,
+      "interval_score": 18.186
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.86,
+      "above": 0.02,
+      "below": 0.12,
+      "mean_width": 19.391,
+      "interval_score": 26.055
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_eta0.5": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8,
+      "above": 0.1001,
+      "below": 0.0999,
+      "mean_width": 13.386,
+      "interval_score": 18.329,
+      "lowest_monthly_coverage": 0.7917,
+      "lowest_month": "2020-10"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.7999,
+      "above": 0.1003,
+      "below": 0.0998,
+      "mean_width": 13.369,
+      "interval_score": 18.309
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.84,
+      "above": 0.02,
+      "below": 0.14,
+      "mean_width": 19.431,
+      "interval_score": 25.545
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "regime_avg": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.8023,
+      "above": 0.0991,
+      "below": 0.0987,
+      "mean_width": 13.283,
+      "interval_score": 18.16,
+      "lowest_monthly_coverage": 0.7863,
+      "lowest_month": "2020-10"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.8021,
+      "above": 0.0993,
+      "below": 0.0986,
+      "mean_width": 13.266,
+      "interval_score": 18.138
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.84,
+      "above": 0.02,
+      "below": 0.14,
+      "mean_width": 19.447,
+      "interval_score": 25.93
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "static_fit_2017_2018": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.2718,
+      "above": 0.6734,
+      "below": 0.0548,
+      "mean_width": 6.112,
+      "interval_score": 41.525,
+      "lowest_monthly_coverage": 0.2419,
+      "lowest_month": "2019-05"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.2706,
+      "above": 0.6748,
+      "below": 0.0546,
+      "mean_width": 6.094,
+      "interval_score": 41.585
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.68,
+      "above": 0.2,
+      "below": 0.12,
+      "mean_width": 12.345,
+      "interval_score": 20.517
+     },
+     "intense": {
+      "hours": 0
+     }
+    },
+    "static_production": {
+     "all": {
+      "hours": 17543,
+      "coverage": 0.2452,
+      "above": 0.6971,
+      "below": 0.0577,
+      "mean_width": 5.611,
+      "interval_score": 43.507,
+      "lowest_monthly_coverage": 0.2177,
+      "lowest_month": "2020-01"
+     },
+     "quiet": {
+      "hours": 17493,
+      "coverage": 0.2439,
+      "above": 0.6985,
+      "below": 0.0576,
+      "mean_width": 5.594,
+      "interval_score": 43.572
+     },
+     "storm": {
+      "hours": 50,
+      "coverage": 0.68,
+      "above": 0.2,
+      "below": 0.12,
+      "mean_width": 11.778,
+      "interval_score": 20.953
+     },
+     "intense": {
+      "hours": 0
+     }
+    }
+   }
+  },
+  "full_2017_2020": {
+   "a_clean": {
+    "plain_eta0.05": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8005,
+      "above": 0.0996,
+      "below": 0.0999,
+      "mean_width": 5.702,
+      "interval_score": 9.185,
+      "lowest_monthly_coverage": 0.7514,
+      "lowest_month": "2017-09"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8039,
+      "above": 0.099,
+      "below": 0.0971,
+      "mean_width": 5.689,
+      "interval_score": 8.938
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.4696,
+      "above": 0.163,
+      "below": 0.3674,
+      "mean_width": 6.907,
+      "interval_score": 32.786
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3143,
+      "above": 0.2571,
+      "below": 0.4286,
+      "mean_width": 7.087,
+      "interval_score": 63.798
+     }
+    },
+    "plain_eta0.2": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8001,
+      "above": 0.0999,
+      "below": 0.1,
+      "mean_width": 5.751,
+      "interval_score": 9.195,
+      "lowest_monthly_coverage": 0.7755,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8031,
+      "above": 0.0994,
+      "below": 0.0975,
+      "mean_width": 5.73,
+      "interval_score": 8.955
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.5193,
+      "above": 0.1436,
+      "below": 0.337,
+      "mean_width": 7.822,
+      "interval_score": 32.187
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3143,
+      "above": 0.2571,
+      "below": 0.4286,
+      "mean_width": 8.384,
+      "interval_score": 60.882
+     }
+    },
+    "plain_eta0.5": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8001,
+      "above": 0.1,
+      "below": 0.1,
+      "mean_width": 5.965,
+      "interval_score": 9.238,
+      "lowest_monthly_coverage": 0.7876,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8022,
+      "above": 0.0999,
+      "below": 0.0979,
+      "mean_width": 5.924,
+      "interval_score": 9.018
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.5967,
+      "above": 0.1077,
+      "below": 0.2956,
+      "mean_width": 9.851,
+      "interval_score": 30.276
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3714,
+      "above": 0.2286,
+      "below": 0.4,
+      "mean_width": 10.584,
+      "interval_score": 56.11
+     }
+    },
+    "plain_avg": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8045,
+      "above": 0.097,
+      "below": 0.0985,
+      "mean_width": 5.806,
+      "interval_score": 9.141,
+      "lowest_monthly_coverage": 0.7755,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8073,
+      "above": 0.0966,
+      "below": 0.0961,
+      "mean_width": 5.781,
+      "interval_score": 8.907
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.5359,
+      "above": 0.1354,
+      "below": 0.3287,
+      "mean_width": 8.193,
+      "interval_score": 31.569
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3143,
+      "above": 0.2571,
+      "below": 0.4286,
+      "mean_width": 8.685,
+      "interval_score": 60.136
+     }
+    },
+    "regime_eta0.05": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8005,
+      "above": 0.0996,
+      "below": 0.0999,
+      "mean_width": 5.732,
+      "interval_score": 9.119,
+      "lowest_monthly_coverage": 0.7608,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8017,
+      "above": 0.1001,
+      "below": 0.0982,
+      "mean_width": 5.646,
+      "interval_score": 8.917
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6851,
+      "above": 0.0552,
+      "below": 0.2597,
+      "mean_width": 13.939,
+      "interval_score": 28.506
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.0571,
+      "below": 0.1714,
+      "mean_width": 28.949,
+      "interval_score": 36.446
+     }
+    },
+    "regime_eta0.2": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8001,
+      "above": 0.0999,
+      "below": 0.1,
+      "mean_width": 5.783,
+      "interval_score": 9.137,
+      "lowest_monthly_coverage": 0.7782,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8012,
+      "above": 0.1004,
+      "below": 0.0984,
+      "mean_width": 5.692,
+      "interval_score": 8.936
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.7017,
+      "above": 0.0497,
+      "below": 0.2486,
+      "mean_width": 14.459,
+      "interval_score": 28.484
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.0571,
+      "below": 0.1714,
+      "mean_width": 29.62,
+      "interval_score": 36.39
+     }
+    },
+    "regime_eta0.5": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8001,
+      "above": 0.1,
+      "below": 0.1,
+      "mean_width": 5.987,
+      "interval_score": 9.194,
+      "lowest_monthly_coverage": 0.789,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8007,
+      "above": 0.1005,
+      "below": 0.0988,
+      "mean_width": 5.885,
+      "interval_score": 8.998
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.7431,
+      "above": 0.0442,
+      "below": 0.2127,
+      "mean_width": 15.766,
+      "interval_score": 27.946
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.8,
+      "above": 0.0571,
+      "below": 0.1429,
+      "mean_width": 31.049,
+      "interval_score": 36.433
+     }
+    },
+    "regime_avg": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8043,
+      "above": 0.0972,
+      "below": 0.0985,
+      "mean_width": 5.834,
+      "interval_score": 9.089,
+      "lowest_monthly_coverage": 0.7796,
+      "lowest_month": "2017-03"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8053,
+      "above": 0.0977,
+      "below": 0.097,
+      "mean_width": 5.741,
+      "interval_score": 8.889
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.7099,
+      "above": 0.047,
+      "below": 0.2431,
+      "mean_width": 14.721,
+      "interval_score": 28.243
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.0571,
+      "below": 0.1714,
+      "mean_width": 29.872,
+      "interval_score": 36.353
+     }
+    },
+    "static_fit_2017_2018": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8291,
+      "above": 0.0806,
+      "below": 0.0903,
+      "mean_width": 6.164,
+      "interval_score": 9.226,
+      "lowest_monthly_coverage": 0.6764,
+      "lowest_month": "2017-09"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8308,
+      "above": 0.0808,
+      "below": 0.0884,
+      "mean_width": 6.089,
+      "interval_score": 9.018
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6657,
+      "above": 0.0635,
+      "below": 0.2707,
+      "mean_width": 13.415,
+      "interval_score": 29.141
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7429,
+      "above": 0.0857,
+      "below": 0.1714,
+      "mean_width": 28.163,
+      "interval_score": 36.093
+     }
+    },
+    "static_production": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8,
+      "above": 0.1002,
+      "below": 0.0997,
+      "mean_width": 5.664,
+      "interval_score": 9.184,
+      "lowest_monthly_coverage": 0.6583,
+      "lowest_month": "2017-09"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8017,
+      "above": 0.1005,
+      "below": 0.0977,
+      "mean_width": 5.588,
+      "interval_score": 8.974
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6409,
+      "above": 0.0691,
+      "below": 0.2901,
+      "mean_width": 12.91,
+      "interval_score": 29.281
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7429,
+      "above": 0.0857,
+      "below": 0.1714,
+      "mean_width": 28.08,
+      "interval_score": 36.108
+     }
+    }
+   },
+   "b_newest_error": {
+    "plain_eta0.05": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7962,
+      "above": 0.1037,
+      "below": 0.1,
+      "mean_width": 13.473,
+      "interval_score": 18.864,
+      "lowest_monthly_coverage": 0.621,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.7978,
+      "above": 0.1036,
+      "below": 0.0986,
+      "mean_width": 13.465,
+      "interval_score": 18.736
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6409,
+      "above": 0.116,
+      "below": 0.2431,
+      "mean_width": 14.272,
+      "interval_score": 31.115
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 14.25,
+      "interval_score": 52.039
+     }
+    },
+    "plain_eta0.2": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7991,
+      "above": 0.101,
+      "below": 0.1,
+      "mean_width": 13.6,
+      "interval_score": 18.862,
+      "lowest_monthly_coverage": 0.7473,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8006,
+      "above": 0.1008,
+      "below": 0.0986,
+      "mean_width": 13.586,
+      "interval_score": 18.739
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6547,
+      "above": 0.1133,
+      "below": 0.232,
+      "mean_width": 14.941,
+      "interval_score": 30.61
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 15.201,
+      "interval_score": 49.768
+     }
+    },
+    "plain_eta0.5": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7996,
+      "above": 0.1004,
+      "below": 0.1,
+      "mean_width": 13.761,
+      "interval_score": 18.974,
+      "lowest_monthly_coverage": 0.7782,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8008,
+      "above": 0.1003,
+      "below": 0.0988,
+      "mean_width": 13.737,
+      "interval_score": 18.859
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6878,
+      "above": 0.1022,
+      "below": 0.2099,
+      "mean_width": 16.116,
+      "interval_score": 30.045
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 16.699,
+      "interval_score": 46.305
+     }
+    },
+    "plain_avg": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8,
+      "above": 0.1012,
+      "below": 0.0988,
+      "mean_width": 13.611,
+      "interval_score": 18.824,
+      "lowest_monthly_coverage": 0.7245,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8014,
+      "above": 0.1012,
+      "below": 0.0974,
+      "mean_width": 13.596,
+      "interval_score": 18.702
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6602,
+      "above": 0.1077,
+      "below": 0.232,
+      "mean_width": 15.11,
+      "interval_score": 30.475
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 15.383,
+      "interval_score": 49.37
+     }
+    },
+    "regime_eta0.05": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7962,
+      "above": 0.1037,
+      "below": 0.1,
+      "mean_width": 13.505,
+      "interval_score": 18.857,
+      "lowest_monthly_coverage": 0.621,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.796,
+      "above": 0.1045,
+      "below": 0.0995,
+      "mean_width": 13.417,
+      "interval_score": 18.729
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.8204,
+      "above": 0.0276,
+      "below": 0.1519,
+      "mean_width": 21.889,
+      "interval_score": 31.136
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9143,
+      "above": 0.0,
+      "below": 0.0857,
+      "mean_width": 36.993,
+      "interval_score": 38.804
+     }
+    },
+    "regime_eta0.2": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7991,
+      "above": 0.101,
+      "below": 0.1,
+      "mean_width": 13.619,
+      "interval_score": 18.859,
+      "lowest_monthly_coverage": 0.7473,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.7988,
+      "above": 0.1017,
+      "below": 0.0995,
+      "mean_width": 13.53,
+      "interval_score": 18.734
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.8287,
+      "above": 0.0276,
+      "below": 0.1436,
+      "mean_width": 22.123,
+      "interval_score": 30.888
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 37.446,
+      "interval_score": 38.839
+     }
+    },
+    "regime_eta0.5": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7996,
+      "above": 0.1004,
+      "below": 0.1,
+      "mean_width": 13.784,
+      "interval_score": 18.975,
+      "lowest_monthly_coverage": 0.7782,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.7993,
+      "above": 0.1011,
+      "below": 0.0996,
+      "mean_width": 13.693,
+      "interval_score": 18.852
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.8343,
+      "above": 0.0276,
+      "below": 0.1381,
+      "mean_width": 22.544,
+      "interval_score": 30.693
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 38.109,
+      "interval_score": 38.845
+     }
+    },
+    "regime_avg": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7999,
+      "above": 0.1011,
+      "below": 0.099,
+      "mean_width": 13.636,
+      "interval_score": 18.821,
+      "lowest_monthly_coverage": 0.7245,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.7995,
+      "above": 0.1019,
+      "below": 0.0986,
+      "mean_width": 13.547,
+      "interval_score": 18.696
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.8315,
+      "above": 0.0276,
+      "below": 0.1409,
+      "mean_width": 22.186,
+      "interval_score": 30.895
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 37.516,
+      "interval_score": 38.79
+     }
+    },
+    "static_fit_2017_2018": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.3634,
+      "above": 0.5232,
+      "below": 0.1134,
+      "mean_width": 6.191,
+      "interval_score": 31.813,
+      "lowest_monthly_coverage": 0.2944,
+      "lowest_month": "2017-06"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.3602,
+      "above": 0.5271,
+      "below": 0.1128,
+      "mean_width": 6.109,
+      "interval_score": 31.828
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6713,
+      "above": 0.1519,
+      "below": 0.1768,
+      "mean_width": 14.037,
+      "interval_score": 30.317
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.1429,
+      "below": 0.0857,
+      "mean_width": 29.138,
+      "interval_score": 34.771
+     }
+    },
+    "static_production": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.3317,
+      "above": 0.5494,
+      "below": 0.1189,
+      "mean_width": 5.69,
+      "interval_score": 33.366,
+      "lowest_monthly_coverage": 0.2611,
+      "lowest_month": "2017-06"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.3283,
+      "above": 0.5535,
+      "below": 0.1182,
+      "mean_width": 5.608,
+      "interval_score": 33.394
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6547,
+      "above": 0.1575,
+      "below": 0.1878,
+      "mean_width": 13.534,
+      "interval_score": 30.669
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.7714,
+      "above": 0.1429,
+      "below": 0.0857,
+      "mean_width": 29.088,
+      "interval_score": 34.77
+     }
+    }
+   },
+   "c_newest_error_m4.7": {
+    "plain_eta0.05": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7963,
+      "above": 0.1048,
+      "below": 0.0989,
+      "mean_width": 13.446,
+      "interval_score": 18.825,
+      "lowest_monthly_coverage": 0.6089,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.7979,
+      "above": 0.1048,
+      "below": 0.0973,
+      "mean_width": 13.438,
+      "interval_score": 18.694
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6354,
+      "above": 0.1105,
+      "below": 0.2541,
+      "mean_width": 14.262,
+      "interval_score": 31.409
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.3714,
+      "above": 0.2286,
+      "below": 0.4,
+      "mean_width": 14.23,
+      "interval_score": 52.408
+     }
+    },
+    "plain_eta0.2": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7991,
+      "above": 0.1012,
+      "below": 0.0997,
+      "mean_width": 13.528,
+      "interval_score": 18.792,
+      "lowest_monthly_coverage": 0.746,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8006,
+      "above": 0.1012,
+      "below": 0.0982,
+      "mean_width": 13.514,
+      "interval_score": 18.665
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6602,
+      "above": 0.1022,
+      "below": 0.2376,
+      "mean_width": 14.924,
+      "interval_score": 30.936
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 15.259,
+      "interval_score": 49.811
+     }
+    },
+    "plain_eta0.5": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7996,
+      "above": 0.1005,
+      "below": 0.0999,
+      "mean_width": 13.676,
+      "interval_score": 18.893,
+      "lowest_monthly_coverage": 0.7769,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8008,
+      "above": 0.1005,
+      "below": 0.0986,
+      "mean_width": 13.651,
+      "interval_score": 18.773
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6851,
+      "above": 0.0967,
+      "below": 0.2182,
+      "mean_width": 16.047,
+      "interval_score": 30.313
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 16.699,
+      "interval_score": 46.691
+     }
+    },
+    "plain_avg": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8004,
+      "above": 0.1016,
+      "below": 0.0981,
+      "mean_width": 13.55,
+      "interval_score": 18.752,
+      "lowest_monthly_coverage": 0.7218,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8019,
+      "above": 0.1015,
+      "below": 0.0966,
+      "mean_width": 13.534,
+      "interval_score": 18.627
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6575,
+      "above": 0.105,
+      "below": 0.2376,
+      "mean_width": 15.078,
+      "interval_score": 30.783
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.4,
+      "above": 0.2286,
+      "below": 0.3714,
+      "mean_width": 15.396,
+      "interval_score": 49.636
+     }
+    },
+    "regime_eta0.05": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7963,
+      "above": 0.1048,
+      "below": 0.0989,
+      "mean_width": 13.482,
+      "interval_score": 18.824,
+      "lowest_monthly_coverage": 0.6089,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.7959,
+      "above": 0.1056,
+      "below": 0.0985,
+      "mean_width": 13.39,
+      "interval_score": 18.694
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.8343,
+      "above": 0.0276,
+      "below": 0.1381,
+      "mean_width": 22.248,
+      "interval_score": 31.352
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9143,
+      "above": 0.0,
+      "below": 0.0857,
+      "mean_width": 36.993,
+      "interval_score": 39.101
+     }
+    },
+    "regime_eta0.2": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7991,
+      "above": 0.1012,
+      "below": 0.0997,
+      "mean_width": 13.559,
+      "interval_score": 18.797,
+      "lowest_monthly_coverage": 0.746,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.7987,
+      "above": 0.102,
+      "below": 0.0994,
+      "mean_width": 13.466,
+      "interval_score": 18.668
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.8425,
+      "above": 0.0276,
+      "below": 0.1298,
+      "mean_width": 22.447,
+      "interval_score": 31.193
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9143,
+      "above": 0.0,
+      "below": 0.0857,
+      "mean_width": 37.429,
+      "interval_score": 38.902
+     }
+    },
+    "regime_eta0.5": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.7996,
+      "above": 0.1005,
+      "below": 0.0999,
+      "mean_width": 13.71,
+      "interval_score": 18.899,
+      "lowest_monthly_coverage": 0.7769,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.7992,
+      "above": 0.1012,
+      "below": 0.0996,
+      "mean_width": 13.615,
+      "interval_score": 18.771
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.8425,
+      "above": 0.0276,
+      "below": 0.1298,
+      "mean_width": 22.776,
+      "interval_score": 31.117
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 38.109,
+      "interval_score": 39.015
+     }
+    },
+    "regime_avg": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.8008,
+      "above": 0.1012,
+      "below": 0.098,
+      "mean_width": 13.583,
+      "interval_score": 18.757,
+      "lowest_monthly_coverage": 0.7218,
+      "lowest_month": "2017-01"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.8004,
+      "above": 0.102,
+      "below": 0.0977,
+      "mean_width": 13.49,
+      "interval_score": 18.627
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.8425,
+      "above": 0.0276,
+      "below": 0.1298,
+      "mean_width": 22.49,
+      "interval_score": 31.197
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.9429,
+      "above": 0.0,
+      "below": 0.0571,
+      "mean_width": 37.511,
+      "interval_score": 38.916
+     }
+    },
+    "static_fit_2017_2018": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.2751,
+      "above": 0.6673,
+      "below": 0.0575,
+      "mean_width": 6.209,
+      "interval_score": 41.839,
+      "lowest_monthly_coverage": 0.225,
+      "lowest_month": "2017-06"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.2712,
+      "above": 0.6719,
+      "below": 0.0569,
+      "mean_width": 6.123,
+      "interval_score": 41.952
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6492,
+      "above": 0.2348,
+      "below": 0.116,
+      "mean_width": 14.435,
+      "interval_score": 31.058
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.8,
+      "above": 0.1429,
+      "below": 0.0571,
+      "mean_width": 29.138,
+      "interval_score": 35.742
+     }
+    },
+    "static_production": {
+     "all": {
+      "hours": 35063,
+      "coverage": 0.2484,
+      "above": 0.6909,
+      "below": 0.0607,
+      "mean_width": 5.708,
+      "interval_score": 43.808,
+      "lowest_monthly_coverage": 0.2014,
+      "lowest_month": "2017-06"
+     },
+     "quiet": {
+      "hours": 34701,
+      "coverage": 0.2444,
+      "above": 0.6955,
+      "below": 0.0601,
+      "mean_width": 5.622,
+      "interval_score": 43.935
+     },
+     "storm": {
+      "hours": 362,
+      "coverage": 0.6326,
+      "above": 0.2486,
+      "below": 0.1188,
+      "mean_width": 13.929,
+      "interval_score": 31.662
+     },
+     "intense": {
+      "hours": 35,
+      "coverage": 0.8,
+      "above": 0.1429,
+      "below": 0.0571,
+      "mean_width": 29.088,
+      "interval_score": 35.741
+     }
+    }
+   }
+  }
+ },
+ "run_seconds": 88.8
+}

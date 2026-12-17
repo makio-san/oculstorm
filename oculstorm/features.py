@@ -22,6 +22,21 @@ RELATIVE_PLASMA = ("proton_density", "flow_pressure", "proton_temp", "sqrt_press
 RELATIVE_VARIANTS = ("replace", "add")  # replace drops the plasma levels (variant A), add keeps them (variant B)
 RELATIVE_WINDOW = 24  # hours t-23 .. t of the trailing median
 RELATIVE_MIN_HOURS = 12  # observed hours the trailing median needs, else NaN
+TILT_VARIANTS = ("a", "b")  # a: tilt of t and t+1 and |tilt|, b: also its products with the drivers (issue 165)
+# Layout of the Dst trend columns (issue 196): t ends them at Dst(t) (production), settled at Dst(t-1),
+# none drops dst_diff1 and dst_diff3.
+DST_TREND_VARIANTS = ("t", "settled", "none")
+SW_END_FEATURES = ("bz_end", "vbs_end", "newell_end", "pressure_end", "bz_slope30", "vbs_slope30")  # issue 190, oculstorm.sw_end
+# IGRF-13 north geomagnetic pole of epoch 2015 (degrees); one fixed pole, the secular drift is second order.
+DIPOLE_POLE_LAT, DIPOLE_POLE_LON = 80.4, -72.6
+# Previous day preconditioning window of issue 186: 24 hours ending PRECONDITION_GAP hours before t
+# (hours t-29 .. t-6). Fixed in advance from the issue, never tuned on validation.
+PRECONDITION_WINDOW, PRECONDITION_GAP, PRECONDITION_MIN_HOURS = 24, 6, 12
+# Trailing quiet level of Dst of issue 199: the DST_BASELINE_QUANTILE of Dst over the last 27 and 60
+# days (648 and 1440 hours ending at t), NaN with fewer than half the hours observed. Fixed in
+# advance from the issue, never tuned on validation.
+DST_BASELINE_QUANTILE, DST_BASELINE_SHORT, DST_BASELINE_LONG = 0.75, 648, 1440
+DST_BASELINE_COLUMNS = ("dst_q75_27d", "dst_q75_60d", "dst_med27d", "dst_above_quiet")
 
 def suffix(horizon: int) -> str:
     """File name suffix for reports of a horizon; the 1 hour files keep their original names."""
@@ -115,6 +130,72 @@ def relative_terms(x: pd.Series, window: int = RELATIVE_WINDOW, min_hours: int =
     return pd.DataFrame({"rel24": np.log(x / median), "dlog1": np.log(x / x.shift(1))}, index=x.index)
 
 
+def dipole_tilt(index: pd.DatetimeIndex) -> np.ndarray:
+    """Dipole tilt angle psi in degrees at the middle of each hour of `index` (issue 165).
+
+    psi is the angle between the Sun direction and the plane perpendicular to a centred dipole
+    whose north geomagnetic pole sits at DIPOLE_POLE_LAT, DIPOLE_POLE_LON; it is positive when
+    the northern dipole axis tips toward the Sun. The subsolar point comes from the day of year
+    and UT only (Spencer 1971 declination and equation of time), so psi depends on nothing but
+    the timestamp and is known in advance for any hour.
+    """
+    mid = index + pd.Timedelta(minutes=30)
+    ut = mid.hour + mid.minute / 60.0
+    gamma = 2 * np.pi / 365.0 * (mid.day_of_year - 1 + (ut - 12) / 24)
+    decl = (0.006918 - 0.399912 * np.cos(gamma) + 0.070257 * np.sin(gamma) - 0.006758 * np.cos(2 * gamma)
+            + 0.000907 * np.sin(2 * gamma) - 0.002697 * np.cos(3 * gamma) + 0.00148 * np.sin(3 * gamma))
+    eot = 229.18 * (0.000075 + 0.001868 * np.cos(gamma) - 0.032077 * np.sin(gamma)
+                    - 0.014615 * np.cos(2 * gamma) - 0.040849 * np.sin(2 * gamma))  # minutes
+    sub_lon = np.radians(-15.0 * (ut - 12) - eot / 4.0)
+    pole_lat, pole_lon = np.radians(DIPOLE_POLE_LAT), np.radians(DIPOLE_POLE_LON)
+    sin_psi = (np.cos(decl) * np.cos(sub_lon) * np.cos(pole_lat) * np.cos(pole_lon)
+               + np.cos(decl) * np.sin(sub_lon) * np.cos(pole_lat) * np.sin(pole_lon)
+               + np.sin(decl) * np.sin(pole_lat))
+    return np.degrees(np.arcsin(np.clip(np.asarray(sin_psi, dtype="float64"), -1, 1)))
+
+
+def precondition_terms(df: pd.DataFrame) -> pd.DataFrame:
+    """Previous day preconditioning of the magnetosphere (issue 186, Lavraud et al. 2006).
+
+    Over the PRECONDITION_WINDOW hours that end PRECONDITION_GAP hours before t (t-29 .. t-6):
+    north_frac24, the share of observed hours with bz_gsm > 0, density_mean24, the mean
+    proton_density, and log_temp_mean24, the mean log10(proton_temp). north_frac24_now is the
+    northward share over t-23 .. t. Missing hours are left out; a window with fewer than
+    PRECONDITION_MIN_HOURS observed hours gives NaN. Trailing windows only: row t sees hours up to t.
+    """
+    bz = df["bz_gsm"]
+    north = (bz > 0).astype("float64").where(bz.notna())
+    log_temp = np.log10(df["proton_temp"].where(df["proton_temp"] > 0))
+    window, gap, least = PRECONDITION_WINDOW, PRECONDITION_GAP, PRECONDITION_MIN_HOURS
+
+    def before(x: pd.Series) -> pd.Series:
+        return x.shift(gap).rolling(window, min_periods=least).mean()
+
+    out = pd.DataFrame(index=df.index)
+    out["north_frac24"] = before(north)
+    out["density_mean24"] = before(df["proton_density"])
+    out["log_temp_mean24"] = before(log_temp)
+    out["north_frac24_now"] = north.rolling(window, min_periods=least).mean()
+    return out
+
+
+def dst_baseline_terms(dst: pd.Series) -> pd.DataFrame:
+    """Slowly varying quiet level of Dst from trailing windows ending at t (issue 199).
+
+    dst_q75_27d and dst_q75_60d are the DST_BASELINE_QUANTILE of Dst over the last
+    DST_BASELINE_SHORT and DST_BASELINE_LONG hours (t included), dst_med27d the median over the
+    short window, and dst_above_quiet = Dst(t) - dst_q75_27d. Missing hours are left out; a
+    window with fewer than half its hours observed gives NaN. `dst` must be on a regular hourly
+    index; only hours up to t enter row t.
+    """
+    out = pd.DataFrame(index=dst.index)
+    for name, window in (("dst_q75_27d", DST_BASELINE_SHORT), ("dst_q75_60d", DST_BASELINE_LONG)):
+        out[name] = dst.rolling(window, min_periods=window // 2).quantile(DST_BASELINE_QUANTILE)
+    out["dst_med27d"] = dst.rolling(DST_BASELINE_SHORT, min_periods=DST_BASELINE_SHORT // 2).median()
+    out["dst_above_quiet"] = dst - out["dst_q75_27d"]
+    return out
+
+
 def decaying_memory(x: pd.Series, tau: float) -> pd.Series:
     """Causal exponentially weighted mean of `x` with e-folding time `tau` hours.
 
@@ -154,7 +235,9 @@ def build_features(
     dst_skip: int = 0, newest_dst_error: pd.Series | None = None, newest_flag: float | None = None,
     boynton: str | None = None, bz_spread: str | None = None, timing_robust: str | None = None,
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
-    hp30: pd.DataFrame | None = None, relative_plasma: str | None = None,
+    hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
+    precondition: bool = False, dst_trend: str = "t", dst_baseline: bool = False,
+    sw_end: pd.DataFrame | None = None, relative_plasma: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -184,6 +267,10 @@ def build_features(
     on clean rows, the error level on rows built with newest_dst_error, so the model can be
     told whether the newest Dst hour is settled. It is known at issue time and depends on no
     data. None, the default, adds no column.
+    revision (issue 158) is a frame indexed by hour with the columns of
+    oculstorm.anchor.revision_inputs (dst_prev_revision, and dst_revision_mean with variant
+    "both"), built from the revisions of hours t-1 and earlier; they are added as they are and
+    hours the frame does not cover get 0 (clean, settled rows). None, the default, adds nothing.
     boynton (issue 66) adds the Boynton et al. (2011) coupling function with lags 0 .. n_lags-1
     and 3 and 12 hour means, like newell: "a" is p^(1/2) V^(4/3) BT sin^6(theta/2) with p the
     flow pressure, "b" leaves out p^(1/2). None, the default, adds nothing (needs the solar wind).
@@ -208,6 +295,27 @@ def build_features(
     hp30_mean6 of oculstorm.hp30.hourly_features, built from GFZ Hp30 half hours that start at or
     before t:00 only; all three are added as they are, and hours the frame does not cover get
     NaN. None, the default, adds nothing.
+    tilt (issue 165) adds the dipole tilt angle of dipole_tilt in degrees: "a" adds tilt_t (hour
+    t), tilt_t1 (hour t+1, known in advance because it depends on the clock only, whatever the
+    horizon) and abs_tilt_t; "b" also adds newell_x_costilt = newell_lag0 * cos(psi_t) and
+    pressure_x_abstilt = sqrt_pressure_lag0 * |psi_t| (needs the solar wind). None, the default,
+    adds nothing.
+    With precondition=True (issue 186) the four columns of precondition_terms are added: the
+    northward IMF share and the mean proton density and log temperature over hours t-29 .. t-6,
+    and the northward share over t-23 .. t (needs the solar wind). False, the default, adds nothing.
+    dst_trend (issue 196) sets the Dst trend columns: "t", the default, is the production layout
+    dst_diff1 = Dst(t) - Dst(t-1) and dst_diff3 = Dst(t) - Dst(t-3); "settled" ends both at the last
+    settled hour, dst_diff1 = Dst(t-1) - Dst(t-2) and dst_diff3 = Dst(t-1) - Dst(t-4), under the same
+    names; "none" leaves both out. With newest_dst_error only the "t" layout carries the error in
+    its differences, since the other two never read Dst(t).
+    With dst_baseline=True (issue 199) the four columns of dst_baseline_terms are added: the 75th
+    percentile of Dst over the last 27 and 60 days, the 27 day median and Dst(t) minus the 27 day
+    quiet level, from the Dst history of the rows (after dst_skip). Not available together with
+    newest_dst_error. False, the default, adds nothing.
+    sw_end (issue 190) is a frame indexed by hour with the columns of oculstorm.sw_end.FEATURES
+    (bz_end, vbs_end, newell_end, pressure_end, bz_slope30, vbs_slope30), built from the 5 minute
+    records of hour t only; all six are added at lag 0, and hours the frame does not cover get
+    NaN. None, the default, adds nothing (needs the solar wind).
     relative_plasma (issue 139) adds, for each of RELATIVE_PLASMA, {name}_rel24 with lags
     0 .. n_lags-1 and {name}_dlog1 at lag 0 (relative_terms: log ratio to the trailing 24 hour
     median and the 1 hour log change), which do not move when a monitor reads a constant factor
@@ -215,6 +323,16 @@ def build_features(
     "add" keeps them (variant B). Not available with ring_current or boynton "a", which use the
     pressure level. None, the default, adds nothing (needs the solar wind).
     """
+    if dst_baseline and newest_dst_error is not None:
+        raise ValueError("dst_baseline cannot be combined with newest_dst_error")
+    if dst_trend not in DST_TREND_VARIANTS:
+        raise ValueError(f"dst_trend must be one of {DST_TREND_VARIANTS}")
+    if precondition and not use_solar_wind:
+        raise ValueError("precondition needs the solar wind")
+    if tilt is not None and tilt not in TILT_VARIANTS:
+        raise ValueError(f"tilt must be one of {TILT_VARIANTS} or None")
+    if tilt == "b" and not use_solar_wind:
+        raise ValueError("tilt 'b' needs the solar wind")
     if relative_plasma is not None and relative_plasma not in RELATIVE_VARIANTS:
         raise ValueError(f"relative_plasma must be one of {RELATIVE_VARIANTS} or None")
     if relative_plasma is not None and (ring_current or boynton == "a"):
@@ -231,6 +349,8 @@ def build_features(
         raise ValueError("ring_current cannot be combined with dst_skip or newest_dst_error")
     if dst_skip and newest_dst_error is not None:
         raise ValueError("dst_skip and newest_dst_error cannot be combined")
+    if sw_end is not None and not use_solar_wind:
+        raise ValueError("sw_end needs the solar wind")
     if monitor_position is not None and not use_solar_wind:
         raise ValueError("monitor_position needs the solar wind")
     if timing_robust is not None and timing_robust not in TIMING_VARIANTS:
@@ -241,15 +361,22 @@ def build_features(
 
     for lag in range(n_lags):
         cols[f"dst_lag{lag}"] = dst.shift(lag)
-    cols["dst_diff1"] = dst - dst.shift(1)
-    cols["dst_diff3"] = dst - dst.shift(3)
+    if dst_trend == "t":
+        cols["dst_diff1"] = dst - dst.shift(1)
+        cols["dst_diff3"] = dst - dst.shift(3)
+    elif dst_trend == "settled":
+        cols["dst_diff1"] = dst.shift(1) - dst.shift(2)
+        cols["dst_diff3"] = dst.shift(1) - dst.shift(4)
     cols["dst_min24"] = dst.rolling(24, min_periods=1).min()
     cols["dst_mean24"] = dst.rolling(24, min_periods=1).mean()
+    if dst_baseline:
+        for name, values in dst_baseline_terms(dst).items():
+            cols[name] = values
     if newest_dst_error is not None:
         error = newest_dst_error.reindex(df.index).astype("float64")
         if error.isna().any():
             raise ValueError("newest_dst_error must cover every hour of the table")
-        for name in ["dst_lag0", "dst_diff1", "dst_diff3"]:
+        for name in ["dst_lag0"] + (["dst_diff1", "dst_diff3"] if dst_trend == "t" else []):
             cols[name] = cols[name] + error
         # The window of row t is the clean hours t-23 .. t-1 and the erroneous hour t.
         cols["dst_min24"] = np.fmin(dst + error, dst.shift(1).rolling(23, min_periods=1).min())
@@ -257,11 +384,17 @@ def build_features(
     if symh is not None:
         for name in ("symh_end", "symh_slope30"):
             cols[name] = symh[name].reindex(df.index).astype("float64")
+    if sw_end is not None:
+        for name in SW_END_FEATURES:
+            cols[name] = sw_end[name].reindex(df.index).astype("float64")
     if hp30 is not None:
         for name in ("hp30_last", "hp30_max3", "hp30_mean6"):
             cols[name] = hp30[name].reindex(df.index).astype("float64")
     if newest_flag is not None:
         cols["dst_newest_unsettled"] = pd.Series(float(newest_flag), index=df.index)
+    if revision is not None:
+        for name in revision.columns:
+            cols[name] = revision[name].reindex(df.index).astype("float64").fillna(0.0)
 
     if use_solar_wind:
         drivers = pd.concat([df[SOLAR_WIND], _coupling(df, boynton)]
@@ -294,6 +427,9 @@ def build_features(
                 if relative_plasma == "replace":
                     for lag in range(n_lags):
                         del cols[f"{name}_lag{lag}"]
+        if precondition:
+            for name, values in precondition_terms(df).items():
+                cols[name] = values
         cols["f107"] = df["f107"]
         if monitor_position is not None:
             observed = df["bz_gsm"].notna()
@@ -317,6 +453,15 @@ def build_features(
     cols["hour_cos"] = pd.Series(np.cos(2 * np.pi * hour / 24), index=df.index)
     cols["doy_sin"] = pd.Series(np.sin(2 * np.pi * doy / 365.25), index=df.index)
     cols["doy_cos"] = pd.Series(np.cos(2 * np.pi * doy / 365.25), index=df.index)
+
+    if tilt is not None:
+        psi = pd.Series(dipole_tilt(df.index), index=df.index)
+        cols["tilt_t"] = psi
+        cols["tilt_t1"] = pd.Series(dipole_tilt(df.index + pd.Timedelta(hours=1)), index=df.index)
+        cols["abs_tilt_t"] = psi.abs()
+        if tilt == "b":
+            cols["newell_x_costilt"] = drivers["newell"] * np.cos(np.radians(psi))
+            cols["pressure_x_abstilt"] = drivers["sqrt_pressure"] * psi.abs()
 
     X = pd.DataFrame(cols).astype("float32")
     y = target_source.shift(-horizon).rename("dst_target")

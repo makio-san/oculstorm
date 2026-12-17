@@ -1,0 +1,753 @@
+{
+  "model": "gru",
+  "horizon_hours": 1,
+  "storm_weight": 1.0,
+  "date": "2026-12-12",
+  "agent": "tuner",
+  "split": {
+    "train": "1995-01-01 .. 2017-01-01 (exclusive)",
+    "validation": "2017-01-01 .. 2021-01-01 (exclusive)",
+    "test": "not used"
+  },
+  "note": "Training code is train_one of scripts/train_gru.py, unchanged, with hidden size, learning rate, early stopping patience and GRU head dropout set per configuration. Window length is fixed at 24 hours this time: other windows need code changes in the live pipeline, and none of the 12, 18 or 36 hour windows of tuning-2026-11-28-gru.json beat production. Validation only (backtest_parts of scripts/train_gru.py cuts the table at 2021-01-01); early stopping uses the validation set, as in scripts/train_gru.py, so validation RMSE is slightly optimistic for every configuration alike. Sampling: Latin hypercube around the current values, seed 20261212, 11 points drawn; configuration 0 is the current production configuration and reproduces models/gru_dst_1h_seed0.pt exactly on validation (max absolute forecast difference 0.0 nT). The machine was shared with other jobs, so a fit took 4 to 10 minutes on 3 threads instead of 2 to 6; to stay inside the 90 minute budget the search stopped starting seed 0 fits after 45 minutes (8 of the 11 drawn points fitted, the rest listed in skipped_for_time), and 3 seed re-runs (seeds 1 and 2) went only to configurations whose seed 0 overall MSE was below production seed 0 or whose storm MSE was at least 3% lower with overall MSE no more than 1% higher, best first, while time remained (rerun_candidates, reruns_skipped_for_time). bootstrap_vs_production_seed0 compares seed 0 runs with production seed 0; bootstrap_vs_production compares 3 seed means with the production 3 seed mean (paired moving block bootstrap of oculstorm.metrics.block_bootstrap_rmse, 168 hour blocks, 2000 resamples, seed 0).",
+  "fixed": {
+    "window_hours": 24,
+    "batch": 512,
+    "max_epochs": 40,
+    "loss": "Huber delta 3",
+    "lr_schedule": "ReduceLROnPlateau factor 0.5 patience 2",
+    "channels": 18,
+    "torch_threads": 3
+  },
+  "search_space": {
+    "hidden": "48, 64, 96",
+    "dropout": "0..0.35",
+    "learning_rate": "0.0008..0.004 log",
+    "patience": "4..10"
+  },
+  "n_configurations": 9,
+  "wall_seconds": 4415.6,
+  "reference_production": {
+    "source": "models/gru_dst_1h_seed{0,1,2}.pt",
+    "validation_mean_of_3_seeds": {
+      "all": {
+        "n_hours": 35064,
+        "rmse": 2.6205,
+        "mse": 6.867,
+        "skill_vs_persistence": 0.3955
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 34702,
+        "rmse": 2.5324,
+        "mse": 6.4133,
+        "skill_vs_persistence": 0.3875
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 362,
+        "rmse": 7.0968,
+        "mse": 50.3644,
+        "skill_vs_persistence": 0.4783
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 35,
+        "rmse": 10.5678,
+        "mse": 111.6788,
+        "skill_vs_persistence": 0.5613
+      }
+    },
+    "validation_seed0": {
+      "all": {
+        "n_hours": 35064,
+        "rmse": 2.6403,
+        "mse": 6.9712,
+        "skill_vs_persistence": 0.3863
+      },
+      "quiet (Dst > -50)": {
+        "n_hours": 34702,
+        "rmse": 2.5479,
+        "mse": 6.4918,
+        "skill_vs_persistence": 0.38
+      },
+      "storm (Dst <= -50)": {
+        "n_hours": 362,
+        "rmse": 7.2755,
+        "mse": 52.9325,
+        "skill_vs_persistence": 0.4517
+      },
+      "intense (Dst <= -100)": {
+        "n_hours": 35,
+        "rmse": 11.0072,
+        "mse": 121.1579,
+        "skill_vs_persistence": 0.5241
+      }
+    }
+  },
+  "configurations": [
+    {
+      "id": 0,
+      "current": true,
+      "params": {
+        "hidden": 64,
+        "dropout": 0.1,
+        "lr": 0.002,
+        "patience": 6
+      },
+      "seed0": {
+        "seed": 0,
+        "epochs": 21,
+        "best_epoch": 15,
+        "best_val_rmse": 2.6403,
+        "seconds": 614.3
+      },
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6403,
+          "mse": 6.9712,
+          "skill_vs_persistence": 0.3863
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5479,
+          "mse": 6.4918,
+          "skill_vs_persistence": 0.38
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.2755,
+          "mse": 52.9325,
+          "skill_vs_persistence": 0.4517
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.0072,
+          "mse": 121.1579,
+          "skill_vs_persistence": 0.5241
+        }
+      },
+      "bootstrap_vs_production_seed0": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "max_abs_diff_vs_production_seed0_nT": 0.0
+    },
+    {
+      "id": 1,
+      "current": false,
+      "params": {
+        "hidden": 48,
+        "dropout": 0.049,
+        "lr": 0.00298,
+        "patience": 10
+      },
+      "seed0": {
+        "seed": 0,
+        "epochs": 29,
+        "best_epoch": 19,
+        "best_val_rmse": 2.6427,
+        "seconds": 304.6
+      },
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6427,
+          "mse": 6.9841,
+          "skill_vs_persistence": 0.3852
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5463,
+          "mse": 6.4834,
+          "skill_vs_persistence": 0.3808
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.4148,
+          "mse": 54.9792,
+          "skill_vs_persistence": 0.4305
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.3362,
+          "mse": 128.5101,
+          "skill_vs_persistence": 0.4952
+        }
+      },
+      "bootstrap_vs_production_seed0": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": 0.18,
+          "ci95": [
+            -0.65,
+            0.97
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": 3.87,
+          "ci95": [
+            -2.54,
+            9.95
+          ]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "current": false,
+      "params": {
+        "hidden": 64,
+        "dropout": 0.109,
+        "lr": 0.00171,
+        "patience": 9
+      },
+      "seed0": {
+        "seed": 0,
+        "epochs": 28,
+        "best_epoch": 19,
+        "best_val_rmse": 2.6343,
+        "seconds": 271.6
+      },
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6343,
+          "mse": 6.9396,
+          "skill_vs_persistence": 0.3891
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5401,
+          "mse": 6.4524,
+          "skill_vs_persistence": 0.3838
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.3242,
+          "mse": 53.6439,
+          "skill_vs_persistence": 0.4443
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.1709,
+          "mse": 124.789,
+          "skill_vs_persistence": 0.5098
+        }
+      },
+      "bootstrap_vs_production_seed0": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": -0.45,
+          "ci95": [
+            -0.97,
+            0.04
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": 1.34,
+          "ci95": [
+            -1.39,
+            4.02
+          ]
+        }
+      }
+    },
+    {
+      "id": 3,
+      "current": false,
+      "params": {
+        "hidden": 96,
+        "dropout": 0.001,
+        "lr": 0.0035,
+        "patience": 7
+      },
+      "seed0": {
+        "seed": 0,
+        "epochs": 17,
+        "best_epoch": 10,
+        "best_val_rmse": 2.6485,
+        "seconds": 287.0
+      },
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6485,
+          "mse": 7.0145,
+          "skill_vs_persistence": 0.3825
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5558,
+          "mse": 6.5323,
+          "skill_vs_persistence": 0.3762
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.2962,
+          "mse": 53.2349,
+          "skill_vs_persistence": 0.4485
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 12.1323,
+          "mse": 147.1931,
+          "skill_vs_persistence": 0.4218
+        }
+      },
+      "bootstrap_vs_production_seed0": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": 0.62,
+          "ci95": [
+            -0.25,
+            1.57
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": 0.57,
+          "ci95": [
+            -9.92,
+            8.85
+          ]
+        }
+      }
+    },
+    {
+      "id": 4,
+      "current": false,
+      "params": {
+        "hidden": 48,
+        "dropout": 0.156,
+        "lr": 0.00159,
+        "patience": 6
+      },
+      "seed0": {
+        "seed": 0,
+        "epochs": 26,
+        "best_epoch": 20,
+        "best_val_rmse": 2.6355,
+        "seconds": 235.5
+      },
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6355,
+          "mse": 6.9461,
+          "skill_vs_persistence": 0.3885
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5431,
+          "mse": 6.4673,
+          "skill_vs_persistence": 0.3824
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.2696,
+          "mse": 52.8464,
+          "skill_vs_persistence": 0.4526
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.7657,
+          "mse": 138.4321,
+          "skill_vs_persistence": 0.4562
+        }
+      },
+      "bootstrap_vs_production_seed0": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": -0.36,
+          "ci95": [
+            -1.24,
+            0.59
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": -0.16,
+          "ci95": [
+            -10.74,
+            9.56
+          ]
+        }
+      }
+    },
+    {
+      "id": 5,
+      "current": false,
+      "params": {
+        "hidden": 96,
+        "dropout": 0.222,
+        "lr": 0.00254,
+        "patience": 5
+      },
+      "seed0": {
+        "seed": 0,
+        "epochs": 19,
+        "best_epoch": 14,
+        "best_val_rmse": 2.6386,
+        "seconds": 349.7
+      },
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6386,
+          "mse": 6.9621,
+          "skill_vs_persistence": 0.3871
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5474,
+          "mse": 6.4891,
+          "skill_vs_persistence": 0.3803
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.2324,
+          "mse": 52.3082,
+          "skill_vs_persistence": 0.4581
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.2117,
+          "mse": 125.7024,
+          "skill_vs_persistence": 0.5062
+        }
+      },
+      "bootstrap_vs_production_seed0": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": -0.13,
+          "ci95": [
+            -0.8,
+            0.55
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": -1.18,
+          "ci95": [
+            -6.98,
+            3.01
+          ]
+        }
+      }
+    },
+    {
+      "id": 6,
+      "current": false,
+      "params": {
+        "hidden": 96,
+        "dropout": 0.341,
+        "lr": 0.00109,
+        "patience": 9
+      },
+      "seed0": {
+        "seed": 0,
+        "epochs": 28,
+        "best_epoch": 19,
+        "best_val_rmse": 2.6327,
+        "seconds": 500.4
+      },
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6327,
+          "mse": 6.9309,
+          "skill_vs_persistence": 0.3899
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5397,
+          "mse": 6.4502,
+          "skill_vs_persistence": 0.384
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.2811,
+          "mse": 53.0143,
+          "skill_vs_persistence": 0.4508
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 10.9017,
+          "mse": 118.8471,
+          "skill_vs_persistence": 0.5331
+        }
+      },
+      "bootstrap_vs_production_seed0": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": -0.58,
+          "ci95": [
+            -1.21,
+            0.07
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": 0.15,
+          "ci95": [
+            -4.3,
+            4.88
+          ]
+        }
+      }
+    },
+    {
+      "id": 7,
+      "current": false,
+      "params": {
+        "hidden": 48,
+        "dropout": 0.24,
+        "lr": 0.00125,
+        "patience": 8
+      },
+      "seed0": {
+        "seed": 0,
+        "epochs": 30,
+        "best_epoch": 22,
+        "best_val_rmse": 2.6374,
+        "seconds": 269.1
+      },
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6374,
+          "mse": 6.9561,
+          "skill_vs_persistence": 0.3876
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5472,
+          "mse": 6.4882,
+          "skill_vs_persistence": 0.3804
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1982,
+          "mse": 51.8135,
+          "skill_vs_persistence": 0.4633
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.3798,
+          "mse": 129.499,
+          "skill_vs_persistence": 0.4913
+        }
+      },
+      "bootstrap_vs_production_seed0": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": -0.22,
+          "ci95": [
+            -0.93,
+            0.52
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": -2.11,
+          "ci95": [
+            -10.61,
+            4.38
+          ]
+        }
+      }
+    },
+    {
+      "id": 8,
+      "current": false,
+      "params": {
+        "hidden": 64,
+        "dropout": 0.29,
+        "lr": 0.00088,
+        "patience": 6
+      },
+      "seed0": {
+        "seed": 0,
+        "epochs": 37,
+        "best_epoch": 31,
+        "best_val_rmse": 2.6398,
+        "seconds": 363.9
+      },
+      "validation": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6398,
+          "mse": 6.9683,
+          "skill_vs_persistence": 0.3866
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5464,
+          "mse": 6.4842,
+          "skill_vs_persistence": 0.3808
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.3055,
+          "mse": 53.3709,
+          "skill_vs_persistence": 0.4471
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 11.5417,
+          "mse": 133.2101,
+          "skill_vs_persistence": 0.4767
+        }
+      },
+      "bootstrap_vs_production_seed0": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": -0.04,
+          "ci95": [
+            -0.68,
+            0.58
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": 0.83,
+          "ci95": [
+            -4.87,
+            4.91
+          ]
+        }
+      }
+    }
+  ],
+  "skipped_for_time": [
+    {
+      "hidden": 96,
+      "dropout": 0.077,
+      "lr": 0.00318,
+      "patience": 4
+    },
+    {
+      "hidden": 48,
+      "dropout": 0.183,
+      "lr": 0.00202,
+      "patience": 5
+    },
+    {
+      "hidden": 64,
+      "dropout": 0.261,
+      "lr": 0.00099,
+      "patience": 8
+    }
+  ],
+  "rerun_candidates": [
+    6,
+    2,
+    4
+  ],
+  "reruns_3_seeds": [
+    {
+      "id": 6,
+      "params": {
+        "hidden": 96,
+        "dropout": 0.341,
+        "lr": 0.00109,
+        "patience": 9
+      },
+      "seeds": [
+        {
+          "seed": 0,
+          "epochs": 28,
+          "best_epoch": 19,
+          "best_val_rmse": 2.6327,
+          "seconds": 500.4
+        },
+        {
+          "seed": 1,
+          "epochs": 29,
+          "best_epoch": 20,
+          "best_val_rmse": 2.635,
+          "seconds": 584.1
+        },
+        {
+          "seed": 2,
+          "epochs": 29,
+          "best_epoch": 20,
+          "best_val_rmse": 2.6428,
+          "seconds": 633.6
+        }
+      ],
+      "n_seeds": 3,
+      "validation_mean_of_3_seeds": {
+        "all": {
+          "n_hours": 35064,
+          "rmse": 2.6253,
+          "mse": 6.8922,
+          "skill_vs_persistence": 0.3933
+        },
+        "quiet (Dst > -50)": {
+          "n_hours": 34702,
+          "rmse": 2.5345,
+          "mse": 6.4239,
+          "skill_vs_persistence": 0.3865
+        },
+        "storm (Dst <= -50)": {
+          "n_hours": 362,
+          "rmse": 7.1957,
+          "mse": 51.7785,
+          "skill_vs_persistence": 0.4636
+        },
+        "intense (Dst <= -100)": {
+          "n_hours": 35,
+          "rmse": 10.8858,
+          "mse": 118.5003,
+          "skill_vs_persistence": 0.5345
+        }
+      },
+      "bootstrap_vs_production": {
+        "block_hours": 168,
+        "n_boot": 2000,
+        "all": {
+          "mse_change_pct": 0.37,
+          "ci95": [
+            -0.01,
+            0.78
+          ]
+        },
+        "storm (Dst <= -50)": {
+          "mse_change_pct": 2.81,
+          "ci95": [
+            -1.11,
+            6.43
+          ]
+        }
+      },
+      "meets_overall_bar": false,
+      "meets_storm_bar": false,
+      "promising": false
+    }
+  ],
+  "reruns_skipped_for_time": [
+    2,
+    4
+  ],
+  "best_single_seed_id": 6,
+  "best_3_seed_id": 6,
+  "promising": false,
+  "promising_bar": "overall MSE at least 2% lower, or storm hour MSE at least 3% lower with overall MSE no more than 1% higher, paired block bootstrap 95% interval excluding zero (agents/retrain-policy.md)",
+  "conclusion": "No configuration beats the production GRU on validation. The best seed 0 gain is 0.58% overall MSE (configuration 6, hidden 96, dropout 0.341, lr 0.00109, patience 9), far from the 2% bar, and with 3 seeds it is 0.37% worse overall and 2.81% worse on storm hours than the production 3 seed mean. Configurations 2 and 4, whose seed 0 gains were smaller, could not be re-run inside the budget; their seed 0 overall MSE changes (-0.45% and -0.36%) are too small to reach the bar. Together with tuning-2026-11-28-gru.json this suggests the GRU hyperparameters are at a flat optimum."
+}
