@@ -327,3 +327,13 @@ def test_dst_baseline_is_off_by_default_and_needs_validation_only(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["train_xgb.py", "--dst-baseline"])
     with pytest.raises(SystemExit):
         train_xgb.main()
+
+
+def test_sw_end_is_off_by_default_and_needs_validation_only(monkeypatch):
+    parser = train_xgb.build_parser()
+    assert not parser.parse_args([]).sw_end
+    assert parser.parse_args(["--sw-end", "--validation-only"]).sw_end
+    for argv in (["--sw-end"], ["--sw-end", "--validation-only", "--driver-block", "imf"]):
+        monkeypatch.setattr(sys, "argv", ["train_xgb.py", *argv])
+        with pytest.raises(SystemExit):
+            train_xgb.main()
