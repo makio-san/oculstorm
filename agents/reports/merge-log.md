@@ -249,3 +249,14 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-16T17:23Z | #202 | agents/experimenter-2026-12-16-5 | 73ee1a6 | merged | all gates held, 397 tests passed with data, live_forecast finite, live run 49858157709 succeeded |
 | 2026-12-16T17:23Z | #203 | agents/experimenter-2026-12-16-2 | 20f702e | skipped | after #202 it conflicts with main in oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py and tests/test_train_xgb.py, commented |
 | 2026-12-16T17:23Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label agents:rejected, newest verdict is reject |
+| 2026-12-17T10:31Z | #203 | agents/experimenter-2026-12-16-2 | 20f702e | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py and tests/test_train_xgb.py, commented |
+| 2026-12-17T10:31Z | #193 | agents/experimenter-2026-12-15 | 976892b | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, commented |
+| 2026-12-17T10:31Z | #192 | agents/experimenter-2026-12-15-2 | 1d93331 | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py and tests/test_train_xgb.py, commented |
+| 2026-12-17T10:31Z | #188 | agents/experimenter-2026-12-14 | badbecc | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, commented |
+| 2026-12-17T10:31Z | #169 | agents/experimenter-2026-12-11-5 | fef9009 | skipped | conflicts with main in oculstorm/input_ensemble.py, commented |
+| 2026-12-17T10:31Z | #163 | agents/experimenter-2026-12-11-3 | cbf3062 | skipped | conflicts with main in oculstorm/anchor.py and scripts/compare_models.py, commented |
+| 2026-12-17T10:31Z | #147 | agents/experimenter-2026-12-09-2 | b882dfd | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, commented |
+| 2026-12-17T10:31Z | #204 | agents/holdout-evaluator-2026-12-17 | 7a662e9 | merged | all gates held, 365 passed and 32 skipped without data (no code paths), not a deploy path |
+| 2026-12-17T10:31Z | #205 | agents/data-watch-2026-12-17 | 94f85f1 | merged | all gates held, 365 passed and 32 skipped without data (report only), not a deploy path |
+| 2026-12-17T10:31Z | #208 | agents/experimenter-2026-12-17 | e6b9e1c | merged | all gates held, 412 tests passed with data, live_forecast finite, live run 50031838247 succeeded |
+| 2026-12-17T10:31Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label owner:merge-ok present but label agents:rejected, newest verdict is reject |
