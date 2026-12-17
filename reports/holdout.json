@@ -1,42 +1,42 @@
 {
   "cutoff": "2026-10-30T13:00",
-  "newest_omni_hour": "2026-11-25T17:00",
+  "newest_omni_hour": "2026-12-15T19:00",
   "first_target_hour": "2026-10-31T14:00",
-  "last_target_hour": "2026-11-12T01:00",
+  "last_target_hour": "2026-11-21T02:00",
   "horizon_hours": 1,
   "warmup_hours": 23,
   "input_rule": "issue hour scored only if every solar wind input is observed in each of the last 6 hours",
   "input_coverage": {
-    "issue_hours": 605,
+    "issue_hours": 1087,
     "observed_share": {
-      "bz_gsm": 0.456,
-      "by_gsm": 0.456,
-      "b_mag_avg": 0.456,
-      "flow_speed": 0.894,
-      "proton_density": 0.894,
-      "flow_pressure": 0.894,
-      "electric_field": 0.456,
-      "proton_temp": 0.894
+      "bz_gsm": 0.454,
+      "by_gsm": 0.454,
+      "b_mag_avg": 0.454,
+      "flow_speed": 0.674,
+      "proton_density": 0.674,
+      "flow_pressure": 0.674,
+      "electric_field": 0.454,
+      "proton_temp": 0.674
     },
-    "issue_hours_with_inputs": 276,
-    "issue_hours_without_inputs": 329
+    "issue_hours_with_inputs": 493,
+    "issue_hours_without_inputs": 594
   },
-  "hours": 276,
+  "hours": 493,
   "storm_hours": 2,
   "storm_threshold_nt": -50.0,
   "skill": "1 - MSE_model / MSE_persistence",
   "all": {
-    "hours": 276,
+    "hours": 493,
     "persistence": {
-      "rmse": 3.985
+      "rmse": 3.521
     },
     "gru": {
-      "rmse": 3.02,
-      "skill": 0.4257
+      "rmse": 2.686,
+      "skill": 0.4182
     },
     "xgb": {
-      "rmse": 3.097,
-      "skill": 0.3959
+      "rmse": 2.763,
+      "skill": 0.3842
     }
   },
   "storm": {
