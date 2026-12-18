@@ -12,6 +12,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --hp30-driver [--no-realtime-copy] [--out PATH]
        python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
        python scripts/compare_models.py --kyoto-anchor [--ground-cache DIR] [--out PATH]
+       python scripts/compare_models.py --feature-stack [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -76,6 +77,11 @@ With --kyoto-anchor (experiment, validation only, issue 140) the newest Dst hour
 copy is rebuilt from the Kyoto station set (KAK, HON, SJG and, for the offline bound, HER) of the
 INTERMAGNET GIN service with the Kyoto mean cosine normalisation and the scale fixed at 1, and the
 production models fed it are compared with the same models fed the uncorrected copy.
+With --feature-stack (experiment, validation only, issue 207) the predicted change of the same
+production models is scaled by a weight w = clip(a . m, 0, 1.2) that is linear in meta features
+known at the issue time (oculstorm.stacking), cross-fitted on the two halves of validation and
+compared with the models, the issue 32 shrink and the issue 7 ensemble, on clean validation, on
+the issue 30 copy and fitted on the copy but scored on clean.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -135,7 +141,8 @@ def newest_hour_features(X: pd.DataFrame, dst: pd.Series, error: pd.Series) -> p
     return out.astype("float32")
 
 
-def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Series | None = None) -> pd.DataFrame:
+def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Series | None = None,
+                           extra: tuple[str, ...] = ()) -> pd.DataFrame:
     """Production 1 hour GRU (mean of the seeds) and XGBoost forecasts on the validation hours.
 
     The table is cut before TEST_START first, so no test hour is used, not even as a target.
@@ -143,6 +150,7 @@ def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Se
     error: both models see it, dst_lag0 and persistence include it, the target stays clean.
     With `dst_offset` (nT, indexed by hour, 0 where missing) every Dst value of the table is
     moved by it first, inputs and target alike, like a drifting quick-look baseline.
+    `extra` names further XGBoost features to return as the model saw them (issue 207).
     """
     import xgboost as xgb
 
@@ -168,7 +176,7 @@ def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Se
         assert not other, f"Dst features the newest hour error does not cover: {other}"
         X = newest_hour_features(X, df["dst"], dst_error)
     X = split(X[names + [c for c in ("dst_min24", "vbs_mean3") if c not in names]])[1]
-    quiet_inputs = X[["dst_min24", "vbs_mean3"]]
+    quiet_inputs = X[["dst_min24", "vbs_mean3", *extra]]
     X = X[names]
     xgb_pred = pd.Series(X["dst_lag0"].to_numpy() + booster.predict(X), index=X.index)
 
@@ -2521,6 +2529,175 @@ def kyoto_anchor_experiment(out_path: Path, cache: Path | None) -> None:
     print(f"bar {bar}\nstorm guard {storm_guard}\nresult {report['result']}\nwrote {out_path}")
 
 
+FEATURE_STACK_SEED = 12345  # the issue 30 validation copy
+QUIET_GATE = "causal quiet condition (issue 32 gate)"
+
+
+def feature_stack_experiment(out_path: Path) -> None:
+    """Validation only (issue 207): cross-fit a feature weighted blend of persistence and each model."""
+    from oculstorm import stacking
+    from oculstorm.augment import NEWEST_ERROR, newest_hour_error
+    from oculstorm.data import TEST_START, VAL_START, load_hourly
+    from oculstorm.ensemble import combine, fit_weight
+    from oculstorm.features import AGE_SOURCES, observation_age
+    from oculstorm.metrics import skill
+    from oculstorm.shrink import fit_alpha, quiet_condition, shrink
+
+    started = time.time()
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    table = load_hourly()
+    table = table[table.index < TEST_START]
+    ages = pd.DataFrame({name: observation_age(table[column].notna()) for name, column in AGE_SOURCES.items()}, index=table.index)
+    extra = ("dst_diff1", "hour_sin", "hour_cos")
+    frames = {"clean": validation_predictions(extra=extra),
+              "issue 30 copy": validation_predictions(newest_hour_error(hours, FEATURE_STACK_SEED), extra=extra)}
+    for name, frame in frames.items():
+        frame = frame.join(ages)
+        frame["quiet"] = quiet_condition(frame["dst_lag0"], frame["dst_min24"], frame["vbs_mean3"])
+        assert frame.index.max() < pd.Timestamp(TEST_START)
+        frames[name] = frame
+    assert frames["clean"].index.equals(frames["issue 30 copy"].index)
+    prediction_seconds = round(time.time() - started)
+
+    families = ["gru", "xgboost"]
+    scenarios = {"clean": ("clean", "clean"), "issue 30 copy": ("issue 30 copy", "issue 30 copy"),
+                 "fit on the issue 30 copy, score on clean": ("issue 30 copy", "clean")}
+    folds_order = [("2017-2018", "2019-2020"), ("2019-2020", "2017-2018")]
+
+    def half(frame: pd.DataFrame, name: str) -> pd.DataFrame:
+        return frame[frame.index < "2019-01-01"] if name == "2017-2018" else frame[frame.index >= "2019-01-01"]
+
+    results = {}
+    for scenario, (fit_name, score_name) in scenarios.items():
+        folds, held_out = {}, []
+        for fit_years, score_years in folds_order:
+            fit, held = half(frames[fit_name], fit_years), half(frames[score_name], score_years).copy()
+            w_ens = fit_weight(fit["observed"], fit["gru"], fit["xgboost"])
+            held["ensemble #7"] = combine(held["gru"], held["xgboost"], w_ens)
+            fold = {"fit_hours": len(fit), "scored_hours": len(held), "ensemble_gru_weight": w_ens, "shrink_alpha": {},
+                    "coefficients": {}, "weight_on_scored_hours": {}}
+            for m in families:
+                change = (fit[m] - fit["dst_lag0"]).to_numpy()
+                model = stacking.fit(fit["observed"], fit["dst_lag0"], change, stacking.meta_features(fit, change))
+                alpha = fit_alpha(fit["observed"], fit["dst_lag0"], change, fit["quiet"])
+                held_change = (held[m] - held["dst_lag0"]).to_numpy()
+                meta = stacking.meta_features(held, held_change)
+                w = stacking.weight(model, meta)
+                held[f"{m} stacked"] = stacking.blend(held["dst_lag0"], held_change, model, meta)
+                held[f"{m} shrink #32"] = shrink(held["dst_lag0"], held_change, alpha, held["quiet"])
+                held[f"{m} weight"] = w
+                fold["shrink_alpha"][m] = round(alpha, 4)
+                fold["coefficients"][m] = stacking.coefficients(model)
+                fold["weight_on_scored_hours"][m] = {
+                    "mean": round(float(w.mean()), 4), "p05": round(float(np.percentile(w, 5)), 4),
+                    "p95": round(float(np.percentile(w, 95)), 4), "share_at_0": round(float(np.mean(w == 0)), 4),
+                    "share_at_max": round(float(np.mean(w == stacking.W_MAX)), 4),
+                }
+            held_out.append(held)
+            folds[f"fit {fit_years}, score {score_years}"] = fold
+        pooled = pd.concat(held_out).sort_index()
+        assert len(pooled) == len(frames[score_name]) and pooled.index.max() < pd.Timestamp(TEST_START)
+
+        y = pooled["observed"].to_numpy()
+        quiet = pooled["quiet"].to_numpy()
+        main = (y <= -50) & (y < pooled["persistence"].to_numpy())
+        subsets = {QUIET_GATE: quiet, MAIN_PHASE: main}
+        block = {"n_hours": len(pooled), "n_hours_quiet_gate": int(quiet.sum()), "n_hours_main_phase": int(main.sum()),
+                 "folds": folds, "mean_weight_by_subset": {}, "scores": {}, "stacked_vs_other_remedies": {},
+                 "skill_vs_persistence": {}, "passes_bar_formula": {}}
+        for m in families:
+            stacked, shrunk = f"{m} stacked", f"{m} shrink #32"
+            change = (pooled[m] - pooled["dst_lag0"]).to_numpy()
+            w = pooled[f"{m} weight"].to_numpy()
+            block["mean_weight_by_subset"][m] = {
+                subset: round(float(w[mask].mean()), 4) for subset, mask in [
+                    ("all", np.ones(len(w), dtype=bool)), (QUIET_GATE, quiet), ("predicted change below -1 nT", change < -1),
+                    ("predicted change above +1 nT", change > 1), ("storm (Dst <= -50)", y <= -50), (MAIN_PHASE, main)] if mask.any()
+            }
+            scores = score(pooled, ["persistence", m, shrunk, "ensemble #7", stacked], reference=m, extra=subsets)
+            block["scores"][m] = scores
+            block["stacked_vs_other_remedies"][m] = {
+                ref: {regime: r.get("differences", {}).get(f"{stacked} minus {ref}") for regime, r in
+                      score(pooled, [ref, stacked], reference=ref, extra=subsets).items()}
+                for ref in (shrunk, "ensemble #7")
+            }
+            block["skill_vs_persistence"][m] = {
+                regime: {v: round(skill(y[mask], pooled[v].to_numpy()[mask], pooled["persistence"].to_numpy()[mask]), 4)
+                         for v in (m, shrunk, "ensemble #7", stacked)}
+                for regime, mask in [*((r, f(y)) for r, f in REGIMES.items()), *subsets.items()] if mask.any()
+            }
+            d_all = scores["all"]["differences"][f"{stacked} minus {m}"]
+            d_storm = scores["storm (Dst <= -50)"]["differences"][f"{stacked} minus {m}"]
+            overall = d_all["mse_change_percent"] <= -2 and d_all["rmse_ci95"][1] < 0
+            storm = d_storm["mse_change_percent"] <= -3 and d_storm["rmse_ci95"][1] < 0 and d_all["mse_change_percent"] <= 1
+            block["passes_bar_formula"][stacked] = bool(overall or storm)
+        results[scenario] = block
+
+    report = {
+        "issue": 207,
+        "experiment": "feature weighted stacking of persistence and each model: forecast = Dst(t) + w(m_t) * change, "
+                      f"w = clip(a . m_t, 0, {stacking.W_MAX:g})",
+        "date": time.strftime("%Y-%m-%d"),
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used",
+        "meta_features": {
+            "names": list(stacking.META),
+            "definition": "at the issue time t from the inputs as the model saw them: the issue 32 quiet gate "
+                          "(oculstorm.shrink.quiet_condition), sign of the predicted change, |change| clipped at "
+                          f"{stacking.CHANGE_CLIP:g} nT, vbs_mean3, |dst_diff1|, hour_sin and hour_cos of the UT hour, imf_age and "
+                          "plasma_age (oculstorm.features.observation_age, capped at 48 h); a missing vbs_mean3 or dst_diff1 counts as 0",
+        },
+        "fit": f"ridge least squares of y - Dst(t) on m_j * change, meta features standardized on the fitting half, lambda "
+               f"{stacking.LAMBDA:g} on every coefficient but the constant; the clip is applied after the fit",
+        "cross_fit": "fit 2017 to 2018 and score 2019 to 2020, then the reverse; scores are on the pooled out of fold hours",
+        "comparisons": {
+            "production": "the model as it is (w = 1), the baseline of the promising bar",
+            "shrink #32": "issue 32 single alpha on the quiet gate hours, refitted on the same fitting half and the same inputs",
+            "ensemble #7": "issue 7 global GRU plus XGBoost grid weight, refitted on the same fitting half and the same inputs",
+        },
+        "inputs": {
+            "clean": "validation as it is",
+            "issue 30 copy": f"oculstorm.augment.newest_hour_error seed {FEATURE_STACK_SEED}, AR(1) mean {NEWEST_ERROR[0]:g} nT, "
+                             f"sd {NEWEST_ERROR[1]:g} nT, coefficient {NEWEST_ERROR[2]:g} on the newest Dst hour of every forecast; "
+                             "persistence, the models and the meta features see it, the target is clean",
+            "fit on the issue 30 copy, score on clean": "coefficients fitted on the copy, applied to clean inputs: the cost if the "
+                                                        "live regime is assumed wrongly",
+            "not_run": "issue 124 live statistics copy: its generator is not on main (issue 124 closed as no-gain)",
+        },
+        "scoring_regimes": "by the observed target Dst, as in oculstorm.metrics.REGIMES, plus the quiet gate and the main phase "
+                           "(storm target below the persistence value)",
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired against the production model of the same family",
+                      "block_hours": 168, "resamples": 2000, "seed": 0},
+        "promising_bar": "retrain policy on the pooled out of fold clean hours: overall MSE at least 2% lower, or storm MSE at least "
+                         "3% lower with overall at most 1% higher, intervals excluding zero; passes_bar_formula applies the same "
+                         "formula to every scenario, promising is the clean one",
+        "results": results,
+        "promising": results["clean"]["passes_bar_formula"],
+    }
+    report["seconds"] = {"predictions": prediction_seconds, "total": round(time.time() - started)}
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=1) + "\n")
+
+    for scenario, block in results.items():
+        print(f"\n== {scenario}: {block['n_hours']:,} hours, {block['n_hours_quiet_gate']:,} quiet gate, "
+              f"{block['n_hours_main_phase']:,} main phase")
+        for name, fold in block["folds"].items():
+            print(f"  {name}: alpha {fold['shrink_alpha']}  ensemble w {fold['ensemble_gru_weight']}")
+            for m in families:
+                print(f"    {m} coef {fold['coefficients'][m]}  weight {fold['weight_on_scored_hours'][m]}")
+        for m in families:
+            print(f"  {m} mean weight {block['mean_weight_by_subset'][m]}")
+            for regime, result in block["scores"][m].items():
+                if not result["n_hours"]:
+                    continue
+                print(f"  {regime} ({result['n_hours']:,} h): " + "  ".join(f"{k} {r['value']:.3f}" for k, r in result["rmse"].items()))
+                for d, v in result["differences"].items():
+                    print(f"    {d:<36} MSE {v['mse_change_percent']:+6.2f}% {v['mse_change_percent_ci95']}  "
+                          f"RMSE {v['rmse_value']:+.4f} {v['rmse_ci95']}")
+        print(f"  passes the bar formula {block['passes_bar_formula']}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -2540,9 +2717,13 @@ def main() -> None:
     parser.add_argument("--ground-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the settled previous hour plus a USGS ground change at 1 hour")
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
     parser.add_argument("--kyoto-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the Kyoto stations of INTERMAGNET with scale 1 at 1 hour (issue 140)")
+    parser.add_argument("--feature-stack", action="store_true", help="validation only: cross-fit a feature weighted blend of persistence and each production model at 1 hour (issue 207)")
     parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor or --anchor-correct --gate quiet, or the Kyoto station means for --kyoto-anchor, in DIR (default: a scratch directory under data/raw/, deleted after the run)")
     parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend, --monitor-position, --kyoto-anchor or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json, 135-monitor-position.json, 140-kyoto-stations-anchor.json or 119-ground-anchor.json)")
     args = parser.parse_args()
+    if args.feature_stack:
+        feature_stack_experiment(args.out or REPORTS / "experiments" / "207-feature-weighted-stacking.json")
+        return
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
         return
