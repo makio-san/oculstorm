@@ -18,6 +18,10 @@ TIMING_VARIANTS = ("add", "replace")  # replace also drops the lag 0 of TIMING_D
 BOYNTON_VARIANTS = ("a", "b")  # a: with the pressure factor, b: without it (issue 66)
 BZ_SPREAD_VARIANTS = ("bz", "b")  # within hour Bz spread from sigma_bz, or from sigma_b / sqrt(3) (issue 95)
 BZ_SPREAD_FLOOR = 0.1  # nT; smaller spreads are raised to this before the expected rectified field
+RELATIVE_PLASMA = ("proton_density", "flow_pressure", "proton_temp", "sqrt_pressure")  # issue 139
+RELATIVE_VARIANTS = ("replace", "add")  # replace drops the plasma levels (variant A), add keeps them (variant B)
+RELATIVE_WINDOW = 24  # hours t-23 .. t of the trailing median
+RELATIVE_MIN_HOURS = 12  # observed hours the trailing median needs, else NaN
 TILT_VARIANTS = ("a", "b")  # a: tilt of t and t+1 and |tilt|, b: also its products with the drivers (issue 165)
 # Layout of the Dst trend columns (issue 196): t ends them at Dst(t) (production), settled at Dst(t-1),
 # none drops dst_diff1 and dst_diff3.
@@ -112,6 +116,18 @@ def bz_spread_terms(df: pd.DataFrame, variant: str = "bz") -> pd.DataFrame:
     out["bs_exp"] = bs
     out["vbs_exp"] = df["flow_speed"] * bs * 1e-3
     return out
+
+
+def relative_terms(x: pd.Series, window: int = RELATIVE_WINDOW, min_hours: int = RELATIVE_MIN_HOURS) -> pd.DataFrame:
+    """Calibration invariant terms of a positive plasma series (issue 139), from hours t-window+1 .. t only.
+
+    rel24 = log(x(t) / median(x(t-window+1) .. x(t))), NaN with fewer than `min_hours` observed
+    hours in the window, and dlog1 = log(x(t) / x(t-1)). A constant factor on x (a monitor that
+    reads 40% high) cancels in both. Values at or below zero count as missing.
+    """
+    x = x.where(x > 0)
+    median = x.rolling(window, min_periods=min_hours).median()
+    return pd.DataFrame({"rel24": np.log(x / median), "dlog1": np.log(x / x.shift(1))}, index=x.index)
 
 
 def dipole_tilt(index: pd.DatetimeIndex) -> np.ndarray:
@@ -221,7 +237,7 @@ def build_features(
     symh: pd.DataFrame | None = None, monitor_position: pd.DataFrame | None = None,
     hp30: pd.DataFrame | None = None, revision: pd.DataFrame | None = None, tilt: str | None = None,
     precondition: bool = False, dst_trend: str = "t", dst_baseline: bool = False,
-    sw_end: pd.DataFrame | None = None,
+    sw_end: pd.DataFrame | None = None, relative_plasma: str | None = None,
 ) -> tuple[pd.DataFrame, pd.Series]:
     """Return (X, y) where y is Dst at t+horizon and X only looks backwards from t.
 
@@ -300,6 +316,12 @@ def build_features(
     (bz_end, vbs_end, newell_end, pressure_end, bz_slope30, vbs_slope30), built from the 5 minute
     records of hour t only; all six are added at lag 0, and hours the frame does not cover get
     NaN. None, the default, adds nothing (needs the solar wind).
+    relative_plasma (issue 139) adds, for each of RELATIVE_PLASMA, {name}_rel24 with lags
+    0 .. n_lags-1 and {name}_dlog1 at lag 0 (relative_terms: log ratio to the trailing 24 hour
+    median and the 1 hour log change), which do not move when a monitor reads a constant factor
+    too high or too low. "replace" also drops the {name}_lag columns of those four (variant A),
+    "add" keeps them (variant B). Not available with ring_current or boynton "a", which use the
+    pressure level. None, the default, adds nothing (needs the solar wind).
     """
     if dst_baseline and newest_dst_error is not None:
         raise ValueError("dst_baseline cannot be combined with newest_dst_error")
@@ -311,6 +333,10 @@ def build_features(
         raise ValueError(f"tilt must be one of {TILT_VARIANTS} or None")
     if tilt == "b" and not use_solar_wind:
         raise ValueError("tilt 'b' needs the solar wind")
+    if relative_plasma is not None and relative_plasma not in RELATIVE_VARIANTS:
+        raise ValueError(f"relative_plasma must be one of {RELATIVE_VARIANTS} or None")
+    if relative_plasma is not None and (ring_current or boynton == "a"):
+        raise ValueError("relative_plasma cannot be combined with ring_current or boynton 'a'; they use the pressure level")
     if bz_spread is not None and bz_spread not in BZ_SPREAD_VARIANTS:
         raise ValueError(f"bz_spread must be one of {BZ_SPREAD_VARIANTS} or None")
     if boynton is not None and boynton not in BOYNTON_VARIANTS:
@@ -392,6 +418,15 @@ def build_features(
                 cols[f"{name}_mean2"] = drivers[name].rolling(2, min_periods=1).mean()
                 if timing_robust == "replace":
                     del cols[f"{name}_lag0"]
+        if relative_plasma is not None:
+            for name in RELATIVE_PLASMA:
+                terms = relative_terms(drivers[name])
+                for lag in range(n_lags):
+                    cols[f"{name}_rel24_lag{lag}"] = terms["rel24"].shift(lag)
+                cols[f"{name}_dlog1"] = terms["dlog1"]
+                if relative_plasma == "replace":
+                    for lag in range(n_lags):
+                        del cols[f"{name}_lag{lag}"]
         if precondition:
             for name, values in precondition_terms(df).items():
                 cols[name] = values

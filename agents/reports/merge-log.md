@@ -260,3 +260,13 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-17T10:31Z | #205 | agents/data-watch-2026-12-17 | 94f85f1 | merged | all gates held, 365 passed and 32 skipped without data (report only), not a deploy path |
 | 2026-12-17T10:31Z | #208 | agents/experimenter-2026-12-17 | e6b9e1c | merged | all gates held, 412 tests passed with data, live_forecast finite, live run 50031838247 succeeded |
 | 2026-12-17T10:31Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label owner:merge-ok present but label agents:rejected, newest verdict is reject |
+| 2026-12-17T17:59Z | #147 | agents/experimenter-2026-12-09-2 | 3de73b0 | merged | all gates held, 418 tests passed with data, live_forecast finite, live run 50119185004 succeeded |
+| 2026-12-17T17:59Z | #163 | agents/experimenter-2026-12-11-3 | bdae51d | merged | all gates held, 421 tests passed with data, live_forecast finite, live run 50119648719 succeeded |
+| 2026-12-17T17:59Z | #169 | agents/experimenter-2026-12-11-5 | fef9009 | skipped | conflicts with main in oculstorm/input_ensemble.py, commented |
+| 2026-12-17T17:59Z | #188 | agents/experimenter-2026-12-14 | badbecc | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, commented |
+| 2026-12-17T17:59Z | #192 | agents/experimenter-2026-12-15-2 | 1d93331 | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py and tests/test_train_xgb.py, commented |
+| 2026-12-17T17:59Z | #193 | agents/experimenter-2026-12-15 | 976892b | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, commented |
+| 2026-12-17T17:59Z | #203 | agents/experimenter-2026-12-16-2 | 20f702e | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py and tests/test_train_xgb.py, commented |
+| 2026-12-17T17:59Z | #209 | agents/experimenter-2026-12-17 | 06edb53 | merged | all gates held, 422 tests passed with data, live_forecast finite, live run 50120129939 succeeded |
+| 2026-12-17T17:59Z | #210 | agents/experimenter-2026-12-17-2 | 2c9ac0d | skipped | after #209 it conflicts with main in scripts/compare_models.py, commented |
+| 2026-12-17T17:59Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label owner:merge-ok present but label agents:rejected, newest verdict is reject |

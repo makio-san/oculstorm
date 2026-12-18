@@ -26,6 +26,7 @@ def test_defaults_are_the_production_params():
     assert args["n_lags"] == train_xgb.N_LAGS
     assert not args["validation_only"]
     assert args["timing_robust"] is None
+    assert args["relative_plasma"] is None
 
 
 def test_fit_without_test_never_predicts_the_test_years():

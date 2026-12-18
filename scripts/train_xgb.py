@@ -11,7 +11,7 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
        [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}] [--precondition]
-       [--dst-trend {t,settled,none}] [--dst-baseline] [--sw-end]
+       [--dst-trend {t,settled,none}] [--dst-baseline] [--sw-end] [--relative-plasma {replace,add}]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -72,6 +72,10 @@ data/monitor_position and deleted afterwards), and the tag _pos.
 --hp30 (issue 136, off by default, needs --validation-only) adds hp30_last, hp30_max3 and hp30_mean6
 from the GFZ Hp30 half hours that start at or before t:00 (oculstorm.hp30, streamed from GFZ up to
 2020 only, cached in data/hp30 and deleted afterwards), and the tag _hp30.
+--relative-plasma replace (issue 139, off by default) puts the log ratio to the trailing 24 hour
+median (lags 0 .. N-1) and the 1 hour log change of proton density, flow pressure, proton
+temperature and sqrt pressure in place of their levels and adds the tag _rpr; add keeps the
+levels and adds _rpa.
 --validation-only fits, prints the validation scores and writes nothing; the test years are
 not predicted;
 --backtest-shift S and --fixed-trees N are the refit backtest of issue 44 and imply --validation-only:
@@ -112,7 +116,8 @@ from oculstorm.anchor import REVISION_INPUTS, revision_inputs  # noqa: E402
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import (  # noqa: E402
-    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, DST_TREND_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, TILT_VARIANTS, TIMING_VARIANTS, build_features, suffix, weight_tag,
+    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, DST_TREND_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, RELATIVE_VARIANTS,
+    TILT_VARIANTS, TIMING_VARIANTS, build_features, suffix, weight_tag,
 )
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
 from oculstorm.metrics import REGIMES, evaluate, paired_comparison, persistence, storm_weights, trend_persistence  # noqa: E402
@@ -421,6 +426,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="add the upstream and off Sun-Earth line distance of the L1 monitor of hour t (issue 135, needs --validation-only); off by default")
     parser.add_argument("--hp30", action="store_true",
                         help="add the GFZ Hp30 ground activity index of the half hours up to t:30 (issue 136, needs --validation-only); off by default")
+    parser.add_argument("--relative-plasma", choices=RELATIVE_VARIANTS, default=None,
+                        help="calibration invariant plasma terms (issue 139): replace swaps the density, pressure and temperature "
+                             "levels for their log ratio to the 24 h median and 1 h log change, add keeps the levels; off by default")
     parser.add_argument("--sw-end", action="store_true",
                         help="add the end of hour solar wind drivers of the 5 minute OMNI records of hour t (issue 190, needs --validation-only)")
     parser.add_argument("--validation-only", action="store_true", help="print validation scores only, write nothing, never predict the test years")
@@ -491,6 +499,10 @@ def main() -> None:
         parser.error("--hp30 needs --validation-only; Hp30 is only read for the train and validation years")
     if args.hp30 and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.train_inputs != "omni"):
         parser.error("--hp30 cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --train-inputs")
+    if args.relative_plasma and (args.ring_current or args.boynton == "a" or args.driver_block != "all"):
+        parser.error("--relative-plasma cannot be combined with --ring-current, --boynton a or --driver-block")
+    if args.relative_plasma and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--relative-plasma cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
     if args.quantiles and (not args.validation_only or args.objective != "squarederror"):
         parser.error("--quantiles needs --validation-only and cannot be combined with --objective")
     if args.regime_split and not args.validation_only:
@@ -550,11 +562,13 @@ def main() -> None:
     variant += "_precond" if args.precondition else ""
     variant += {"t": "", "settled": "_dtS", "none": "_dtN"}[args.dst_trend]
     variant += "_dstbase" if args.dst_baseline else ""
+    variant += {None: "", "replace": "_rpr", "add": "_rpa"}[args.relative_plasma]
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
                     boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature,
                     **({"tilt": args.tilt} if args.tilt else {}), **({"precondition": True} if args.precondition else {}),
                     **({"dst_trend": args.dst_trend} if args.dst_trend != "t" else {}),
-                    **({"dst_baseline": True} if args.dst_baseline else {}))
+                    **({"dst_baseline": True} if args.dst_baseline else {}),
+                    **({"relative_plasma": args.relative_plasma} if args.relative_plasma else {}))
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
@@ -702,6 +716,7 @@ def main() -> None:
         "boynton": args.boynton,
         "bz_spread": args.bz_spread,
         "timing_robust": timing,
+        "relative_plasma": args.relative_plasma,
         "train_inputs": args.train_inputs,
         "monotone": args.monotone,
         "max_bin": args.max_bin,
