@@ -12,6 +12,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --hp30-driver [--no-realtime-copy] [--out PATH]
        python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
        python scripts/compare_models.py --kyoto-anchor [--ground-cache DIR] [--out PATH]
+       python scripts/compare_models.py --dst-version provisional [--kyoto-cache DIR] [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -76,6 +77,10 @@ With --kyoto-anchor (experiment, validation only, issue 140) the newest Dst hour
 copy is rebuilt from the Kyoto station set (KAK, HON, SJG and, for the offline bound, HER) of the
 INTERMAGNET GIN service with the Kyoto mean cosine normalisation and the scale fixed at 1, and the
 production models fed it are compared with the same models fed the uncorrected copy.
+With --dst-version provisional (experiment, validation only, issue 211) every Dst value of 2017 to
+2020, inputs and target, is replaced by the Kyoto provisional Dst of the CCMC iSWA HAPI server
+(oculstorm.kyoto_versions), and the production models, persistence and the merged level remedies
+are scored on that copy, on the clean copy and on the copy plus the issue 30 newest hour error.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -2521,6 +2526,323 @@ def kyoto_anchor_experiment(out_path: Path, cache: Path | None) -> None:
     print(f"bar {bar}\nstorm guard {storm_guard}\nresult {report['result']}\nwrote {out_path}")
 
 
+PROVISIONAL_SEEDS = (0, 1, 2)  # XGBoost refits of the production configuration and of the remedies (issue 211)
+DST_VERSIONS = ("final", "provisional")  # --dst-version: final is the OMNI table as it is (off), provisional runs issue 211
+
+
+def offset_terciles(offset: pd.Series, index: pd.DatetimeIndex) -> dict:
+    """Masks of `index` by the tercile of the monthly mean of `offset` (provisional minus final Dst) of its month."""
+    monthly = offset.groupby(offset.index.to_period("M")).mean()
+    low, high = np.quantile(monthly.to_numpy(), [1 / 3, 2 / 3])
+    month_mean = monthly.reindex(index.to_period("M")).to_numpy()
+    return {
+        f"offset tercile low (monthly mean <= {low:.2f} nT)": month_mean <= low,
+        f"offset tercile mid ({low:.2f} .. {high:.2f} nT)": (month_mean > low) & (month_mean <= high),
+        f"offset tercile high (monthly mean > {high:.2f} nT)": month_mean > high,
+    }
+
+
+def copy_shift(clean: pd.DataFrame, other: pd.DataFrame, models: list[str], extra: dict | None = None,
+               n_boot: int = 2000, seed: int = 0) -> dict:
+    """Paired change of every model and of persistence from the clean copy to `other`, on the same hours.
+
+    Each copy is scored against its own target; regimes are those of the clean target. All four
+    error series (model and persistence on both copies) share the block resamples, so the MSE
+    change and the skill change have paired 95% intervals.
+    """
+    index = clean.index.intersection(other.index)
+    a, b = clean.loc[index], other.loc[index]
+    y = a["observed"].to_numpy()
+    masks = {regime: fn(y) for regime, fn in REGIMES.items()}
+    masks |= {k: np.asarray(v, dtype=bool)[clean.index.get_indexer(index)] for k, v in (extra or {}).items()}
+    out = {}
+    for regime, mask in masks.items():
+        if not mask.any():
+            out[regime] = {"n_hours": 0}
+            continue
+        errors = {}
+        for m in ["persistence", *models]:
+            errors[f"{m} a"] = a[m].to_numpy() - a["observed"].to_numpy()
+            errors[f"{m} b"] = b[m].to_numpy() - b["observed"].to_numpy()
+        boot = block_bootstrap_rmse(np.zeros(len(index)), errors, mask, n_boot=n_boot, seed=seed)
+        col = {k: j for j, k in enumerate(errors)}
+        value = {k: float(np.sqrt(np.mean(e[mask] ** 2))) for k, e in errors.items()}
+        result = {"n_hours": int(mask.sum())}
+        for m in ["persistence", *models]:
+            ra, rb = boot[:, col[f"{m} a"]], boot[:, col[f"{m} b"]]
+            entry = {"rmse_clean": round(value[f"{m} a"], 4), "rmse_copy": round(value[f"{m} b"], 4),
+                     "mse_change_percent": round(100 * (value[f"{m} b"] ** 2 / value[f"{m} a"] ** 2 - 1), 2),
+                     "mse_change_percent_ci95": [round(float(v), 2) for v in np.nanpercentile(100 * (rb**2 / ra**2 - 1), [2.5, 97.5])]}
+            if m != "persistence":
+                pa, pb = boot[:, col["persistence a"]], boot[:, col["persistence b"]]
+                sa, sb = 1 - (ra / pa) ** 2, 1 - (rb / pb) ** 2
+                entry |= {"skill_clean": round(1 - value[f"{m} a"] ** 2 / value["persistence a"] ** 2, 4),
+                          "skill_clean_ci95": [round(float(v), 4) for v in np.nanpercentile(sa, [2.5, 97.5])],
+                          "skill_copy": round(1 - value[f"{m} b"] ** 2 / value["persistence b"] ** 2, 4),
+                          "skill_copy_ci95": [round(float(v), 4) for v in np.nanpercentile(sb, [2.5, 97.5])],
+                          "skill_change_ci95": [round(float(v), 4) for v in np.nanpercentile(sb - sa, [2.5, 97.5])]}
+            result[m] = entry
+        out[regime] = result
+    return out
+
+
+def cross_fit_bias(frame: pd.DataFrame, m: str, kw: dict) -> tuple[pd.Series, dict]:
+    """Issue 60 decaying bias correction of column `m`, w cross-fitted on the two halves of validation."""
+    from oculstorm.bias import WEIGHTS, correct
+
+    y = frame["observed"]
+    runs = {w: correct(frame[m], y, w, **kw) for w in WEIGHTS}
+    halves = [("2017-2018", frame.index < "2019-01-01"), ("2019-2020", frame.index >= "2019-01-01")]
+    column, pick = pd.Series(np.nan, index=frame.index), {}
+    for (fit_name, fit_rows), (score_name, score_rows) in [(halves[0], halves[1]), (halves[1], halves[0])]:
+        w = min(WEIGHTS, key=lambda w: float(np.mean((y[fit_rows] - runs[w][fit_rows]) ** 2)))
+        pick[f"fit {fit_name}, score {score_name}"] = w
+        column[score_rows] = runs[w][score_rows]
+    assert column.notna().all()
+    return column, pick
+
+
+def provisional_experiment(out_path: Path, cache: Path | None = None, seeds=PROVISIONAL_SEEDS) -> None:
+    """Issue 211 on validation: Kyoto provisional Dst in place of final Dst, inputs and target alike.
+
+    Copies: (a) clean, (b) provisional, (c) provisional plus the issue 30 newest hour error. Scores the
+    production models, persistence and the merged level remedies (issue 60 bias correction A and B,
+    issue 59 A anchor correction on copy c, XGBoost refits with --dst-offset-aug 1 and --dst-baseline)
+    on every copy. Only 2017 to 2020 is downloaded; the table is cut before the test years.
+    """
+    import importlib.util
+
+    from oculstorm import kyoto_versions
+    from oculstorm.anchor import revision_correction
+    from oculstorm.augment import NEWEST_ERROR, newest_hour_error
+    from oculstorm.bias import BLOCK_HOURS
+    from oculstorm.data import TEST_START, VAL_START, load_hourly, split
+    from oculstorm.features import build_features
+
+    spec = importlib.util.spec_from_file_location("train_xgb", ROOT / "scripts" / "train_xgb.py")
+    train_xgb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(train_xgb)
+
+    started = time.time()
+    keep = cache is not None
+    cache = cache or kyoto_versions.CACHE
+    try:
+        provisional = kyoto_versions.fetch("dst_provisional", VAL_START, TEST_START, cache)
+        final = kyoto_versions.fetch("dst_final", VAL_START, TEST_START, cache)
+    finally:
+        if not keep:
+            kyoto_versions.clean(cache)
+    download_seconds = round(time.time() - started)
+    hours = provisional.index
+    df = load_hourly()
+    df = df[df.index < TEST_START]  # nothing of the test years reaches a feature, a fit or a score
+    omni = df["dst"].reindex(hours).astype(float)
+
+    # Step 1, gate: the OMNI Dst of the validation years must be the Kyoto final Dst.
+    both = omni.notna() & final.notna()
+    equal = float((omni[both] == final[both]).mean())
+    gate = {"hours_compared": int(both.sum()), "share_equal": round(equal, 6),
+            "rmse_nT": round(float(np.sqrt(np.mean((omni[both] - final[both]) ** 2))), 4),
+            "missing_final": int(final.isna().sum()), "missing_provisional": int(provisional.isna().sum())}
+    reference = omni if equal >= 0.99 else final
+    gate["reference"] = "OMNI dst (equal to iSWA dst_final in at least 99% of hours)" if equal >= 0.99 else "iSWA dst_final"
+    print("gate:", gate, flush=True)
+    offset = (provisional - reference).fillna(0.0)
+    if equal < 0.99:
+        offset = offset + (final - omni).fillna(0.0)  # moves OMNI to final first, then to provisional
+    monthly = offset.groupby(offset.index.to_period("M")).mean()
+    difference = {
+        "mean": round(float(offset.mean()), 3), "sd": round(float(offset.std()), 3),
+        "rmse": round(float(np.sqrt(np.mean(offset**2))), 3),
+        "q05_q95": [round(float(v), 2) for v in offset.quantile([0.05, 0.95])],
+        "by_year_mean": {str(k): round(float(v), 3) for k, v in offset.groupby(offset.index.year).mean().items()},
+        "monthly_mean_range": [round(float(monthly.min()), 2), round(float(monthly.max()), 2)],
+        "one_hour_change_rmse": round(float(np.sqrt(np.nanmean(offset.diff() ** 2))), 3),
+        "mean_on_final_storm_hours": round(float(offset[reference <= -50].mean()), 3),
+        "n_final_storm_hours": int((reference <= -50).sum()),
+    }
+    print("provisional minus final:", difference, flush=True)
+
+    seed = 12345  # the issue 30 copy
+    newest = newest_hour_error(hours, seed)
+    copies = {"a clean": {}, "b provisional": {"dst_offset": offset},
+              "c provisional plus newest hour error": {"dst_offset": offset, "dst_error": newest}}
+    # XGBoost refits on the clean train years, early stopping on clean validation as in production. They run before
+    # validation_predictions imports torch: xgboost with several threads after torch crashes on macOS.
+    designs = {"refit": ({}, False), "offset_aug": ({}, True), "dst_baseline": ({"dst_baseline": True}, False)}
+    fitted, runs = {}, {}
+    fit_started = time.time()
+    for kind, (features, offset_aug) in designs.items():
+        X, y = build_features(df, **features)
+        extra = [train_xgb.offset_copies(df, 1, 1)] if offset_aug else []
+        for s in seeds:
+            t0 = time.time()
+            model, _, _ = train_xgb.fit(X, y, params=train_xgb.PARAMS | {"random_state": s}, test=False, extra=extra)
+            fitted[f"{kind}_s{s}"] = (model, features)
+            runs[f"{kind}_s{s}"] = {"trees": train_xgb.n_trees(model), "seconds": round(time.time() - t0)}
+            print(kind, s, runs[f"{kind}_s{s}"], flush=True)
+    fit_seconds = round(time.time() - fit_started)
+
+    def refit_predictions(kw: dict) -> pd.DataFrame:
+        shifted = df.copy()
+        if "dst_offset" in kw:
+            shifted["dst"] = shifted["dst"] + kw["dst_offset"].reindex(shifted.index).fillna(0.0).to_numpy(dtype=float)
+        out = {}
+        tables = {}
+        for name, (model, features) in fitted.items():
+            key = tuple(sorted(features))
+            if key not in tables:
+                X, _ = build_features(shifted, **features)
+                if "dst_error" in kw:
+                    X = newest_hour_features(X, shifted["dst"], kw["dst_error"])
+                    if "dst_above_quiet" in X:  # dst_lag0 minus the 27 day level: the newest hour error moves it too
+                        X["dst_above_quiet"] = X["dst_above_quiet"] + kw["dst_error"].reindex(X.index).to_numpy(dtype=float)
+                tables[key] = split(X)[1]
+            X_va = tables[key]
+            names = model.get_booster().feature_names
+            out[name] = pd.Series(X_va["dst_lag0"].to_numpy() + model.predict(X_va[names]), index=X_va.index)
+        frame = pd.DataFrame(out)
+        for kind in designs:
+            frame[f"xgboost {kind}"] = frame[[f"{kind}_s{s}" for s in seeds]].mean(axis=1)
+        return frame
+
+    def kind_columns() -> list[str]:
+        return [f"xgboost {kind}" for kind in designs]
+
+    refit_frames = {name: refit_predictions(kw) for name, kw in copies.items()}
+
+    frames = {name: validation_predictions(**kw) for name, kw in copies.items()}
+    index = frames["a clean"].index
+    for name, frame in frames.items():
+        assert frame.index.equals(index), name
+        assert frame.index.max() < pd.Timestamp(TEST_START)
+
+    # Issue 59 A on copy c: the newest hour corrected by the error predicted from past revisions.
+    est = revision_correction(newest)
+    anchored = validation_predictions(newest - est["e_hat"], dst_offset=offset)
+    assert anchored.index.equals(index)
+
+    refit_check = {"max_abs_difference_refit_s0_vs_production_clean_nT": round(float(np.max(np.abs(
+        refit_frames["a clean"][f"refit_s{seeds[0]}"].reindex(index).to_numpy() - frames["a clean"]["xgboost"].to_numpy()))), 6)}
+    print(refit_check, flush=True)
+
+    terciles = offset_terciles(offset, index)
+    results, frames_all = {}, {}
+    for name, kw in copies.items():
+        frame = frames[name].copy()
+        refits = refit_frames[name].reindex(index)
+        assert refits.notna().all().all(), name
+        frame = frame.join(refits[kind_columns()])
+        picks = {}
+        for m in ("gru", "xgboost"):
+            for v, kw_bias in {"bias A": {}, "bias B": {"blocks": BLOCK_HOURS}}.items():
+                frame[f"{m} {v}"], picks[f"{m} {v}"] = cross_fit_bias(frame, m, kw_bias)
+        if name.startswith("c "):
+            for m in ("gru", "xgboost"):
+                frame[f"{m} anchor A"] = anchored[m]
+        frames_all[name] = frame
+        block = {"n_hours": len(frame), "bias_w_chosen": picks, "production_vs_persistence": score(
+            frame, ["persistence", "gru", "xgboost"], reference="persistence", extra=terciles), "remedies": {}}
+        for m in ("gru", "xgboost"):
+            remedies = [f"{m} bias A", f"{m} bias B"] + ([f"{m} anchor A"] if name.startswith("c ") else [])
+            block["remedies"][m] = score(frame, ["persistence", m, *remedies], reference=m, extra=terciles)
+        # XGBoost refits: each seed mean against the refit of the production configuration (same seeds).
+        block["remedies"]["xgboost refits"] = score(frame, ["persistence", *kind_columns()], reference="xgboost refit",
+                                                   extra=terciles)
+        results[name] = block
+        print(f"scored copy {name}", flush=True)
+
+    clean = frames_all["a clean"]
+    models = ["gru", "xgboost", *kind_columns(), "gru bias A", "gru bias B", "xgboost bias A", "xgboost bias B"]
+    shifts = {name: copy_shift(clean, frames_all[name], models, extra=terciles) for name in list(copies)[1:]}
+
+    # The decision of the issue: does production quiet skill on (b) leave its clean interval, and does a remedy
+    # recover at least half of the (b) loss with a clean cost under 1%?
+    quiet = "quiet (Dst > -50)"
+    loss = {}
+    for m, base in (("gru", "gru"), ("xgboost", "xgboost"), ("xgboost refit", "xgboost refit")):
+        s = shifts["b provisional"][quiet][base]
+        loss[m] = {"skill_clean": s["skill_clean"], "skill_clean_ci95": s["skill_clean_ci95"], "skill_copy": s["skill_copy"],
+                   "skill_copy_ci95": s["skill_copy_ci95"], "skill_change_ci95": s["skill_change_ci95"],
+                   "copy_skill_outside_clean_interval": bool(s["skill_copy"] < s["skill_clean_ci95"][0]
+                                                             or s["skill_copy"] > s["skill_clean_ci95"][1])}
+
+    def mse(frame: pd.DataFrame, col: str, mask=None) -> float:
+        e = frame[col].to_numpy() - frame["observed"].to_numpy()
+        return float(np.mean(e[mask] ** 2) if mask is not None else np.mean(e**2))
+
+    b_frame = frames_all["b provisional"]
+    recovery = {}
+    pairs = [("gru", "gru bias A"), ("gru", "gru bias B"), ("xgboost", "xgboost bias A"), ("xgboost", "xgboost bias B"),
+             ("xgboost refit", "xgboost offset_aug"), ("xgboost refit", "xgboost dst_baseline")]
+    for base, cand in pairs:
+        loss_all = mse(b_frame, base) - mse(clean, base)
+        recovered = (mse(b_frame, base) - mse(b_frame, cand)) / loss_all if abs(loss_all) > 1e-9 else None
+        clean_cost = 100 * (mse(clean, cand) / mse(clean, base) - 1)
+        recovery[cand] = {"baseline": base, "mse_loss_b_minus_a_nT2": round(loss_all, 4),
+                          "share_of_b_loss_recovered": None if recovered is None else round(recovered, 3),
+                          "clean_mse_change_percent": round(clean_cost, 2),
+                          "meets_issue_bar": bool(recovered is not None and loss_all > 0 and recovered >= 0.5 and clean_cost < 1)}
+    mismatch = any(v["copy_skill_outside_clean_interval"] and v["skill_copy"] < v["skill_clean"] for v in loss.values())
+    if not mismatch:
+        result = "no-gain"
+    elif any(v["meets_issue_bar"] for v in recovery.values()):
+        result = "promising"
+    else:
+        result = "no-gain"
+
+    report = {
+        "issue": 211,
+        "title": "Kyoto provisional Dst validation copy for the real-time Dst version gap",
+        "result": result,
+        "split": "validation only, 2017-01-01 .. 2020-12-31; train 1995 .. 2016; the hourly table is cut before 2021, the loader "
+                 "refuses any time at or after 2021-01-01, the test years are not downloaded, predicted or scored",
+        "horizon_hours": 1,
+        "reproduce": "OMP_NUM_THREADS=3 python scripts/compare_models.py --dst-version provisional (needs data/kaggle/omni2_hourly.parquet)",
+        "source": {"server": kyoto_versions.HAPI, "datasets": list(kyoto_versions.DATASETS),
+                   "requests": "one per calendar month (the server caps a request at 31 days), fill 9999 to NaN, cache deleted after the run"},
+        "gate": gate,
+        "provisional_minus_final": difference,
+        "copies": {
+            "a clean": "validation as it is (final Dst)",
+            "b provisional": "every Dst value of 2017 to 2020 moved by provisional minus final (validation_predictions(dst_offset=...)), "
+                             "inputs and target alike; 2016 hours in the first windows stay final",
+            "c provisional plus newest hour error": f"copy b plus oculstorm.augment.newest_hour_error seed {seed} (mean {NEWEST_ERROR[0]:g}, "
+                                                    f"sd {NEWEST_ERROR[1]:g}, coefficient {NEWEST_ERROR[2]:g} nT) on the newest Dst hour of "
+                                                    "every row; persistence is that newest hour",
+        },
+        "models": {
+            "gru, xgboost": "production models/gru_dst_1h_seed*.pt (seed mean) and models/xgb_dst_1h.ubj, not retrained",
+            "bias A, bias B": "issue 60 decaying bias correction (oculstorm.bias), single and 6 h UT blocks, w cross-fitted on 2017-2018 "
+                              "and 2019-2020 of the same copy, scored out of fold",
+            "anchor A": "issue 59 A on copy c only: newest hour minus e_hat of oculstorm.anchor.revision_correction of the newest hour errors",
+            "xgboost refit": f"production configuration (PARAMS of scripts/train_xgb.py) refitted, seeds {list(seeds)}, mean of the seeds; "
+                             "the paired baseline of the refits",
+            "xgboost offset_aug": "the same with --dst-offset-aug 1 (issue 23)",
+            "xgboost dst_baseline": "the same with --dst-baseline (issue 199); on copy c dst_above_quiet carries the newest hour error, "
+                                    "the 27 and 60 day quantiles are left without it",
+            "fits": "train 1995 .. 2016 on final Dst, early stopping on clean validation as in production, OMP_NUM_THREADS=3",
+        },
+        "regimes": "oculstorm.metrics.REGIMES by each copy's own target, plus terciles of the monthly mean of provisional minus final "
+                   "(by the month of the issue hour); copy shifts use the regimes of the clean target",
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired", "block_hours": 168, "resamples": 2000, "seed": 0},
+        "decision_rule": "from the issue: if production quiet skill on copy b stays within its clean 95% interval, the version mismatch is "
+                         "not part of the live gap (no-gain); otherwise a remedy that recovers at least half of the copy b MSE loss of its "
+                         "baseline with a clean MSE cost under 1% is promising",
+        "runs": runs,
+        "refit_check": refit_check,
+        "quiet_skill_production_copy_b": loss,
+        "copy_shifts": shifts,
+        "recovery_on_copy_b": recovery,
+        "results": results,
+        "run_time_seconds": {"download": download_seconds, "xgb_fits": fit_seconds, "total": round(time.time() - started)},
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=1) + "\n")
+    print(json.dumps({"loss": loss, "recovery": recovery}, indent=1))
+    print(f"result: {result}; wrote {out_path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -2541,8 +2863,13 @@ def main() -> None:
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
     parser.add_argument("--kyoto-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the Kyoto stations of INTERMAGNET with scale 1 at 1 hour (issue 140)")
     parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor or --anchor-correct --gate quiet, or the Kyoto station means for --kyoto-anchor, in DIR (default: a scratch directory under data/raw/, deleted after the run)")
+    parser.add_argument("--dst-version", choices=DST_VERSIONS, default="final", help="validation only: provisional scores the production models and the merged level remedies on a copy with Kyoto provisional Dst in place of final Dst, inputs and target (issue 211, downloads from the CCMC iSWA HAPI server); final, the default, is off")
+    parser.add_argument("--kyoto-cache", type=Path, help="with --dst-version provisional: keep the monthly HAPI files in DIR (default: data/raw/kyoto_versions, deleted after the run)")
     parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend, --monitor-position, --kyoto-anchor or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json, 135-monitor-position.json, 140-kyoto-stations-anchor.json or 119-ground-anchor.json)")
     args = parser.parse_args()
+    if args.dst_version == "provisional":
+        provisional_experiment(args.out or REPORTS / "experiments" / "211-provisional-dst-copy.json", args.kyoto_cache)
+        return
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
         return
