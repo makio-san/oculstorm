@@ -270,3 +270,12 @@ One line per pull request the release-merger considered. Appended by the merger 
 | 2026-12-17T17:59Z | #209 | agents/experimenter-2026-12-17 | 06edb53 | merged | all gates held, 422 tests passed with data, live_forecast finite, live run 50120129939 succeeded |
 | 2026-12-17T17:59Z | #210 | agents/experimenter-2026-12-17-2 | 2c9ac0d | skipped | after #209 it conflicts with main in scripts/compare_models.py, commented |
 | 2026-12-17T17:59Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label owner:merge-ok present but label agents:rejected, newest verdict is reject |
+| 2026-12-18T08:34Z | #169 | agents/experimenter-2026-12-11-5 | 6dc8e2f | merged | all gates held, 427 tests passed with data, live_forecast finite, live run 50256923974 succeeded |
+| 2026-12-18T08:34Z | #188 | agents/experimenter-2026-12-14 | 7995286 | merged | all gates held, 431 tests passed with data, live_forecast finite, live run 50257210901 succeeded |
+| 2026-12-18T08:34Z | #192 | agents/experimenter-2026-12-15-2 | 1d93331 | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py and tests/test_train_xgb.py, commented |
+| 2026-12-18T08:34Z | #193 | agents/experimenter-2026-12-15 | 976892b | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py and tests/test_features.py, commented |
+| 2026-12-18T08:34Z | #203 | agents/experimenter-2026-12-16-2 | 20f702e | skipped | conflicts with main in oculstorm/features.py, scripts/train_xgb.py, tests/test_features.py and tests/test_train_xgb.py, commented |
+| 2026-12-18T08:34Z | #210 | agents/experimenter-2026-12-17-2 | 8298da9 | merged | all gates held, 436 tests passed with data, live_forecast finite, live run 50257539605 succeeded |
+| 2026-12-18T08:34Z | #214 | agents/experimenter-2026-12-18 | 9d7de0b | skipped | after #210 it conflicts with main in scripts/compare_models.py, commented |
+| 2026-12-18T08:34Z | #215 | agents/experimenter-2026-12-18-2 | 80a8d62 | skipped | after #210 it conflicts with main in scripts/compare_models.py, commented |
+| 2026-12-18T08:34Z | #118 | owner/retrain-same-inputs-and-prune | 53697e4 | skipped | label owner:merge-ok present but label agents:rejected, newest verdict is reject |
