@@ -29,11 +29,11 @@ def test_default_draw_is_unchanged_and_simex_draw_is_scaled_and_centered():
     omni, rt = _tables()
     pool = ie.fit_error_pool(omni, rt)
     base = ie.draw(rt, pool, 2, seed=3)
-    again = ie.draw(rt, pool, 2, seed=3, scale=1.0, sign=1, centered=False)
+    again = ie.draw(rt, pool, 2, seed=3, variance=1.0, sign=1, centered=False)
     for a, b in zip(base, again):
         pd.testing.assert_frame_equal(a, b)
     one = ie.draw(rt, pool, 1, seed=3, sign=-1, centered=True)[0]
-    four = ie.draw(rt, pool, 1, seed=3, scale=4.0, sign=-1, centered=True)[0]
+    four = ie.draw(rt, pool, 1, seed=3, variance=4.0, sign=-1, centered=True)[0]
     rows = rt["bz_gsm"].notna()
     np.testing.assert_allclose((four["bz_gsm"] - rt["bz_gsm"])[rows], 2 * (one["bz_gsm"] - rt["bz_gsm"])[rows])
     # Same residual blocks as the default draw, opposite sign, cell mean removed.
@@ -51,8 +51,8 @@ def test_simex_draw_never_looks_ahead():
     changed = rt.copy()
     changed.iloc[t + 1:, :] = changed.iloc[t + 1:, :] * 3 - 50
     for lam in simex.LAMBDAS[1:]:
-        a = ie.draw(rt, pool, 2, seed=5, scale=lam, sign=-1, centered=True)
-        b = ie.draw(changed, pool, 2, seed=5, scale=lam, sign=-1, centered=True)
+        a = ie.draw(rt, pool, 2, seed=5, variance=lam, sign=-1, centered=True)
+        b = ie.draw(changed, pool, 2, seed=5, variance=lam, sign=-1, centered=True)
         for x, y in zip(a, b):
             pd.testing.assert_frame_equal(x.iloc[: t + 1], y.iloc[: t + 1])
 

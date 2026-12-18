@@ -16,6 +16,11 @@ QUIET_VBS = 0.5  # mV/m, vbs_mean3 must be below
 CHANGE_EDGE = 2.0  # nT, edge of the two bins of the absolute predicted change
 BINS = ("abs change < 2 nT", "abs change >= 2 nT")
 MIN_FIT_HOURS = 24  # with fewer fitting hours alpha stays 1
+# Sign bins (issue 206): one alpha for predicted decreases and one for increases (S1), and
+# optionally a third bin for small changes with |change| <= FLAT_EDGE (S2).
+FLAT_EDGE = 1.0  # nT
+SIGN_BINS = ("down", "up")
+SIGN_BINS_FLAT = ("down", "flat", "up")
 
 # Real-time like error of the newest Dst hour: AR(1) around a negative mean (issue 32).
 ERROR_MEAN, ERROR_SD, ERROR_COEFFICIENT = -3.0, 4.0, 0.6
@@ -60,11 +65,42 @@ def fit_bin_alphas(y, base, change, mask, min_hours: int = MIN_FIT_HOURS) -> dic
     return {name: fit_alpha(y, base, change, mask & (bins == name), min_hours) for name in BINS}
 
 
+def sign_bin(change, flat: bool = False) -> np.ndarray:
+    """Bin name of every hour by the sign of the predicted change.
+
+    A change of exactly 0 counts as "up" (its alpha does not matter). With `flat`, hours with
+    |change| <= FLAT_EDGE form a third bin "flat".
+    """
+    change = np.asarray(change, dtype=float)
+    out = np.where(change < 0, "down", "up").astype(object)
+    if flat:
+        out[np.abs(change) <= FLAT_EDGE] = "flat"
+    return out.astype(str)
+
+
+def fit_sign_alphas(y, base, change, mask, flat: bool = False, min_hours: int = MIN_FIT_HOURS) -> dict[str, float]:
+    """One alpha per sign bin of the predicted change (issue 206), on the hours in `mask`."""
+    bins = sign_bin(change, flat)
+    mask = np.asarray(mask, dtype=bool)
+    names = SIGN_BINS_FLAT if flat else SIGN_BINS
+    return {name: fit_alpha(y, base, change, mask & (bins == name), min_hours) for name in names}
+
+
+def _bins_of(change, alpha: dict[str, float]) -> np.ndarray:
+    """Bin names matching the keys of `alpha`: size bins, sign bins or sign bins with a flat bin."""
+    keys = set(alpha)
+    if keys == set(BINS):
+        return change_bin(change)
+    if keys in (set(SIGN_BINS), set(SIGN_BINS_FLAT)):
+        return sign_bin(change, flat="flat" in keys)
+    raise ValueError(f"unknown bins {sorted(keys)}")
+
+
 def shrink(base, change, alpha: float | dict[str, float], quiet) -> np.ndarray:
     """base + alpha * change in the `quiet` hours and base + change elsewhere."""
     base, change = np.asarray(base, dtype=float), np.asarray(change, dtype=float)
     if isinstance(alpha, dict):
-        factor = np.array([alpha[b] for b in change_bin(change)], dtype=float)
+        factor = np.array([alpha[b] for b in _bins_of(change, alpha)], dtype=float)
     else:
         factor = np.full(len(base), float(alpha))
     factor = np.where(np.asarray(quiet, dtype=bool), factor, 1.0)

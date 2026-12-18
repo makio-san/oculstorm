@@ -68,7 +68,7 @@ def simex_columns(raw: pd.Series, level_means: dict, member_low: pd.Series, memb
 def forecasts(name: str, omni: pd.DataFrame, wind: pd.DataFrame, pool: dict, k: int, seed: int, predict: dict,
               with_109: bool = True) -> dict:
     """Per model: a frame of the raw forecast, the SIMEX variants, the issue 109 A mean and the level means."""
-    copies = {lam: ie.draw(wind, pool, k, seed, scale=lam, sign=-1, centered=True) for lam in LAMBDAS[1:]}
+    copies = {lam: ie.draw(wind, pool, k, seed, variance=lam, sign=-1, centered=True) for lam in LAMBDAS[1:]}
     if with_109:
         copies["a109"] = ie.draw(wind, pool, k, seed)  # issue 109 variant A, same seed as its report
     out = {}
