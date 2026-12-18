@@ -87,6 +87,8 @@ owner's PRs alone.
 Agents never work in the owner's checkout. `/Users/esma/Projects/oculstorm-agents/` holds a
 clone (`base/`) and one git worktree per agent (`work/<agent>/`), plus the heavy job lock.
 Downloaded data lives only for the length of one run.
+`agents/bin/prune.sh` removes worktrees that no run has used for a day and data a crashed run
+left behind; the orchestra runs it at the start of every run.
 
 ## Turning things off
 
