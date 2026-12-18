@@ -12,6 +12,7 @@ Usage: python scripts/compare_models.py [--horizon H] [--storm-weight K]
        python scripts/compare_models.py --hp30-driver [--no-realtime-copy] [--out PATH]
        python scripts/compare_models.py --ground-anchor [--ground-variant V] [--ground-cache DIR] [--out PATH]
        python scripts/compare_models.py --kyoto-anchor [--ground-cache DIR] [--out PATH]
+       python scripts/compare_models.py --dst-reref W [W ...] [--out PATH]
 Reads : reports/xgb_test_predictions{_Hh}.parquet, reports/gru_test_predictions{_Hh}.parquet
         and, with --storm-weight, the {_swK} versions of both
 Writes: reports/comparison{_Hh}.json
@@ -76,6 +77,11 @@ With --kyoto-anchor (experiment, validation only, issue 140) the newest Dst hour
 copy is rebuilt from the Kyoto station set (KAK, HON, SJG and, for the offline bound, HER) of the
 INTERMAGNET GIN service with the Kyoto mean cosine normalisation and the scale fixed at 1, and the
 production models fed it are compared with the same models fed the uncorrected copy.
+With --dst-reref W (experiment, validation only, issue 212) every Dst input of the same production
+models is moved by minus the online quiet baseline offset of oculstorm.dst_offset (quiet time model
+fitted on the training years, median residual over the quiet hours in [t - W, t - 2]); the forecast
+starts from the raw Dst(t). The input gate of the issue is computed first; scores on clean
+validation and the issue 23 and 30 copies are paired against the same models without it.
 
 Test hours are resampled in one week blocks, because errors an hour apart are not independent.
 Every model is scored on the same resamples, so a difference is significant when its 95%
@@ -98,6 +104,11 @@ from oculstorm.metrics import REGIMES, block_bootstrap_rmse, rmse  # noqa: E402
 
 REPORTS = ROOT / "reports"
 XGB, GRU = "xgboost (solar wind + Dst)", "gru (mean of 3 seeds)"
+# Issue 212: offset windows, input gate and the seeds of the existing copies.
+REREF_WINDOWS = (168, 648)
+REREF_CLEAN_SD = 2.0  # nT, largest sd of the offset estimate on clean validation
+REREF_OFFSET_SEED = 0  # issue 23 copy, as named in issue 212
+REREF_NEWEST_SEED = 12345  # issue 30 copy
 
 
 def load(h: int, peak: float) -> pd.DataFrame:
@@ -135,7 +146,8 @@ def newest_hour_features(X: pd.DataFrame, dst: pd.Series, error: pd.Series) -> p
     return out.astype("float32")
 
 
-def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Series | None = None) -> pd.DataFrame:
+def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Series | None = None,
+                           reref_window: int | None = None, quiet_model: dict | None = None) -> pd.DataFrame:
     """Production 1 hour GRU (mean of the seeds) and XGBoost forecasts on the validation hours.
 
     The table is cut before TEST_START first, so no test hour is used, not even as a target.
@@ -143,6 +155,11 @@ def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Se
     error: both models see it, dst_lag0 and persistence include it, the target stays clean.
     With `dst_offset` (nT, indexed by hour, 0 where missing) every Dst value of the table is
     moved by it first, inputs and target alike, like a drifting quick-look baseline.
+    With `reref_window` (hours, issue 212) every Dst input of both models (the Dst lags,
+    dst_min24, dst_mean24 and the GRU Dst channel) is moved by minus the online quiet baseline
+    offset oculstorm.dst_offset.offset(t) of the (offset) table, from `quiet_model` (fitted on the
+    training years of the table when None); the forecast is still the raw Dst(t) plus the
+    predicted change, and persistence is untouched. The estimate is in column reref_offset.
     """
     import xgboost as xgb
 
@@ -158,6 +175,13 @@ def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Se
         df = df.copy()
         df["dst"] = df["dst"] + dst_offset.reindex(df.index).fillna(0.0).to_numpy(dtype=float)
 
+    reref = None
+    if reref_window is not None:
+        from oculstorm.dst_offset import fit_quiet_model, offset
+
+        quiet_model = quiet_model or fit_quiet_model(df)
+        reref = offset(df, quiet_model, reref_window)
+
     booster = xgb.XGBRegressor(n_jobs=1)
     booster.load_model(models / "xgb_dst_1h.ubj")
     X, _ = build_features(df)
@@ -170,7 +194,14 @@ def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Se
     X = split(X[names + [c for c in ("dst_min24", "vbs_mean3") if c not in names]])[1]
     quiet_inputs = X[["dst_min24", "vbs_mean3"]]
     X = X[names]
-    xgb_pred = pd.Series(X["dst_lag0"].to_numpy() + booster.predict(X), index=X.index)
+    raw_lag0 = X["dst_lag0"].to_numpy()
+    if reref is not None:
+        levels = [c for c in names if c.startswith("dst_lag") or c in ("dst_min24", "dst_mean24")]
+        other = [c for c in names if ("dst" in c or "om" in c.split("_")) and c not in levels and c not in ("dst_diff1", "dst_diff3")]
+        assert not other, f"Dst features the re-referencing does not cover: {other}"
+        X = X.copy()
+        X[levels] = X[levels].sub(reref.reindex(X.index).to_numpy(), axis=0).astype("float32")
+    xgb_pred = pd.Series(raw_lag0 + booster.predict(X), index=X.index)
 
     # torch and xgboost each bundle their own OpenMP runtime: as in scripts/live_forecast.py,
     # xgboost runs first and torch is imported after it, with one thread, or macOS crashes.
@@ -185,12 +216,18 @@ def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Se
     if dst_error is not None:
         assert list(stats["mean"])[0] == "dst" and not any("dst_star" in c for c in stats["mean"])
         shift = (dst_error.reindex(meta.index).to_numpy(dtype=float) / stats["std"]["dst"]).astype("float32")
+    level = None
+    if reref is not None:
+        assert list(stats["mean"])[0] == "dst" and not any("dst_star" in c for c in stats["mean"])
+        level = (reref.reindex(meta.index).to_numpy(dtype=float) / stats["std"]["dst"]).astype("float32")
 
     def batch(i: int):
         """Windows of samples i .. i + 4096, the newest hour of the Dst channel shifted by the error."""
         part = np.ascontiguousarray(windows[rows[i : i + 4096]])
         if shift is not None:
             part[:, -1, 0] += shift[i : i + 4096]
+        if level is not None:
+            part[:, :, 0] -= level[i : i + 4096, None]  # the whole window, by the offset known at t
         return torch.from_numpy(part)
 
     deltas = []
@@ -209,6 +246,8 @@ def validation_predictions(dst_error: pd.Series | None = None, dst_offset: pd.Se
                           "persistence": lag0, "gru": gru_pred, "xgboost": xgb_pred}).dropna()
     # Inputs of the causal quiet condition of --shrink; vbs_mean3 is missing in solar wind gaps.
     frame = frame.join(quiet_inputs)
+    if reref is not None:
+        frame["reref_offset"] = reref.reindex(frame.index)
     assert frame.index.max() < pd.Timestamp(TEST_START)
     return frame
 
@@ -2521,6 +2560,174 @@ def kyoto_anchor_experiment(out_path: Path, cache: Path | None) -> None:
     print(f"bar {bar}\nstorm guard {storm_guard}\nresult {report['result']}\nwrote {out_path}")
 
 
+def reref_gate(windows) -> dict:
+    """Input gate of issue 212 before any model is scored: the offset estimate on its own."""
+    from oculstorm.augment import block_offsets
+    from oculstorm.data import TEST_START, VAL_START, load_hourly
+    from oculstorm.dst_offset import fit_quiet_model, offset
+
+    df = load_hourly()
+    df = df[df.index < TEST_START]
+    model = fit_quiet_model(df)
+    val = df.index >= pd.Timestamp(VAL_START)
+    hours = df.index[val]
+    true = pd.Series(block_offsets(hours, REREF_OFFSET_SEED), index=hours)
+    copy = df.copy()
+    copy["dst"] = df["dst"].astype(float) + true.reindex(df.index).fillna(0.0).to_numpy()
+    gate = {"quiet_model": model, "windows": {}}
+    for w in windows:
+        clean, shifted = offset(df, model, w)[val], offset(copy, model, w)[val]
+        tracked = shifted - clean
+        sd = float(clean.std())
+        gate["windows"][str(w)] = {
+            "clean_mean_nT": round(float(clean.mean()), 3),
+            "clean_sd_nT": round(sd, 3),
+            "clean_share_zero": round(float((clean == 0).mean()), 4),
+            "issue23_copy_tracking_rmse_nT": round(float(np.sqrt(np.mean((tracked - true) ** 2))), 3),
+            "issue23_copy_raw_offset_rmse_nT": round(float(np.sqrt(np.mean(true**2))), 3),
+            "clean_sd_passes": bool(sd <= REREF_CLEAN_SD),
+        }
+    return gate
+
+
+def reref_experiment(out_path: Path, windows) -> None:
+    """Validation only (issue 212): re-reference the Dst inputs of the production models by the online quiet offset."""
+    from oculstorm.augment import block_offsets, newest_hour_error
+    from oculstorm.bias import onset_hours
+    from oculstorm.data import TEST_START, VAL_START, load_hourly
+    from oculstorm.dst_offset import fit_quiet_model
+
+    started = time.time()
+    gate = reref_gate(windows)
+    hours = pd.date_range(VAL_START, TEST_START, freq="h", inclusive="left")
+    newest = newest_hour_error(hours, REREF_NEWEST_SEED)
+    offset_copy = pd.Series(block_offsets(hours, REREF_OFFSET_SEED), index=hours)
+    copies = {
+        "clean": {},
+        "newest hour error (issue 30 copy)": {"dst_error": newest},
+        "weekly baseline offset (issue 23 copy)": {"dst_offset": offset_copy},
+        "offset plus newest hour error": {"dst_error": newest, "dst_offset": offset_copy},
+    }
+    table = load_hourly()
+    quiet_model = fit_quiet_model(table[table.index < TEST_START])
+    del table
+    families = ["gru", "xgboost"]
+    onset_name = "first 24 h after Dst falls to -50"
+    results = {}
+    for copy_name, kw in copies.items():
+        base = validation_predictions(**kw)
+        frame = base[["observed", "persistence", *families]].copy()
+        estimates = {}
+        for w in windows:
+            cand = validation_predictions(**kw, reref_window=w, quiet_model=quiet_model)
+            assert cand.index.equals(base.index) and np.allclose(cand["persistence"], base["persistence"])
+            for m in families:
+                frame[f"{m} reref {w}h"] = cand[m]
+            estimates[f"{w}h"] = {"mean_nT": round(float(cand["reref_offset"].mean()), 3),
+                                  "sd_nT": round(float(cand["reref_offset"].std()), 3)}
+        assert frame.index.max() < pd.Timestamp(TEST_START) and frame.notna().all().all()
+        y = frame["observed"]
+        onset = onset_hours(y, hours=24)
+        extra = {onset_name: onset}
+        block = {"n_hours": len(frame), "n_hours_onset": int(onset.sum()), "offset_estimate": estimates,
+                 "scores": {}, "skill_vs_persistence": {}}
+        for m in families:
+            names = [m, *(f"{m} reref {w}h" for w in windows)]
+            scores = score(frame, ["persistence", *names], reference=m, extra=extra)
+            block["scores"][m] = scores
+            block["skill_vs_persistence"][m] = {
+                r: {n: round(1 - (v["rmse"][n]["value"] / v["rmse"]["persistence"]["value"]) ** 2, 4) for n in names}
+                for r, v in scores.items() if v.get("n_hours")
+            }
+        results[copy_name] = block
+
+    def change(copy: str, m: str, w: int, regime: str) -> dict:
+        return results[copy]["scores"][m][regime]["differences"][f"{m} reref {w}h minus {m}"]
+
+    verdict = {}
+    for m in families:
+        for w in windows:
+            name = f"{m} reref {w}h"
+            policy = {}
+            for copy in copies:
+                a, st = change(copy, m, w, "all"), change(copy, m, w, "storm (Dst <= -50)")
+                policy[copy] = bool((a["mse_change_percent"] <= -2 and a["rmse_ci95"][1] < 0)
+                                    or (st["mse_change_percent"] <= -3 and st["rmse_ci95"][1] < 0 and a["mse_change_percent"] <= 1))
+            offset_all = change("weekly baseline offset (issue 23 copy)", m, w, "all")
+            clean_all = change("clean", m, w, "all")
+            not_worse = all(change(c, m, w, r)["rmse_ci95"][0] <= 0 for c in copies
+                            for r in ("storm (Dst <= -50)", "intense (Dst <= -100)")
+                            if results[c]["scores"][m][r].get("n_hours"))
+            verdict[name] = {
+                "retrain_policy_bar_per_copy": policy,
+                "issue_bar_on_offset_copy": bool(offset_all["mse_change_percent"] <= -3 and offset_all["rmse_ci95"][1] < 0
+                                                 and clean_all["mse_change_percent"] < 1 and not_worse),
+                "clean_cost_under_1pct": bool(clean_all["mse_change_percent"] < 1),
+                "storm_and_intense_not_significantly_worse": not_worse,
+            }
+    gate_passed = any(v["clean_sd_passes"] for v in gate["windows"].values())
+    report = {
+        "issue": 212,
+        "experiment": "online quiet baseline offset of the input Dst, removed from the Dst inputs of the frozen production models only",
+        "horizon_hours": 1,
+        "models": "production models/xgb_dst_1h.ubj and the mean of models/gru_dst_1h_seed*.pt, not retrained",
+        "data": f"validation {hours[0]} .. {hours[-1]}, table cut before {TEST_START}, test years not used",
+        "estimator": "oculstorm.dst_offset: quiet model dst ~ 1 + sqrt(flow_pressure) + doy_sin + doy_cos + hour_sin + hour_cos + f107 "
+                     "by least squares on the quiet train hours 1995 to 2016 (oculstorm.shrink.quiet_condition and dst_min24 > -30); "
+                     "offset(t) = median of dst - model over the quiet hours in [t - W, t - 2], 0 with fewer than 48",
+        "windows_hours": list(windows),
+        "candidate": "every Dst input (dst_lag0..5, dst_min24, dst_mean24, the whole GRU Dst channel) minus offset(t); "
+                     "forecast = raw Dst(t) + predicted change; persistence untouched",
+        "input_gate": gate | {
+            "pre_registered": "on the issue 211 provisional copy the tracking RMSE at most 4.0 nT (raw 5.74), and the estimate on "
+                              f"clean final validation with sd at most {REREF_CLEAN_SD} nT; stop and report if it fails",
+            "provisional_copy": "not run: issue 211 (Kyoto provisional Dst copy) is not on main; the tracking check is shown on the "
+                                "issue 23 weekly copy instead, where a trailing window of a week or more cannot follow 168 h steps "
+                                "by construction, so its 4.0 nT bar does not apply there",
+            "passed": gate_passed,
+            "note": "the gate failed for every window; the model scores below are recorded for information only and do not make "
+                    "the option promising" if not gate_passed else "the gate passed for at least one window",
+        },
+        "copies": {
+            "clean": "validation as it is",
+            "newest hour error (issue 30 copy)": f"oculstorm.augment.newest_hour_error seed {REREF_NEWEST_SEED} on the newest Dst hour of every "
+                                                 "row; earlier hours and the target clean",
+            "weekly baseline offset (issue 23 copy)": f"oculstorm.augment.block_offsets seed {REREF_OFFSET_SEED}: one Uniform(-25, 10) nT offset "
+                                                      "per 168 h block counted from 2017-01-01, added to every validation Dst value, inputs "
+                                                      "and target; all rows scored",
+            "offset plus newest hour error": "both of the above, the closest stand-in for live available on main",
+            "not_run": "issue 211 Kyoto provisional copy (not on main)",
+        },
+        "scoring_regimes": "oculstorm.metrics.REGIMES by the copy's own target, plus the first 24 target hours of every fall to -50 nT "
+                           "after at least 24 hours above it (oculstorm.bias.onset_hours)",
+        "bootstrap": {"method": "oculstorm.metrics.block_bootstrap_rmse, paired against the same production model without re-referencing",
+                      "block_hours": 168, "resamples": 2000, "seed": 0},
+        "bars": {
+            "retrain_policy": "overall MSE at least 2% lower, or storm MSE at least 3% lower with overall at most 1% higher, "
+                              "intervals excluding zero",
+            "issue": "on the offset copy (stand-in for the provisional copy) overall MSE at least 3% lower with the interval below zero, "
+                     "clean cost under 1%, storm and intense not significantly worse on any copy",
+        },
+        "verdict": verdict,
+        "results": results,
+    }
+    report["seconds"] = round(time.time() - started)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+
+    print(f"gate: {json.dumps(gate['windows'])}")
+    for copy_name, block in results.items():
+        print(f"\n== {copy_name}: {block['n_hours']:,} hours, {block['n_hours_onset']} onset hours, estimate {block['offset_estimate']}")
+        for m in families:
+            for regime, result in block["scores"][m].items():
+                if not result["n_hours"]:
+                    continue
+                print(f"  {regime} ({result['n_hours']:,} h): " + "  ".join(f"{k} {r['value']:.3f}" for k, r in result["rmse"].items()))
+                for d, v in result["differences"].items():
+                    print(f"    {d:<32} MSE {v['mse_change_percent']:+6.2f}% {v['mse_change_percent_ci95']}")
+    print(f"verdict {json.dumps(verdict, indent=1)}\nwrote {out_path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--horizon", type=int, default=HORIZON, choices=HORIZONS, help="hours ahead")
@@ -2541,8 +2748,12 @@ def main() -> None:
     parser.add_argument("--ground-variant", choices=sorted(GROUND_VARIANTS), default="specified", help="ground series the --ground-anchor input gate and models use: specified (issue 119 as written) or cleaned (issue 127, pre-registered)")
     parser.add_argument("--kyoto-anchor", action="store_true", help="validation only: rebuild the unsettled newest Dst hour from the Kyoto stations of INTERMAGNET with scale 1 at 1 hour (issue 140)")
     parser.add_argument("--ground-cache", type=Path, help="keep the hourly USGS ground means for --ground-anchor or --anchor-correct --gate quiet, or the Kyoto station means for --kyoto-anchor, in DIR (default: a scratch directory under data/raw/, deleted after the run)")
+    parser.add_argument("--dst-reref", type=int, nargs="+", choices=REREF_WINDOWS, metavar="W", help="validation only: remove the online quiet baseline offset of the last W hours (168 and/or 648) from every Dst input of the production models at 1 hour (issue 212)")
     parser.add_argument("--out", type=Path, help="report of --ensemble, --shrink, --bias-correct, --anchor-correct, --symh-trend, --monitor-position, --kyoto-anchor or --ground-anchor (default reports/experiments/7-gru-xgb-ensemble.json, 32-shrink.json, 60-decaying-bias.json, 59-anchor-correction.json, 120-symh-trend.json, 135-monitor-position.json, 140-kyoto-stations-anchor.json or 119-ground-anchor.json)")
     args = parser.parse_args()
+    if args.dst_reref:
+        reref_experiment(args.out or REPORTS / "experiments" / "212-dst-reref.json", sorted(set(args.dst_reref)))
+        return
     if args.ensemble:
         ensemble_experiment(args.out or REPORTS / "experiments" / "7-gru-xgb-ensemble.json")
         return
