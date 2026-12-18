@@ -10,7 +10,8 @@ Usage: python scripts/train_xgb.py [--horizon H] [--storm-weight K] [--ring-curr
        [--boynton {a,b}] [--bz-spread {bz,b}] [--timing-robust {add,replace}] [--quantiles]
        [--train-inputs {omni,ace_rt,omni+ace_rt}] [--monotone {drivers,drivers_dst}] [--max-bin B]
        [--symh-trend] [--monitor-position] [--hp30] [--validation-only] [--backtest-shift S]
-       [--fixed-trees N] [--regime-split {hard,soft}]
+       [--fixed-trees N] [--regime-split {hard,soft}] [--tilt {a,b}] [--precondition]
+       [--dst-trend {t,settled,none}] [--dst-baseline] [--sw-end] [--relative-plasma {replace,add}]
 Writes: models/xgb_dst_{H}h{_swK}{variant}.ubj, reports/xgb_baseline{_Hh}{_swK}{variant}.json,
 reports/xgb_test_predictions{_Hh}{_swK}{variant}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -59,6 +60,11 @@ non-increasing in dst_lag0 (decay toward zero), tag _monod. --max-bin B sets the
 the end of hour SYM-H level relative to the hourly mean and the slope of the last 30 minutes of
 hour t, from the 5 minute OMNI files of 1995 to 2020 (oculstorm.symh, downloaded into data/symh
 and deleted afterwards), and the tag _symh.
+--sw-end (issue 190, off by default, needs --validation-only) adds bz_end, vbs_end, newell_end and
+pressure_end (mean of the last 15 minutes of hour t minus the hourly mean) and bz_slope30 and
+vbs_slope30 (slope of the last 30 minutes), from the 5 minute OMNI records of hour t only
+(oculstorm.sw_end, same files as --symh-trend, downloaded into data/sw_end and deleted afterwards),
+and the tag _swend.
 --monitor-position (issue 135, off by default, needs --validation-only) adds sc_x and sc_rperp,
 the upstream and off Sun-Earth line distance (GSE, Earth radii) of the L1 monitor behind the OMNI
 solar wind of hour t, from the same 5 minute files (oculstorm.monitor_position, downloaded into
@@ -66,6 +72,10 @@ data/monitor_position and deleted afterwards), and the tag _pos.
 --hp30 (issue 136, off by default, needs --validation-only) adds hp30_last, hp30_max3 and hp30_mean6
 from the GFZ Hp30 half hours that start at or before t:00 (oculstorm.hp30, streamed from GFZ up to
 2020 only, cached in data/hp30 and deleted afterwards), and the tag _hp30.
+--relative-plasma replace (issue 139, off by default) puts the log ratio to the trailing 24 hour
+median (lags 0 .. N-1) and the 1 hour log change of proton density, flow pressure, proton
+temperature and sqrt pressure in place of their levels and adds the tag _rpr; add keeps the
+levels and adds _rpa.
 --plasma-type a (issue 178, off by default) adds the proton specific entropy log10(Tp / n^(2/3))
 and the temperature ratio log10(Tp / Texp) with Texp = (V / 258)^3.113 eV, with lags and 6 and
 24 hour means (oculstorm.features.plasma_type_terms), and the tag _ptypea; b also adds VBs and
@@ -80,6 +90,19 @@ change model on the training hours outside the causal quiet gate of issue 32 (oc
 early stopping on the active validation hours) and scores a forecast that takes the specialist in
 active hours and the production configuration in quiet hours; soft takes the fixed mean of both
 in active hours.
+--tilt a (issue 165, off by default, needs --validation-only) adds the dipole tilt angle of hours t and
+t+1 and its absolute value at t (oculstorm.features.dipole_tilt) and the tag _tilta; --tilt b also
+adds newell_lag0 * cos(tilt) and sqrt_pressure_lag0 * |tilt| and the tag _tiltb.
+--precondition (issue 186, off by default, needs --validation-only) adds the previous day
+preconditioning inputs of oculstorm.features.precondition_terms: the northward IMF share and the
+mean proton density and log10 temperature over hours t-29 .. t-6, and the northward share over
+t-23 .. t, and the tag _precond.
+--dst-trend (issue 196, needs --validation-only) sets the Dst trend columns: t, the default, is the
+production dst_diff1 = Dst(t) - Dst(t-1) and dst_diff3 = Dst(t) - Dst(t-3); settled ends both at the
+last settled hour, Dst(t-1) - Dst(t-2) and Dst(t-1) - Dst(t-4), tag _dtS; none drops both, tag _dtN.
+--dst-baseline (issue 199, off by default, needs --validation-only) adds the trailing quiet level of
+Dst of oculstorm.features.dst_baseline_terms: the 75th percentile of Dst over the last 27 and 60 days,
+the 27 day median and Dst(t) minus the 27 day quiet level, and the tag _dstbase.
 """
 import argparse
 import json
@@ -97,7 +120,8 @@ from oculstorm.anchor import REVISION_INPUTS, revision_inputs  # noqa: E402
 from oculstorm.augment import consistent_rows, gap_copies, newest_hour_error, offset_table, train_copies  # noqa: E402
 from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start, load_hourly, split  # noqa: E402
 from oculstorm.features import (  # noqa: E402
-    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, HORIZON, PLASMA_TYPE_VARIANTS, HORIZONS, MEMORY_TAUS, N_LAGS, TIMING_VARIANTS, build_features, suffix, weight_tag,
+    BOYNTON_VARIANTS, BZ_SPREAD_VARIANTS, DST_TREND_VARIANTS, HORIZON, HORIZONS, MEMORY_TAUS, N_LAGS, PLASMA_TYPE_VARIANTS,
+    RELATIVE_VARIANTS, TILT_VARIANTS, TIMING_VARIANTS, build_features, suffix, weight_tag,
 )
 from oculstorm.reduced import DRIVER_BLOCKS, block_columns  # noqa: E402
 from oculstorm.metrics import REGIMES, evaluate, paired_comparison, persistence, storm_weights, trend_persistence  # noqa: E402
@@ -406,6 +430,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="add the upstream and off Sun-Earth line distance of the L1 monitor of hour t (issue 135, needs --validation-only); off by default")
     parser.add_argument("--hp30", action="store_true",
                         help="add the GFZ Hp30 ground activity index of the half hours up to t:30 (issue 136, needs --validation-only); off by default")
+    parser.add_argument("--relative-plasma", choices=RELATIVE_VARIANTS, default=None,
+                        help="calibration invariant plasma terms (issue 139): replace swaps the density, pressure and temperature "
+                             "levels for their log ratio to the 24 h median and 1 h log change, add keeps the levels; off by default")
+    parser.add_argument("--sw-end", action="store_true",
+                        help="add the end of hour solar wind drivers of the 5 minute OMNI records of hour t (issue 190, needs --validation-only)")
     parser.add_argument("--plasma-type", choices=PLASMA_TYPE_VARIANTS, default=None,
                         help="add the proton entropy and expected temperature ratio plasma type indicators (issue 178; "
                              "b also adds the cold plasma coupling); off by default")
@@ -417,6 +446,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--regime-split", choices=REGIME_MODES, default=None,
                         help="issue 171: route active hours (outside the issue 32 quiet gate) to a storm specialist fitted on active "
                              "training hours (hard) or to its mean with the production model (soft); needs --validation-only, off by default")
+    parser.add_argument("--tilt", choices=TILT_VARIANTS, default=None,
+                        help="issue 165: add the dipole tilt of hours t and t+1 and |tilt| (a), plus its products with the "
+                             "Newell function and sqrt pressure (b); needs --validation-only, off by default")
+    parser.add_argument("--precondition", action="store_true",
+                        help="issue 186: add the northward IMF share and the mean proton density and temperature of hours "
+                             "t-29 .. t-6 and the northward share of t-23 .. t; needs --validation-only, off by default")
+    parser.add_argument("--dst-trend", choices=DST_TREND_VARIANTS, default="t",
+                        help="issue 196: end dst_diff1 and dst_diff3 at Dst(t) (t, production), at the last settled hour "
+                             "Dst(t-1) (settled) or drop them (none); settled and none need --validation-only")
+    parser.add_argument("--dst-baseline", action="store_true",
+                        help="issue 199: add the 75th percentile of Dst over the last 27 and 60 days, the 27 day median and "
+                             "Dst(t) minus the 27 day quiet level; needs --validation-only, off by default")
     return parser
 
 
@@ -456,6 +497,11 @@ def main() -> None:
         parser.error("--symh-trend needs --validation-only; SYM-H is only fetched for the train and validation years")
     if args.symh_trend and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
         parser.error("--symh-trend cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
+    if args.sw_end and not args.validation_only:
+        parser.error("--sw-end needs --validation-only; the 5 minute OMNI files are only fetched for the train and validation years")
+    if args.sw_end and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"
+                        or args.train_inputs != "omni"):
+        parser.error("--sw-end cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag, --driver-block or --train-inputs")
     if args.monitor_position and not args.validation_only:
         parser.error("--monitor-position needs --validation-only; the monitor positions are only fetched for the train and validation years")
     if args.monitor_position and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.train_inputs != "omni"):
@@ -464,6 +510,10 @@ def main() -> None:
         parser.error("--hp30 needs --validation-only; Hp30 is only read for the train and validation years")
     if args.hp30 and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.train_inputs != "omni"):
         parser.error("--hp30 cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --train-inputs")
+    if args.relative_plasma and (args.ring_current or args.boynton == "a" or args.driver_block != "all"):
+        parser.error("--relative-plasma cannot be combined with --ring-current, --boynton a or --driver-block")
+    if args.relative_plasma and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--relative-plasma cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
     if args.quantiles and (not args.validation_only or args.objective != "squarederror"):
         parser.error("--quantiles needs --validation-only and cannot be combined with --objective")
     if args.regime_split and not args.validation_only:
@@ -471,6 +521,22 @@ def main() -> None:
     if args.regime_split and (backtest or args.quantiles or args.dst_offset_aug or args.sw_noise_aug or args.gap_aug or args.dst_newest_noise
                               or args.dst_newest_flag or args.train_inputs != "omni"):
         parser.error("--regime-split takes no augmentation, --train-inputs, --quantiles or backtest option")
+    if args.tilt and not args.validation_only:
+        parser.error("--tilt needs --validation-only")
+    if args.tilt and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
+        parser.error("--tilt cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
+    if args.precondition and not args.validation_only:
+        parser.error("--precondition needs --validation-only")
+    if args.precondition and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag or args.driver_block != "all"):
+        parser.error("--precondition cannot be combined with --dst-offset-aug, --dst-newest-noise, --dst-newest-flag or --driver-block")
+    if args.dst_trend != "t" and not args.validation_only:
+        parser.error("--dst-trend settled or none needs --validation-only")
+    if args.dst_trend != "t" and (args.dst_skip or args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--dst-trend settled or none cannot be combined with --dst-skip, --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
+    if args.dst_baseline and not args.validation_only:
+        parser.error("--dst-baseline needs --validation-only")
+    if args.dst_baseline and (args.dst_offset_aug or args.dst_newest_noise or args.dst_newest_flag):
+        parser.error("--dst-baseline cannot be combined with --dst-offset-aug, --dst-newest-noise or --dst-newest-flag")
     skip, flagged = args.dst_skip, args.dst_newest_flag
     newest = args.dst_newest_noise or flagged
     flag_feature = dict(newest_flag=0.0) if flagged else {}
@@ -500,12 +566,22 @@ def main() -> None:
     variant += {None: "", "drivers": "_mono", "drivers_dst": "_monod"}[args.monotone]
     variant += f"_mb{args.max_bin}" if args.max_bin != MAX_BIN else ""
     variant += "_symh" if args.symh_trend else ""
+    variant += "_swend" if args.sw_end else ""
     variant += "_pos" if args.monitor_position else ""
     variant += "_hp30" if args.hp30 else ""
+    variant += f"_tilt{args.tilt}" if args.tilt else ""
+    variant += "_precond" if args.precondition else ""
+    variant += {"t": "", "settled": "_dtS", "none": "_dtN"}[args.dst_trend]
+    variant += "_dstbase" if args.dst_baseline else ""
+    variant += {None: "", "replace": "_rpr", "add": "_rpa"}[args.relative_plasma]
     variant += f"_ptype{args.plasma_type}" if args.plasma_type else ""
     features = dict(horizon=h, ring_current=args.ring_current, n_lags=n_lags, memory=memory, gap_age=args.gap_age, dst_skip=skip,
-                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, plasma_type=args.plasma_type,
-                    **flag_feature)
+                    boynton=args.boynton, bz_spread=args.bz_spread, timing_robust=timing, **flag_feature,
+                    **({"tilt": args.tilt} if args.tilt else {}), **({"precondition": True} if args.precondition else {}),
+                    **({"dst_trend": args.dst_trend} if args.dst_trend != "t" else {}),
+                    **({"dst_baseline": True} if args.dst_baseline else {}),
+                    **({"relative_plasma": args.relative_plasma} if args.relative_plasma else {}),
+                    **({"plasma_type": args.plasma_type} if args.plasma_type else {}))
     tag = suffix(h) + weight_tag(peak) + variant
     df = load_hourly()
     if args.symh_trend:
@@ -515,6 +591,13 @@ def main() -> None:
             features["symh"] = symh.hourly_features()
         finally:
             symh.clean()
+    if args.sw_end:
+        from oculstorm import sw_end
+
+        try:
+            features["sw_end"] = sw_end.hourly_features()
+        finally:
+            sw_end.clean()
     if args.monitor_position:
         from oculstorm import monitor_position
 
@@ -646,6 +729,7 @@ def main() -> None:
         "boynton": args.boynton,
         "bz_spread": args.bz_spread,
         "timing_robust": timing,
+        "relative_plasma": args.relative_plasma,
         "train_inputs": args.train_inputs,
         "monotone": args.monotone,
         "max_bin": args.max_bin,

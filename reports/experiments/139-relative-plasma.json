@@ -1,0 +1,243 @@
+{
+ "issue": 139,
+ "title": "Calibration invariant relative plasma features against real-time monitor bias",
+ "split": "validation only, 2017-01-01 .. 2020-12-31 for every score; fit on the train years with early stopping on clean validation; the table is cut at 2021-01-01 before any feature is built",
+ "horizon_hours": 1,
+ "command": "python -m oculstorm.relative_plasma --gate-only (monitors loaded once with oculstorm.realtime_inputs.load_monitors)",
+ "source": {
+  "dscovr": {
+   "url": "https://archive.data.noaa.gov/satellite-spaceweather",
+   "version": "the earliest processing time (p...) of each day",
+   "files": 2918,
+   "megabytes": 129.5,
+   "days_without_file": {
+    "m1m": 2,
+    "f1m": 2
+   },
+   "first_and_last_day_without_file": {
+    "m1m": [
+     "20170326",
+     "20170523"
+    ],
+    "f1m": [
+     "20170326",
+     "20170523"
+    ]
+   }
+  },
+  "ace": {
+   "url": "https://sohoftp.nascom.nasa.gov/sdb/goes/ace/monthly",
+   "files": 96,
+   "megabytes": 5.66,
+   "pattern": "YYYYMM_ace_mag_1h.txt, YYYYMM_ace_swepam_1h.txt"
+  },
+  "user_agent": "python-urllib",
+  "kept": false,
+  "download_and_read_seconds": 216,
+  "monitors_read_from": "hourly tables of oculstorm.realtime_inputs.load_monitors from the same run, deleted afterwards"
+ },
+ "configuration": {
+  "relative_terms": "rel24 = log(x(t) / median(x(t-23) .. x(t))), NaN with fewer than 12 observed hours; dlog1 = log(x(t) / x(t-1)); values at or below 0 are missing (oculstorm.features.relative_terms)",
+  "variables": [
+   "proton_density",
+   "flow_pressure",
+   "proton_temp",
+   "sqrt_pressure"
+  ],
+  "variant_a": "--relative-plasma replace: rel24 lags 0 .. 5 and dlog1 lag 0 in place of the level lags 0 .. 5",
+  "variant_b": "--relative-plasma add: the production features plus the same relative terms",
+  "copies": {
+   "ace_delay1h": "real-time ACE moved 1 hour later (issue 31)",
+   "dscovr_ace_delay1h": "DSCOVR first, ACE real-time block fallback, moved 1 hour later (issue 90)"
+  },
+  "kept_from_parquet": [
+   "dst",
+   "f107"
+  ]
+ },
+ "step0_feature_agreement": {
+  "ace_delay1h": {
+   "proton_density": {
+    "level": {
+     "normalised_rmse": 0.9733,
+     "bias_over_std": -0.6072,
+     "correlation": 0.6565,
+     "hours": 25550
+    },
+    "rel24": {
+     "normalised_rmse": 1.015,
+     "bias_over_std": -0.0358,
+     "correlation": 0.6467,
+     "hours": 24535
+    },
+    "dlog1": {
+     "normalised_rmse": 1.8095,
+     "bias_over_std": -0.0109,
+     "correlation": 0.3301,
+     "hours": 21871
+    },
+    "rel24_gain_over_level": -0.0428
+   },
+   "flow_pressure": {
+    "level": {
+     "normalised_rmse": 0.9366,
+     "bias_over_std": -0.5419,
+     "correlation": 0.6881,
+     "hours": 25543
+    },
+    "rel24": {
+     "normalised_rmse": 1.0369,
+     "bias_over_std": -0.027,
+     "correlation": 0.6517,
+     "hours": 24526
+    },
+    "dlog1": {
+     "normalised_rmse": 1.7677,
+     "bias_over_std": -0.0105,
+     "correlation": 0.3277,
+     "hours": 21863
+    },
+    "rel24_gain_over_level": -0.1071
+   },
+   "proton_temp": {
+    "level": {
+     "normalised_rmse": 0.3889,
+     "bias_over_std": 0.1131,
+     "correlation": 0.9344,
+     "hours": 25590
+    },
+    "rel24": {
+     "normalised_rmse": 0.6064,
+     "bias_over_std": 0.0117,
+     "correlation": 0.8067,
+     "hours": 24637
+    },
+    "dlog1": {
+     "normalised_rmse": 1.1327,
+     "bias_over_std": -0.0306,
+     "correlation": 0.4128,
+     "hours": 21950
+    },
+    "rel24_gain_over_level": -0.5593
+   },
+   "sqrt_pressure": {
+    "level": {
+     "normalised_rmse": 1.1638,
+     "bias_over_std": -0.7671,
+     "correlation": 0.6689,
+     "hours": 25543
+    },
+    "rel24": {
+     "normalised_rmse": 1.0369,
+     "bias_over_std": -0.0266,
+     "correlation": 0.6519,
+     "hours": 24526
+    },
+    "dlog1": {
+     "normalised_rmse": 1.7677,
+     "bias_over_std": -0.0105,
+     "correlation": 0.3277,
+     "hours": 21863
+    },
+    "rel24_gain_over_level": 0.109
+   }
+  },
+  "dscovr_ace_delay1h": {
+   "proton_density": {
+    "level": {
+     "normalised_rmse": 0.6372,
+     "bias_over_std": 0.0302,
+     "correlation": 0.7807,
+     "hours": 34104
+    },
+    "rel24": {
+     "normalised_rmse": 0.7696,
+     "bias_over_std": -0.026,
+     "correlation": 0.7174,
+     "hours": 34065
+    },
+    "dlog1": {
+     "normalised_rmse": 1.2183,
+     "bias_over_std": 0.0024,
+     "correlation": 0.46,
+     "hours": 33460
+    },
+    "rel24_gain_over_level": -0.2078
+   },
+   "flow_pressure": {
+    "level": {
+     "normalised_rmse": 1.2079,
+     "bias_over_std": 0.4867,
+     "correlation": 0.6826,
+     "hours": 34100
+    },
+    "rel24": {
+     "normalised_rmse": 0.8221,
+     "bias_over_std": -0.0254,
+     "correlation": 0.7069,
+     "hours": 34061
+    },
+    "dlog1": {
+     "normalised_rmse": 1.2673,
+     "bias_over_std": 0.0033,
+     "correlation": 0.432,
+     "hours": 33454
+    },
+    "rel24_gain_over_level": 0.3194
+   },
+   "proton_temp": {
+    "level": {
+     "normalised_rmse": 1.7854,
+     "bias_over_std": 0.8023,
+     "correlation": 0.648,
+     "hours": 34156
+    },
+    "rel24": {
+     "normalised_rmse": 0.9138,
+     "bias_over_std": -0.0157,
+     "correlation": 0.703,
+     "hours": 34139
+    },
+    "dlog1": {
+     "normalised_rmse": 1.4481,
+     "bias_over_std": -0.0001,
+     "correlation": 0.355,
+     "hours": 33522
+    },
+    "rel24_gain_over_level": 0.4882
+   },
+   "sqrt_pressure": {
+    "level": {
+     "normalised_rmse": 1.1371,
+     "bias_over_std": 0.4222,
+     "correlation": 0.6659,
+     "hours": 34100
+    },
+    "rel24": {
+     "normalised_rmse": 0.8221,
+     "bias_over_std": -0.0254,
+     "correlation": 0.7069,
+     "hours": 34061
+    },
+    "dlog1": {
+     "normalised_rmse": 1.2673,
+     "bias_over_std": 0.0033,
+     "correlation": 0.432,
+     "hours": 33454
+    },
+    "rel24_gain_over_level": 0.277
+   }
+  }
+ },
+ "step0_gate": {
+  "variable": "flow_pressure",
+  "required_gain": 0.2,
+  "gains": {
+   "ace_delay1h": -0.1071,
+   "dscovr_ace_delay1h": 0.3194
+  },
+  "passed": false
+ },
+ "seconds": 0,
+ "verdict": "no-gain at the step 0 gate: rel24 of flow_pressure is 10.7% worse than the level on the real-time ACE copy (required: at least 20% better on both copies); it is 31.9% better on the DSCOVR first copy. As the issue says, step 1 (XGBoost seeds 0 1 2, paired block bootstrap) was not run and no model was fitted."
+}

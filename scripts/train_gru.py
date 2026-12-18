@@ -5,7 +5,7 @@ Usage: python scripts/train_gru.py [--horizon H] [--storm-weight K] [--ring-curr
        [--gap-aug K] [--gap-aug-rate R] [--gap-aug-seed S]
        [--validation-only] [--backtest-shift S] [--fixed-epochs N [--lr-drops E ...]] [--seeds S ...]
        [--validation-only --dst-newest-flag 1 [--fine-tune] [--val-predictions PATH]]
-       [--loss {huber3,mse,huber10}]
+       [--loss {huber3,mse,huber10}] [--validation-only --prune-frac auto|F] [--validation-only --dense-weight ALPHA]
 Writes: models/gru_dst_{H}h{_swK}{_rc}{_mem}_seed*.pt, models/gru_channels{_rc}{_mem}.json,
 reports/gru_baseline{_Hh}{_swK}{_rc}{_mem}.json, reports/gru_test_predictions{_Hh}{_swK}{_rc}{_mem}.parquet
 (the 1 hour reports keep their names without the suffix; _swK only when K is not 1;
@@ -26,7 +26,12 @@ hour and the flag set on that timestep; --fine-tune starts from the production s
 --val-predictions writes the clean and issue 30 copy validation forecasts of every seed;
 --loss (experiment, issue 172) trains the change model on plain squared error (mse) or Huber
 delta 10 (huber10) in place of Huber delta 3 (huber3, the default) and adds the tag _mse or
-_hub10 to every file name)
+_hub10 to every file name;
+--prune-frac auto|F (experiment, issue 177, validation only, off by default) prunes the train
+hours with PARIS representer theorem deletion effects against the storm hours of 2013 to 2016
+(oculstorm/pruning.py) and trains the seeds from scratch on the kept hours;
+--dense-weight ALPHA (experiment, issue 177, validation only, off at 0) weights the train hours
+by DenseWeight on the target change)
 """
 import argparse
 import json
@@ -47,6 +52,7 @@ from oculstorm.data import TEST_START, VAL_START, backtest_split, backtest_start
 from oculstorm.features import HORIZON, HORIZONS, MEMORY_TAUS, suffix, weight_tag  # noqa: E402
 from oculstorm.gru import DstGRU  # noqa: E402
 from oculstorm.metrics import evaluate, rmse, storm_weights  # noqa: E402
+from oculstorm.pruning import MAX_FRAC, dense_weights, kept_share_by_bin, paris_prune, penultimate_features, pruning_set  # noqa: E402
 from oculstorm.sequences import WINDOW, build_windows, channel_stats, concat_windows  # noqa: E402
 
 SEEDS = [0, 1, 2]
@@ -119,7 +125,7 @@ def train_one(
     seed: int, windows: np.ndarray, parts: dict[str, pd.DataFrame], scale: float, peak: float = 1.0,
     fixed_epochs: int | None = None, lr_drops: tuple[int, ...] = (),
     newest_error: np.ndarray | None = None, init_state: dict | None = None, lr: float = LR,
-    loss: str = "huber3",
+    loss: str = "huber3", sample_weight: np.ndarray | None = None,
 ) -> tuple[nn.Module, dict]:
     """Train one seed with early stopping on validation RMSE. Targets are delta / scale.
 
@@ -134,6 +140,8 @@ def train_one(
     row's error with the flag set; targets and validation stay clean (flag 0). `init_state`
     starts from given weights, `lr` sets the learning rate. `loss` names the training loss of
     LOSSES (issue 172); early stopping stays on validation RMSE whatever the loss.
+    `sample_weight` (issue 177, one per train row) multiplies the loss weights of the train
+    rows; early stopping does not see it.
     """
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -149,6 +157,8 @@ def train_one(
     tr_rows = tr["row"].to_numpy()
     tr_target = ((tr["dst_target"] - tr["dst_lag0"]) / scale).to_numpy("float32")
     tr_weight = storm_weights(tr["dst_target"], peak).astype("float32")
+    if sample_weight is not None:
+        tr_weight = tr_weight * np.asarray(sample_weight, dtype="float32")
 
     best, best_state, bad, history, best_epoch, drops = np.inf, None, 0, [], 0, []
     for epoch in range(1, (fixed_epochs or MAX_EPOCHS) + 1):
@@ -235,6 +245,37 @@ def backtest_parts(
     return windows, {"train": train, "val": val, "score": score}
 
 
+def prune_train(
+    windows: np.ndarray, parts: dict[str, pd.DataFrame], scale: float, peak: float = 1.0,
+    frac: float | None = None, loss: str = "huber3",
+) -> tuple[pd.DataFrame, dict]:
+    """PARIS pruning of the train hours (issue 177); returns the kept train rows and a summary.
+
+    The pruning set (storm hours of 2013 to 2016, oculstorm.pruning.pruning_set) is held out:
+    a seed 0 GRU is fitted without it (same early stopping as production), its penultimate
+    features of the other train hours feed the closed form ridge deletion effects, and the
+    candidates are pruned in steps (`frac` None = auto). The kept train rows are the kept
+    candidates plus the pruning set, which is never removed. Validation hours only early stop.
+    """
+    tr = parts["train"]
+    held = pruning_set(tr)
+    cand = tr[~held]
+    model, info = train_one(0, windows, {**parts, "train": cand}, scale, peak, loss=loss)
+    change = lambda frame: ((frame["dst_target"] - frame["dst_lag0"]) / scale).to_numpy("float64")  # noqa: E731
+    phi = penultimate_features(model, windows, cand["row"].to_numpy())
+    q = penultimate_features(model, windows, tr[held]["row"].to_numpy())
+    result = paris_prune(phi, change(cand), q, change(tr[held]), frac)
+    kept = pd.concat([cand[result["keep"]], tr[held]]).sort_index()
+    summary = {
+        "feature_model": {k: v for k, v in info.items() if k != "val_rmse_history"},
+        "n_candidates": int(len(cand)), "n_pruning_set": int(held.sum()),
+        "removed_frac": result["removed_frac"], "kept_train_hours": int(len(kept)),
+        "kept_share_by_dst_bin": kept_share_by_bin(cand["dst_target"].to_numpy(), result["keep"]),
+        "path": result["path"],
+    }
+    return kept, summary
+
+
 def validation_run(args: argparse.Namespace, df: pd.DataFrame) -> list[np.ndarray]:
     """Train the seeds without writing anything and print validation scores; never sees the test years."""
     h, peak = args.horizon, args.storm_weight
@@ -250,6 +291,16 @@ def validation_run(args: argparse.Namespace, df: pd.DataFrame) -> list[np.ndarra
     train_error = copy_error = copy_shift = None
     if flag:
         train_error, copy_error, copy_shift = newest_flag_errors(df, parts, memory)
+    weight = None
+    if args.prune_frac is not None:
+        frac = None if args.prune_frac == "auto" else float(args.prune_frac)
+        kept, summary = prune_train(windows, parts, scale, peak, frac, args.loss)
+        print(f"PARIS pruning: removed {summary['removed_frac']:.0%} of {summary['n_candidates']:,} candidate hours, "
+              f"{summary['n_pruning_set']:,} pruning set hours kept, {summary['kept_train_hours']:,} train hours")
+        print({k: v for k, v in summary.items() if k != "path"})
+        parts = {**parts, "train": kept}
+    if args.dense_weight:
+        weight = dense_weights(((parts["train"]["dst_target"] - parts["train"]["dst_lag0"]) / scale).to_numpy(), args.dense_weight)
     preds, copy_preds, saved = [], [], {}
     for seed in args.seeds:
         started = time.time()
@@ -259,7 +310,7 @@ def validation_run(args: argparse.Namespace, df: pd.DataFrame) -> list[np.ndarra
             init, lr, epochs, seed_scale = widen_state(checkpoint["state_dict"]), LR / 10, FINE_TUNE_EPOCHS, checkpoint["scale"]
         model, info = train_one(seed, windows, parts, seed_scale, peak, epochs, tuple(args.lr_drops),
                                 newest_error=train_error,
-                                init_state=init, lr=lr, loss=args.loss)
+                                init_state=init, lr=lr, loss=args.loss, sample_weight=weight)
         preds.append(sc_lag0 + predict(model, windows, sc_rows, flag) * seed_scale)
         saved[f"seed{seed} clean"] = preds[-1]
         if flag:
@@ -330,6 +381,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"with --dst-newest-flag 1: start from the production seeds, flag weights 0, {FINE_TUNE_EPOCHS} epochs at LR / 10 (variant F)")
     parser.add_argument("--loss", choices=list(LOSSES), default="huber3",
                         help="experiment, issue 172: loss of the change model, huber3 (default, Huber delta 3), mse or huber10")
+    parser.add_argument("--prune-frac", metavar="auto|F",
+                        help="experiment, issue 177, with --validation-only: PARIS pruning of the train hours, auto or a removed fraction; off by default")
+    parser.add_argument("--dense-weight", type=float, default=0.0, metavar="ALPHA",
+                        help="experiment, issue 177, with --validation-only: DenseWeight on the target change; 0 (default) is off")
     parser.add_argument("--val-predictions", type=Path, metavar="PATH", help="validation only: write the validation forecasts of every seed here")
     return parser
 
@@ -345,6 +400,16 @@ def main() -> None:
         parser.error("--dst-newest-flag is a plain --validation-only run (no shift, fixed epochs or ring current channels)")
     if args.fine_tune and (not args.dst_newest_flag or args.driver_memory or args.storm_weight != 1):
         parser.error("--fine-tune needs --dst-newest-flag 1 and the production configuration")
+    if args.prune_frac is not None:
+        if args.prune_frac != "auto":
+            try:
+                if not 0 <= float(args.prune_frac) <= MAX_FRAC:
+                    raise ValueError
+            except ValueError:
+                parser.error(f"--prune-frac is auto or a fraction from 0 to {MAX_FRAC}")
+    if (args.prune_frac is not None or args.dense_weight) and (
+            not args.validation_only or args.backtest_shift or args.fixed_epochs or args.dst_newest_flag):
+        parser.error("--prune-frac and --dense-weight are plain --validation-only runs")
     if args.backtest_shift or args.fixed_epochs or args.validation_only:
         if args.sw_noise_aug or args.gap_aug:
             parser.error("a validation only run takes no augmentation")
