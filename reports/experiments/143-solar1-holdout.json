@@ -1,0 +1,646 @@
+{
+  "issue": 143,
+  "purpose": "share of the live gap from the SOLAR-1 monitor: production models on post-cutoff holdout hours, SOLAR-1 against OMNI solar wind, settled OMNI Dst",
+  "cutoff": "2026-10-30T13:00",
+  "omni_file": "omni2_2026.dat",
+  "omni_hours_after_cutoff": 628,
+  "newest_omni_hour": "2026-11-25T17:00",
+  "newest_omni_hour_all_solar_wind": "2026-11-12T00:00",
+  "solar1_days": [
+    "2026-10-31",
+    "2026-11-13"
+  ],
+  "solar1_minutes": {
+    "mag": 19853,
+    "swips_flags0_backfill0": 15318
+  },
+  "solar1_days_with_swips_minutes": 11,
+  "solar1_files": {
+    "mag": {
+      "2026-10-31": "oe_mag-l3_solar1_s20261031T000000Z_e20261031T235959Z_p20261102T022257Z_pub.nc.gz",
+      "2026-11-01": "oe_mag-l3_solar1_s20261101T000000Z_e20261101T235959Z_p20261103T022402Z_pub.nc.gz",
+      "2026-11-02": "oe_mag-l3_solar1_s20261102T000000Z_e20261102T235959Z_p20261103T021602Z_pub.nc.gz",
+      "2026-11-03": "oe_mag-l3_solar1_s20261103T000000Z_e20261103T235959Z_p20261104T021449Z_pub.nc.gz",
+      "2026-11-04": "oe_mag-l3_solar1_s20261104T000000Z_e20261104T235959Z_p20261105T021451Z_pub.nc.gz",
+      "2026-11-05": "oe_mag-l3_solar1_s20261105T000000Z_e20261105T235959Z_p20261106T021512Z_pub.nc.gz",
+      "2026-11-06": "oe_mag-l3_solar1_s20261106T000000Z_e20261106T235959Z_p20261107T021456Z_pub.nc.gz",
+      "2026-11-07": "oe_mag-l3_solar1_s20261107T000000Z_e20261107T235959Z_p20261108T021447Z_pub.nc.gz",
+      "2026-11-08": "oe_mag-l3_solar1_s20261108T000000Z_e20261108T235959Z_p20261109T021459Z_pub.nc.gz",
+      "2026-11-09": "oe_mag-l3_solar1_s20261109T000000Z_e20261109T235959Z_p20261110T021529Z_pub.nc.gz",
+      "2026-11-10": "oe_mag-l3_solar1_s20261110T000000Z_e20261110T235959Z_p20261111T021428Z_pub.nc.gz",
+      "2026-11-11": "oe_mag-l3_solar1_s20261111T000000Z_e20261111T235959Z_p20261112T021450Z_pub.nc.gz",
+      "2026-11-12": "oe_mag-l3_solar1_s20261112T000000Z_e20261112T235959Z_p20261204T022403Z_pub.nc.gz",
+      "2026-11-13": "oe_mag-l3_solar1_s20261113T000000Z_e20261113T235959Z_p20261114T021350Z_pub.nc.gz"
+    },
+    "swips": {
+      "2026-10-31": "oe_swips-l3_solar1_s20261031T000000Z_e20261031T235959Z_p20261102T022527Z_pub.nc.gz",
+      "2026-11-01": "oe_swips-l3_solar1_s20261101T000000Z_e20261101T235959Z_p20261103T022632Z_pub.nc.gz",
+      "2026-11-02": "oe_swips-l3_solar1_s20261102T000000Z_e20261102T235959Z_p20261103T021832Z_pub.nc.gz",
+      "2026-11-03": "oe_swips-l3_solar1_s20261103T000000Z_e20261103T235959Z_p20261104T021719Z_pub.nc.gz",
+      "2026-11-04": "oe_swips-l3_solar1_s20261104T000000Z_e20261104T235959Z_p20261105T021721Z_pub.nc.gz",
+      "2026-11-05": "oe_swips-l3_solar1_s20261105T000000Z_e20261105T235959Z_p20261106T021743Z_pub.nc.gz",
+      "2026-11-06": "oe_swips-l3_solar1_s20261106T000000Z_e20261106T235959Z_p20261107T021727Z_pub.nc.gz",
+      "2026-11-07": "oe_swips-l3_solar1_s20261107T000000Z_e20261107T235959Z_p20261108T021717Z_pub.nc.gz",
+      "2026-11-08": "oe_swips-l3_solar1_s20261108T000000Z_e20261108T235959Z_p20261109T021730Z_pub.nc.gz",
+      "2026-11-09": "oe_swips-l3_solar1_s20261109T000000Z_e20261109T235959Z_p20261110T021759Z_pub.nc.gz",
+      "2026-11-10": "oe_swips-l3_solar1_s20261110T000000Z_e20261110T235959Z_p20261111T021658Z_pub.nc.gz",
+      "2026-11-11": "oe_swips-l3_solar1_s20261111T000000Z_e20261111T235959Z_p20261112T021720Z_pub.nc.gz",
+      "2026-11-12": "oe_swips-l3_solar1_s20261112T000000Z_e20261112T235959Z_p20261204T022633Z_pub.nc.gz",
+      "2026-11-13": "oe_swips-l3_solar1_s20261113T000000Z_e20261113T235959Z_p20261114T021621Z_pub.nc.gz"
+    }
+  },
+  "propagation": {
+    "rule": "flat delay (X - 13 Re) / V per minute, binned by arrival hour, hourly mean with at least MIN_MINUTES minutes",
+    "min_minutes": 10,
+    "x_source": "SOLAR-1 ephemeris (EME2000, projected on the Earth-Sun line): definitive, then the 28 day predictive one after the definitive end",
+    "ephemeris_files": {
+      "definitive": [
+        "SWFO_DefEphem_20263010000_20263080000_20263081704.oem"
+      ],
+      "predictive_after_definitive_end": [
+        "SWFO_Ephem_28day_2026280_20262801638.oem",
+        "SWFO_Ephem_28day_2026287_20262871701.oem",
+        "SWFO_Ephem_28day_2026294_20262941733.oem",
+        "SWFO_Ephem_28day_2026301_20263011620.oem",
+        "SWFO_Ephem_28day_2026308_20263081704.oem"
+      ],
+      "definitive_end": "2026-11-04T00:00"
+    },
+    "share_swips_minutes_with_ephemeris": 1.0,
+    "x_gse_re_range": [
+      229.93,
+      237.91
+    ],
+    "fixed_x_re_fallback": 235.0,
+    "imf_speed": "speed of the nearest SWiPS minute within 10 minutes",
+    "quality": "SWiPS flags 0 and backfill 0; MAG L3 flags are a constant fill value, only fill values dropped",
+    "derived": "flow_pressure = 2e-6 n V^2, electric_field = -V Bz 1e-3, as in oculstorm/live.py"
+  },
+  "copies": {
+    "a_omni": "OMNI solar wind, as in reports/holdout.json",
+    "b_solar1": "SOLAR-1 for all eight solar wind columns",
+    "c_solar1_imf": "SOLAR-1 IMF with OMNI plasma",
+    "d_solar1_plasma": "OMNI IMF with SOLAR-1 plasma"
+  },
+  "hour_rule": "same target hours for every copy: issue hour has every solar wind input observed in both OMNI and SOLAR-1 in each of the last 6 hours, a full GRU window of post-cutoff history, and both models give a forecast",
+  "omni_holdout_reproduction": {
+    "rule": "copy (a) on every hour the holdout rule of scripts/score_holdout.py scores (OMNI inputs only)",
+    "hours": 276,
+    "gru_skill": 0.4257,
+    "xgb_skill": 0.3959
+  },
+  "hours": 211,
+  "storm_hours": 0,
+  "first_target_hour": "2026-11-03T07:00",
+  "last_target_hour": "2026-11-12T01:00",
+  "persistence_rmse": 3.5897,
+  "skill": "1 - MSE_model / MSE_persistence",
+  "bootstrap": {
+    "method": "oculstorm.metrics.paired_comparison",
+    "block_hours": 24,
+    "resamples": 2000,
+    "seed": 0
+  },
+  "results": {
+    "gru": {
+      "a_omni": {
+        "rmse": 2.8864,
+        "skill": 0.3535
+      },
+      "b_solar1": {
+        "rmse": 2.6542,
+        "skill": 0.4533,
+        "against_a_omni": {
+          "all": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.8864,
+            "rmse_candidate": 2.6542,
+            "skill_baseline": 0.3535,
+            "skill_candidate": 0.4533,
+            "mse_change_pct": -15.44,
+            "mse_change_pct_ci95": [
+              -26.27,
+              -3.08
+            ],
+            "rmse_difference": -0.2322,
+            "rmse_difference_ci95": [
+              -0.4628,
+              -0.04
+            ],
+            "share_candidate_better": 0.994,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.8864,
+            "rmse_candidate": 2.6542,
+            "skill_baseline": 0.3535,
+            "skill_candidate": 0.4533,
+            "mse_change_pct": -15.44,
+            "mse_change_pct_ci95": [
+              -26.27,
+              -3.08
+            ],
+            "rmse_difference": -0.2322,
+            "rmse_difference_ci95": [
+              -0.4628,
+              -0.04
+            ],
+            "share_candidate_better": 0.994,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      },
+      "c_solar1_imf": {
+        "rmse": 2.5917,
+        "skill": 0.4787,
+        "against_a_omni": {
+          "all": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.8864,
+            "rmse_candidate": 2.5917,
+            "skill_baseline": 0.3535,
+            "skill_candidate": 0.4787,
+            "mse_change_pct": -19.38,
+            "mse_change_pct_ci95": [
+              -30.48,
+              -5.95
+            ],
+            "rmse_difference": -0.2947,
+            "rmse_difference_ci95": [
+              -0.561,
+              -0.0799
+            ],
+            "share_candidate_better": 0.998,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.8864,
+            "rmse_candidate": 2.5917,
+            "skill_baseline": 0.3535,
+            "skill_candidate": 0.4787,
+            "mse_change_pct": -19.38,
+            "mse_change_pct_ci95": [
+              -30.48,
+              -5.95
+            ],
+            "rmse_difference": -0.2947,
+            "rmse_difference_ci95": [
+              -0.561,
+              -0.0799
+            ],
+            "share_candidate_better": 0.998,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      },
+      "d_solar1_plasma": {
+        "rmse": 2.8149,
+        "skill": 0.3851,
+        "against_a_omni": {
+          "all": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.8864,
+            "rmse_candidate": 2.8149,
+            "skill_baseline": 0.3535,
+            "skill_candidate": 0.3851,
+            "mse_change_pct": -4.9,
+            "mse_change_pct_ci95": [
+              -11.61,
+              2.68
+            ],
+            "rmse_difference": -0.0716,
+            "rmse_difference_ci95": [
+              -0.1965,
+              0.0378
+            ],
+            "share_candidate_better": 0.867,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.8864,
+            "rmse_candidate": 2.8149,
+            "skill_baseline": 0.3535,
+            "skill_candidate": 0.3851,
+            "mse_change_pct": -4.9,
+            "mse_change_pct_ci95": [
+              -11.61,
+              2.68
+            ],
+            "rmse_difference": -0.0716,
+            "rmse_difference_ci95": [
+              -0.1965,
+              0.0378
+            ],
+            "share_candidate_better": 0.867,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      }
+    },
+    "xgb": {
+      "a_omni": {
+        "rmse": 2.9602,
+        "skill": 0.32
+      },
+      "b_solar1": {
+        "rmse": 2.707,
+        "skill": 0.4313,
+        "against_a_omni": {
+          "all": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.9602,
+            "rmse_candidate": 2.707,
+            "skill_baseline": 0.32,
+            "skill_candidate": 0.4313,
+            "mse_change_pct": -16.38,
+            "mse_change_pct_ci95": [
+              -26.38,
+              -5.5
+            ],
+            "rmse_difference": -0.2532,
+            "rmse_difference_ci95": [
+              -0.4608,
+              -0.0764
+            ],
+            "share_candidate_better": 0.997,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.9602,
+            "rmse_candidate": 2.707,
+            "skill_baseline": 0.32,
+            "skill_candidate": 0.4313,
+            "mse_change_pct": -16.38,
+            "mse_change_pct_ci95": [
+              -26.38,
+              -5.5
+            ],
+            "rmse_difference": -0.2532,
+            "rmse_difference_ci95": [
+              -0.4608,
+              -0.0764
+            ],
+            "share_candidate_better": 0.997,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      },
+      "c_solar1_imf": {
+        "rmse": 2.6491,
+        "skill": 0.4554,
+        "against_a_omni": {
+          "all": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.9602,
+            "rmse_candidate": 2.6491,
+            "skill_baseline": 0.32,
+            "skill_candidate": 0.4554,
+            "mse_change_pct": -19.91,
+            "mse_change_pct_ci95": [
+              -30.28,
+              -8.24
+            ],
+            "rmse_difference": -0.3111,
+            "rmse_difference_ci95": [
+              -0.5625,
+              -0.1111
+            ],
+            "share_candidate_better": 0.999,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.9602,
+            "rmse_candidate": 2.6491,
+            "skill_baseline": 0.32,
+            "skill_candidate": 0.4554,
+            "mse_change_pct": -19.91,
+            "mse_change_pct_ci95": [
+              -30.28,
+              -8.24
+            ],
+            "rmse_difference": -0.3111,
+            "rmse_difference_ci95": [
+              -0.5625,
+              -0.1111
+            ],
+            "share_candidate_better": 0.999,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      },
+      "d_solar1_plasma": {
+        "rmse": 2.8906,
+        "skill": 0.3516,
+        "against_a_omni": {
+          "all": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.9602,
+            "rmse_candidate": 2.8906,
+            "skill_baseline": 0.32,
+            "skill_candidate": 0.3516,
+            "mse_change_pct": -4.65,
+            "mse_change_pct_ci95": [
+              -9.96,
+              0.42
+            ],
+            "rmse_difference": -0.0697,
+            "rmse_difference_ci95": [
+              -0.1686,
+              0.0055
+            ],
+            "share_candidate_better": 0.957,
+            "valid_resamples": 2000
+          },
+          "quiet (Dst > -50)": {
+            "n_hours": 211,
+            "rmse_persistence": 3.5897,
+            "rmse_baseline": 2.9602,
+            "rmse_candidate": 2.8906,
+            "skill_baseline": 0.32,
+            "skill_candidate": 0.3516,
+            "mse_change_pct": -4.65,
+            "mse_change_pct_ci95": [
+              -9.96,
+              0.42
+            ],
+            "rmse_difference": -0.0697,
+            "rmse_difference_ci95": [
+              -0.1686,
+              0.0055
+            ],
+            "share_candidate_better": 0.957,
+            "valid_resamples": 2000
+          },
+          "storm (Dst <= -50)": {
+            "n_hours": 0
+          },
+          "intense (Dst <= -100)": {
+            "n_hours": 0
+          }
+        }
+      }
+    }
+  },
+  "input_statistics": {
+    "bz_gsm": {
+      "scored_issue_hours": {
+        "hours": 211,
+        "omni_mean": 0.3379,
+        "solar1_mean": 0.2234,
+        "bias": -0.1145,
+        "std_difference": 1.5236,
+        "correlation": 0.7484
+      },
+      "all_hours_both_observed": {
+        "hours": 217,
+        "omni_mean": 0.3618,
+        "solar1_mean": 0.2486,
+        "bias": -0.1132,
+        "std_difference": 1.5056,
+        "correlation": 0.7555
+      }
+    },
+    "by_gsm": {
+      "scored_issue_hours": {
+        "hours": 211,
+        "omni_mean": -1.1578,
+        "solar1_mean": -1.021,
+        "bias": 0.1368,
+        "std_difference": 1.0538,
+        "correlation": 0.9464
+      },
+      "all_hours_both_observed": {
+        "hours": 217,
+        "omni_mean": -1.0479,
+        "solar1_mean": -0.9118,
+        "bias": 0.1362,
+        "std_difference": 1.0735,
+        "correlation": 0.9452
+      }
+    },
+    "b_mag_avg": {
+      "scored_issue_hours": {
+        "hours": 211,
+        "omni_mean": 5.6962,
+        "solar1_mean": 5.7373,
+        "bias": 0.0411,
+        "std_difference": 0.4266,
+        "correlation": 0.9876,
+        "median_ratio": 1.0036,
+        "ratio_p10_p90": [
+          0.9256,
+          1.098
+        ]
+      },
+      "all_hours_both_observed": {
+        "hours": 217,
+        "omni_mean": 5.6724,
+        "solar1_mean": 5.7105,
+        "bias": 0.0381,
+        "std_difference": 0.4238,
+        "correlation": 0.9875,
+        "median_ratio": 1.0035,
+        "ratio_p10_p90": [
+          0.925,
+          1.0987
+        ]
+      }
+    },
+    "flow_speed": {
+      "scored_issue_hours": {
+        "hours": 211,
+        "omni_mean": 520.4787,
+        "solar1_mean": 508.1335,
+        "bias": -12.3452,
+        "std_difference": 10.0811,
+        "correlation": 0.9978,
+        "median_ratio": 0.9746,
+        "ratio_p10_p90": [
+          0.9465,
+          1.0027
+        ]
+      },
+      "all_hours_both_observed": {
+        "hours": 264,
+        "omni_mean": 503.4583,
+        "solar1_mean": 490.6197,
+        "bias": -12.8387,
+        "std_difference": 9.487,
+        "correlation": 0.9978,
+        "median_ratio": 0.9724,
+        "ratio_p10_p90": [
+          0.9486,
+          0.9995
+        ]
+      }
+    },
+    "proton_density": {
+      "scored_issue_hours": {
+        "hours": 211,
+        "omni_mean": 6.072,
+        "solar1_mean": 2.3342,
+        "bias": -3.7379,
+        "std_difference": 4.179,
+        "correlation": 0.5419,
+        "median_ratio": 0.5052,
+        "ratio_p10_p90": [
+          0.1987,
+          0.9513
+        ]
+      },
+      "all_hours_both_observed": {
+        "hours": 264,
+        "omni_mean": 5.5689,
+        "solar1_mean": 2.1076,
+        "bias": -3.4614,
+        "std_difference": 3.7962,
+        "correlation": 0.575,
+        "median_ratio": 0.4175,
+        "ratio_p10_p90": [
+          0.2157,
+          0.9311
+        ]
+      }
+    },
+    "flow_pressure": {
+      "scored_issue_hours": {
+        "hours": 211,
+        "omni_mean": 2.482,
+        "solar1_mean": 1.2668,
+        "bias": -1.2152,
+        "std_difference": 1.0219,
+        "correlation": 0.6167,
+        "median_ratio": 0.4872,
+        "ratio_p10_p90": [
+          0.1895,
+          0.9225
+        ]
+      },
+      "all_hours_both_observed": {
+        "hours": 264,
+        "omni_mean": 2.2516,
+        "solar1_mean": 1.1008,
+        "bias": -1.1509,
+        "std_difference": 0.9306,
+        "correlation": 0.6671,
+        "median_ratio": 0.4092,
+        "ratio_p10_p90": [
+          0.1939,
+          0.8934
+        ]
+      }
+    },
+    "electric_field": {
+      "scored_issue_hours": {
+        "hours": 211,
+        "omni_mean": -0.253,
+        "solar1_mean": -0.2067,
+        "bias": 0.0463,
+        "std_difference": 0.7931,
+        "correlation": 0.7065
+      },
+      "all_hours_both_observed": {
+        "hours": 216,
+        "omni_mean": -0.2549,
+        "solar1_mean": -0.2091,
+        "bias": 0.0458,
+        "std_difference": 0.7849,
+        "correlation": 0.7109
+      }
+    },
+    "proton_temp": {
+      "scored_issue_hours": {
+        "hours": 211,
+        "omni_mean": 126145.6114,
+        "solar1_mean": 170445.4873,
+        "bias": 44299.8759,
+        "std_difference": 38859.2308,
+        "correlation": 0.9685,
+        "median_ratio": 1.3664,
+        "ratio_p10_p90": [
+          1.1188,
+          1.722
+        ]
+      },
+      "all_hours_both_observed": {
+        "hours": 264,
+        "omni_mean": 109665.6477,
+        "solar1_mean": 150389.7331,
+        "bias": 40724.0854,
+        "std_difference": 36153.8982,
+        "correlation": 0.971,
+        "median_ratio": 1.4018,
+        "ratio_p10_p90": [
+          1.1384,
+          1.8464
+        ]
+      }
+    }
+  },
+  "omni_source_spacecraft_on_scored_issue_hours": {
+    "imf_spacecraft_id": {
+      "51": 211
+    },
+    "plasma_spacecraft_id": {
+      "51": 211
+    }
+  },
+  "omni_source_note": "OMNI spacecraft ids: 51 Wind, 71 ACE, 60 Geotail, 52 IMP8 (OMNI2 format)",
+  "verdict": {
+    "rule": "GRU, all hours: result:worse when the 95% interval of the MSE change of (b) against (a) is above zero, result:no-gain otherwise",
+    "gru_b_mse_change_pct": -15.44,
+    "gru_b_mse_change_pct_ci95": [
+      -26.27,
+      -3.08
+    ],
+    "label": "result:no-gain"
+  },
+  "test_years_read": false,
+  "run_seconds": 7.5
+}
